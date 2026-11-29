@@ -6614,11 +6614,12 @@ function ladderStock(){const S0=[];const q=(id,n,price)=>S0.push({id,n,price:pri
   for(const id of shuffle(Object.values(LEARN_SCROLLS)).slice(0,ri(0,3)))S0.push({id,n:1,price:ITEMS[id].price,sec:"Scrolls"});
   const al=ALMANACS.filter(id=>!(G.lore&&G.lore[ALMANAC_LORE[id]])&&!G.bag[id]);if(al.length&&Math.random()<.5){const id=pick(al);S0.push({id,n:1,price:ITEMS[id].price,sec:"Almanacs"});}
   return S0.filter(s=>!/_undefined/.test(s.id)&&ITEMS[s.id]);}
-function hireStock(){const out=[];const n=ri(1,3);for(let i=0;i<n;i++){const def=pick(S.classes);const h=mkHero(def,pick(RACE_KEYS));nameHero(h);h.perk=pick(Object.keys(PERKS));
+function hireStock(){const out=[];const n=ri(1,3);for(let i=0;i<n;i++){const h=rollHire(pick(S.classes),pick(RACE_KEYS));out.push({h,price:150+60*G.level});}return out;}
+function rollHire(def,race){const h=mkHero(def,race);nameHero(h);h.perk=pick(Object.keys(PERKS));
     if(typeof BACKGROUNDS!=="undefined"){h.bg=pick(Object.keys(BACKGROUNDS));h.bgHidden=true;h.hired=true;}h.humanFeat=true;h.feats=[];
     const featKeys=Object.keys(FEAT_OPTS).filter(k=>k!=="asi"&&(k!=="shieldmaster"||SHIELD_USERS.includes(h.id)));const want=featSlotsFor(h)+(h.race==="human"?1:0);while(h.feats.length<want&&featKeys.length)h.feats.push(featKeys.splice(ri(0,featKeys.length-1),1)[0]);h.picks=featSlotsFor(h);
     if(G.level>=3&&SUBS[h.id]){const ss=SUBS[h.id].filter(s=>s.id!=="gunslinger");if(ss.length)h.sub=pick(ss).id;}if(h.id==="ranger")h.favored=pick(Object.keys(FAV));
-    applyLevel(h,true);h.hp=h.maxHp;out.push({h,price:150+60*G.level});}return out;}
+    applyLevel(h,true);h.hp=h.maxHp;return h;}
 // ---------- the shop screen ----------
 let lshop=null;
 function openLadderShop(){lshop={stock:ladderStock(),hires:hireStock(),confirm:false,swapFor:null,msg:""};G.shopFloor=G.floor;show("ovShop");document.querySelector("#ovShop h2").textContent="Ladder Trader";renderLadderShop();
@@ -6831,6 +6832,61 @@ async function burnPrompt(){const o=G&&G.burnWatch;if(!o)return;if(mode!=="explo
   const c=await choose(`The ${nm} is burning.`,[{t:"WAIT FOR IT TO BURN OUT",sub:"Stay put until it's gone · the smoke and light may draw attention"},{t:"CARRY ON"}]);$("tBox").hidden=true;
   if(c===0){for(let i=0;i<40&&mode==="explore"&&!o.gone&&o.burn>0;i++){await waitStep();await wait(110);}if(mode==="explore")toast(o.gone?`The ${nm} burns away to ash.`:"You stop waiting.");}
   G.burnWatch=null;}
+
+// ================= helped adventurers who want to join, talking to them afterwards, waiting again, abilities tab toggles =================
+// ---------- room in the party? ----------
+const partyRoom=()=>G.party.filter(h=>!h.dead&&h.id!=="beast").length<S.dungeon.party;
+// ---------- turning a grateful adventurer into a real hero at the party's level ----------
+const weaponKeyFor=w=>w&&Object.keys(WEAPONS).find(k=>WEAPONS[k].name===w.name);
+function recruitGear(h){const r=Math.random();if(r>.12)return null;// very rare: something special
+  if(r<.07){migrateWpn(h);const s=["main","alt"].find(s=>slotOpen(h,s)&&weaponKeyFor(s==="main"?h.info.atk:h.info.alt));if(!s)return null;const k=weaponKeyFor(s==="main"?h.info.atk:h.info.alt);
+    const id=Math.random()<.5?`w_${k}_p${Math.random()<.2?2:1}`:`w_${k}_${pick(Object.keys(WSPECIAL))}`;if(!registerWeapon(id))return null;h.wslot[s]=id;applyLevel(h,false);return ITEMS[id].name;}
+  const ok=armourProfs(h);const ks=Object.keys(ARMOURS).filter(k=>ok.includes(ARMOURS[k].type));if(!ks.length)return null;const ac0=acOf(h),was=h.armourItem,off=h.armourOff;for(const k of shuffle(ks)){const id=`a_${k}_p1`;if(!registerArmour(id))continue;h.armourItem=id;h.armourOff=false;applyLevel(h,false);if(acOf(h)>ac0)return ITEMS[id].name;}
+  h.armourItem=was;h.armourOff=off;applyLevel(h,false);return null;}
+function makeRecruit(m){const def=S.classes.find(c=>c.id===m.cls)||pick(S.classes);const h=rollHire(def,m.race||pick(RACE_KEYS));const gear=recruitGear(h);
+  h.hp=Math.max(1,Math.round(h.maxHp*Math.min(1,m.hp/m.maxHp)));h.recruited=true;return {h,gear};}
+async function offerJoin(sk,m){const side=skSideOf(sk,m);if(!m||m.hp<=0||!partyRoom())return false;const {h,gear}=makeRecruit(m);
+  const who=`${h.nick} the ${RACES[h.race].name} ${h.name}${subOf(h)?` (${subOf(h).name})`:""}`;
+  const c=await choose(`One of the ${side?side.label:"adventurers"} steps forward. "I'm ${h.nick}. My lot are heading back up, but you lot can fight. Room for one more?" ${who}, level ${G.level}, ${h.maxHp} HP${gear?`, carrying a ${gear}`:""}.`,
+    [{t:"WELCOME THEM ABOARD",sub:"They join the party"},{t:"NOT RIGHT NOW",sub:"You can ask them again if you talk to them"}]);$("tBox").hidden=true;
+  if(c!==0){m.wantsJoin=true;return false;}
+  h.x=m.x;h.y=m.y;h.dx=h.x*TS;h.dy=h.y*TS;h.appr=0;const k=G.mons.indexOf(m);if(k>=0)G.mons.splice(k,1);G.party.push(h);
+  log(`${esc(h.nick)} the ${esc(h.name)} leaves the ${esc(side?side.label:"adventurers")} and joins your party!${gear?` They carry a ${esc(gear)}.`:""}`,"lv");
+  await say(`${h.nick} shoulders their pack and falls in with you.`,1200,true);$("tBox").hidden=true;fov();hud();return true;}
+const joinable=sk=>{const side=sk&&sk.sides.find(s=>s.team===sk.winner);return side&&side.adv?skUnits(sk,side).filter(m=>m.cls&&m.hp>0):[];};
+// after you help them win, now and then one of them asks to come along
+{const base=skGrateful;skGrateful=async function(sk,left){await base(sk,left);if(!sk||!sk.friendly||mode!=="explore")return;const us=joinable(sk);if(!us.length)return;
+  if(Math.random()<.2){const m=pick(us);if(partyRoom())await offerJoin(sk,m);else m.wantsJoin=true;}};}
+
+// ---------- walking into them: always ask, never start a fight straight away ----------
+const TALK_LINES=[`"Watch yourselves further down. It only gets worse."`,`"We lost a good friend on the last floor. Don't get careless."`,`"If you find the stairs, don't rush them. Rest first."`,`"Fire works wonders on the webs down here, if you're bold."`,`"That was close. Thanks again for stepping in."`];
+async function skTalk(sk,m){const side=skSideOf(sk,m);const friendly=sk.friendly||(side&&side.neutral);const speak=side?skSpeaks(side,m):false;
+  const opts=[];if(friendly)opts.push({t:"TALK TO THEM",sub:speak?"":"You don't share a language",dis:!speak});if(friendly&&sk.shop)opts.push({t:"TRADE WITH THEM"});opts.push({t:"LEAVE THEM BE"},{t:"ATTACK THEM",sub:friendly?"They trusted you":"They're watching you"});
+  const c=await choose(`The ${m.name} ${friendly?"nods to you.":"eyes you warily."}`,opts);$("tBox").hidden=true;const pickd=opts[c]&&opts[c].t;
+  if(pickd==="TALK TO THEM"){const want=joinable(sk).find(q=>q.wantsJoin);if(want&&partyRoom()){await offerJoin(sk,want);return;}
+    let line=pick(TALK_LINES);if(!sk.tipped){sk.tipped=true;const L=G.party[0];const ts=(G.traps||[]).filter(t=>!t.found&&!t.done&&cheb(t,L)<=16).slice(0,2);if(ts.length){for(const t of ts)t.found=true;line=`"Careful: we spotted ${ts.length>1?"a couple of traps":"a trap"} near here." They point ${ts.length>1?"them":"it"} out to you.`;}}
+    if(want&&!partyRoom())line=`"I'd join you, but you've no room for me." `+line;await say(line,1500,true);$("tBox").hidden=true;fov();return;}
+  if(pickd==="TRADE WITH THEM"){sk.shop.stock.forEach(id=>{if(parseWeapon(id))registerWeapon(id);});openShop(sk.shop);return;}
+  if(pickd==="ATTACK THEM"){if(friendly)approve("finish");await skFight(sk,side,true);}}
+{const base=doMove;doMove=async function(dx,dy,act){const L=G&&G.party[0];if(L&&act&&mode==="explore"){const m=monAt(L.x+dx,L.y+dy);const sk=m&&m.skirmish&&(G.skirmishes||[]).find(s=>s.id===m.skirmish);
+    if(sk&&m.peace){if(sk.state==="watching"||sk.state==="pending"){const c=await choose(`The ${m.name} is in the middle of a fight.`,[{t:"JOIN THE FIGHT",sub:"Roll initiative and jump in"},{t:"WAIT AND WATCH",sub:"Let it play out"},{t:"BACK OFF"}]);$("tBox").hidden=true;
+        if(c===0)return base(dx,dy,act);if(c===1){if(sk.state==="pending"){sk.revealed=true;skApplyPhase(sk);}sk.state="watching";await skWait(sk);}return;}
+      if(sk.state==="done"&&sk.talked){await skTalk(sk,m);return;}}}
+  return base(dx,dy,act);};}
+
+// ---------- the abilities list: wait for a fight again, and tap ABILITIES again to close it ----------
+function fightWaits(){const out=[];const L=G.party[0];for(const sk of G.skirmishes||[]){if(sk.floor!==G.floor||!skUnits(sk).length)continue;
+    if(sk.state==="watching")out.push({t:"WATCH THE FIGHT",sub:"Stay put and let it play out",f:async()=>{await skWait(sk);}});
+    else if(sk.state==="pending"&&sk.heard&&!sk.revealed&&!sk.waited)out.push({t:"WAIT FOR THE DISTANT FIGHT TO END",sub:"Keep still and listen",f:async()=>{sk.waited=true;if(sk.heardAt===undefined)sk.heardAt=G.steps;G.steps+=75;await say("You keep still and listen. The clash of steel rises... and then fades.",1500,true);$("tBox").hidden=true;hud();}});}
+  return out;}
+let abilOpen=false,abilShut=0;
+quickAbilities=async function(){if(performance.now()-abilShut<700)return;// the same tap that just closed the list
+  if(abilOpen&&choosing){const bs=[...document.querySelectorAll("#chBtns button")];const b=bs[bs.length-1];if(b){b._armed=true;b.click();}return;}
+  if(mode!=="explore"||busy||!G||G.over)return;const all=fightWaits();
+  for(const h of G.party)for(const a of classActions(h))all.push(Object.assign({},a,{t:`${h.name.toUpperCase()}: ${a.t}`}));
+  if(!all.length){toast("Nobody has an ability to use right now.");return;}
+  busy=true;abilOpen=true;let c;try{c=await choose("Use an ability:",all.concat([{t:"NEVER MIND"}]));}finally{busy=false;abilOpen=false;abilShut=performance.now();}
+  $("tBox").hidden=true;if(c>=0&&c<all.length&&!all[c].dis)await all[c].f();hud();};
 
 // ================= the character art: the "Basic Humanoid II" pack, plus sprites drawn to match it =================
 // The pack is licensed for use in this game only. The atlas is built by tools/art/export.py and embedded at build time.
