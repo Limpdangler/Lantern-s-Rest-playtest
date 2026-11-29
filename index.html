@@ -3103,7 +3103,7 @@ function throwPebble(x,y){const rg=G.pebble;G.pebble=null;if(cheb(rg,{x,y})>10||
   makeNoise(x,y,9);fx.push({type:"shot",from:{x:rg.x,y:rg.y},to:{x,y},t:now(),col:"#c8c0b0"});toast("Clack... clatter. Anything nearby will go and look.");
   for(const m of G.mons)if(m.state==="investigate")m.inv={x,y};}
 // ---------- fighter: size up ----------
-async function sizeUp(u,m){C.bonus=false;busy=true;const r=await check(u,"insight",12);if(r.ok){m.sized=true;await say(`The ${u.name} sizes up the ${m.name}: AC ${m.ac}, ${m.hp}/${m.maxHp} HP. (${r.txt})`,1400);}else await say(`Hard to read. (${r.txt})`,900);afterAction();}
+async function sizeUp(u,m){C.bonus=false;busy=true;const r=await check(u,"insight",12);if(r.ok){m.sized=true;await say(`The ${u.name} sizes up the ${m.title||m.name}: AC ${m.ac}, ${m.hp}/${m.maxHp} HP. (${r.txt})`,1400);}else await say(`Hard to read. (${r.txt})`,900);afterAction();}
 // ---------- barbarian: grapple & throw ----------
 async function grappleThrow(u,t,x,y){C.actions--;busy=true;const a=await check(u,"athletics",0,{quiet:true});const dfs=Math.max(skillBonus(t,"athletics"),skillBonus(t,"acrobatics"));const d=rnd(20)+dfs;
   if(a.total<d){await say(`The ${t.name} wriggles free! (${a.total} vs ${d})`,900);afterAction();return;}
@@ -6887,6 +6887,145 @@ quickAbilities=async function(){if(performance.now()-abilShut<700)return;// the 
   if(!all.length){toast("Nobody has an ability to use right now.");return;}
   busy=true;abilOpen=true;let c;try{c=await choose("Use an ability:",all.concat([{t:"NEVER MIND"}]));}finally{busy=false;abilOpen=false;abilShut=performance.now();}
   $("tBox").hidden=true;if(c>=0&&c<all.length&&!all[c].dis)await all[c].f();hud();};
+
+// ================= rival adventurers level up like your party: real hero sheets, subclasses and class powers =================
+// Every rival (other companies, and the adventurers you find in fights) is built from a real hero at the party's level,
+// so they get the same HP, AC, proficiency, Extra Attack, feats and a subclass. Then they get their class powers below.
+const MARTIAL=["fighter","barbarian","ranger","paladin","monk"];
+function rivalWeapon(h){for(const s of ["main","alt"]){const w=weaponOf(h,s);if(w&&!w.save&&w.dice)return w;}return null;}
+function rivalLevelUp(m){const def=S.classes.find(c=>c.id===m.cls);if(!def)return;const h=rollHire(def,m.race||pick(RACE_KEYS));const w=rivalWeapon(h);if(!w)return;const L=G.level;
+  const dice=w.dice;
+  const bonus=dmgBonus(h,w)+(m.cls==="wizard"&&h.sub==="evoker"&&w.spell?abm(h,"int"):0);
+  m.lvl=L;m.sub=h.sub||null;m.feats=h.feats||[];m.hp=m.maxHp=Math.max(m.maxHp,Math.round(h.maxHp*.75));m.ac=acOf(h)+(h.sub==="light"?1:0);m.hit=atkBonus(h,w);
+  m.dmg=bonus?`${dice}${bonus>0?"+":""}${bonus}`:dice;m.range=w.range||1;m.speed=speedOf(h)||m.speed;m.xp=Math.round(m.xp+L*4);
+  const abil={};for(const k of ["str","dex","con","int","wis","cha"])abil[k]=abm(h,k);
+  const multi=(L>=5&&MARTIAL.includes(m.cls)?2:1)+(m.sub==="berserker"||m.sub==="war"||m.cls==="monk"?1:0);
+  m.tr=Object.assign({},m.tr,{atk:w.name,type:w.type||m.tr.type,spell:!!w.spell,abil,multi:multi>1?multi:m.tr.multi});
+  m.used={};if(m.sub==="abjurer")m.ward=2*L+abm(h,"int");if(m.sub==="moon")m.hp=m.maxHp=m.maxHp+2*L;}
+{const base=makeRival;makeRival=function(cls,co,x,y){const m=base(cls,co,x,y);try{rivalLevelUp(m);}catch(e){console.warn("rival level-up",e);}return m;};}
+const rv=(u,cls,sub)=>u&&u.side==="m"&&u.lvl&&u.hp>0&&(!cls||u.cls===cls)&&(!sub||u.sub===sub);
+const SUB_NAMES={};for(const [c,list] of Object.entries(SUBS))for(const s of list)SUB_NAMES[s.id]=s.name;
+const rivalTitle=m=>m.sub&&SUB_NAMES[m.sub]?`${m.name} (${SUB_NAMES[m.sub]}, level ${m.lvl})`:m.name;
+const mAllies=m=>(C?C.units:G.mons).filter(q=>q!==m&&q.side==="m"&&q.hp>0&&(!C||q.inCombat)&&(q.team||"d")===(m.team||"d")&&q.gid===m.gid);
+const onceRound=(m,k)=>{if(!C)return false;if(m.used[k]===C.round)return false;m.used[k]=C.round;return true;};
+const oncePer=(m,k,n)=>{m.used[k]=(m.used[k]||0)+1;return m.used[k]<=(n||1);};
+
+// ---------- at the start of their turn ----------
+{const base=monsterPreTurn;monsterPreTurn=async function(m){if(rv(m)){
+    // barbarians rage the moment the fight starts
+    if(m.cls==="barbarian"&&!m.raging){m.raging=true;float(m,"RAGE!","#ff6a4a");log(`The ${esc(m.name)} flies into a rage!`,"hurt");}
+    // fighters catch their second wind once
+    if(m.cls==="fighter"&&m.hp<m.maxHp/2&&oncePer(m,"wind")){const n=roll(`1d10+${m.lvl}`).total;heal(m,n);log(`The ${esc(m.name)} catches their second wind: +${n} HP.`,"magic");}
+    // beast masters bring their wolf along
+    if(m.sub==="beastmaster"&&oncePer(m,"wolf")){const p=nearFree(m.x,m.y);if(p){const w=mkMon(monByKey("wolf"),p.x,p.y);Object.assign(w,{gid:m.gid,team:m.team,neutral:m.neutral,state:"combat",inCombat:true,name:"Wolf Companion",rival:m.rival,skirmish:m.skirmish});G.mons.push(w);rollInit(w,abm(w,"dex"));C.units.push(w);C.units.sort(initOrder);renderStrip();log(`The ${esc(m.name)}'s wolf bounds into the fight!`,"hurt");}}
+    // healers patch up a badly hurt friend (spends their turn)
+    const healer=m.cls==="cleric"||m.cls==="druid"||m.sub==="mercy"||(m.cls==="paladin");
+    if(healer){const hurt=mAllies(m).concat([m]).filter(q=>q.hp<q.maxHp*.4&&q.hp>0).sort((a,b)=>a.hp/a.maxHp-b.hp/b.maxHp)[0];
+      const max=m.cls==="paladin"?1:2+(m.lvl>=5?1:0);if(hurt&&cheb(hurt,m)<=6&&oncePer(m,"heal",max)){const lv=m.lvl>=5?3:m.lvl>=3?2:1;
+        let n=m.cls==="paladin"?5*m.lvl:roll(`${lv}d4+${Math.max(1,m.tr.abil.wis)}`).total;if(m.sub==="life")n+=2+lv;n=Math.min(n,hurt.maxHp-hurt.hp);heal(hurt,n);
+        await say(`The ${m.name} ${m.cls==="paladin"?"lays hands on":"casts a healing spell on"} ${hurt===m?"themselves":"the "+hurt.name}: +${n} HP.`,900);return true;}}}
+  return base(m);};}
+
+// ---------- when they hit ----------
+effect("rivalHit","Rival adventurers: sneak attack, hunter's mark, divine smite, rage and other class powers",{onHit:async c=>{const a=c.a,t=c.t;if(!rv(a)||!t||t.side!=="h")return;const L=a.lvl;
+  const add=(d,why)=>{c.total+=roll(d,c.crit).total;c.parts.push(`+${d} ${why}`);};
+  if(a.raging&&c.w.melee&&!c.w.spell){c.total+=L>=9?3:2;c.parts.push("+rage");}
+  if(a.cls==="rogue"&&onceRound(a,"sneak")&&(mAllies(a).some(q=>cheb(q,t)<=1)||t.st.prone))add(`${Math.ceil(L/2)}d6`,"sneak attack");
+  if(a.cls==="ranger")add("1d6","hunter's mark");
+  if(a.sub==="hunter"&&t.hp<t.maxHp&&onceRound(a,"colossus"))add("1d8","colossus slayer");
+  if(a.cls==="paladin"&&c.w.melee&&oncePer(a,"smite",L>=5?3:2))add("2d8","divine smite");
+  if(a.sub==="runeknight"&&onceRound(a,"giant"))add("1d6","giant's might");
+  if(a.sub==="spores"&&c.w.melee)add("1d4","spores");
+  if((a.sub==="war"||a.sub==="life")&&L>=8&&onceRound(a,"dstrike"))add("1d8","divine strike");
+  if(a.sub==="vengeance"&&onceRound(a,"vow"))add("1d6","vow of enmity");}});
+effect("rivalCrit","Rival champions crit on 19–20",{critCheck:c=>{if(rv(c.a,"fighter","champion")&&c.d>=19&&c.hit)c.crit=true;}});
+effect("rivalAdv","Rival assassins and gloom stalkers strike hard in the first round",{attackMods:c=>{if(C&&C.round===1&&(rv(c.a,null,"assassin")||rv(c.a,null,"gloom"))&&c.t&&c.t.side==="h")c.adv.push(c.a.sub==="assassin"?"assassinate":"dread ambush");
+  if(rv(c.a,null,"devotion")&&c.t&&c.t.side==="h")c.bonus+=1;}});
+// riders after the hit: trips, shoves and stuns
+effect("rivalRider","Rival battle masters trip, open hand monks knock down",{afterHit:async c=>{const a=c.a,t=c.t;if(!rv(a)||!t||t.side!=="h"||t.down||t.dead||t.st.prone)return;
+  const dc=8+prof()+Math.max(a.tr.abil.str,a.tr.abil.dex,a.tr.abil.wis);
+  if((a.sub==="battlemaster"&&oncePer(a,"sup",4))||(a.sub==="openhand"&&onceRound(a,"palm"))){const s=saveRoll(t,a.sub==="openhand"?"dex":"str",dc);
+    if(!s.ok){t.st.prone=true;float(t,"PRONE","#ffb070");log(`The ${esc(a.name)} ${a.sub==="openhand"?"sweeps the legs out from under":"trips"} the ${esc(t.name)}! (${s.txt})`,"hurt");}}}});
+
+// ---------- when they're hit ----------
+effect("rivalDefend","Rival barbarians resist weapons while raging, rogues dodge, abjurers have a ward",{damageIn:async c=>{const u=c.u;if(!rv(u)||c.n<=0)return;
+  if(u.raging&&(u.sub==="bear"||/slashing|piercing|bludgeoning/.test(c.type||"")))halve(c,"rage");
+  else if(u.sub==="ancients"&&c.o&&(c.o.spellLvl||c.o.spell))halve(c,"aura of warding");
+  else if(u.cls==="rogue"&&u.lvl>=5&&c.o&&c.o.attack&&u.reaction&&c.n>=4){u.reaction=false;halve(c,"uncanny dodge");float(u,"DODGE!","#c0e0ff");}
+  if(u.ward>0&&c.n>0){const s=Math.min(u.ward,c.n);u.ward-=s;c.n-=s;float(u,`WARD -${s}`,"#a0c8ff");}}});
+
+// ---------- their name says who they are when you look ----------
+{const base=makeRival;makeRival=function(cls,co,x,y){const m=base(cls,co,x,y);if(m.sub)m.title=rivalTitle(m);return m;};}
+
+// ================= later class and subclass features (levels 6 to 10), for your heroes and anyone who joins =================
+const lvl=()=>G?G.level:1;
+const isH=(u,cls,sub,L)=>u&&u.side==="h"&&!u.dead&&(!cls||u.id===cls)&&(!sub||u.sub===sub)&&lvl()>=(L||1);
+// once-per-rest uses
+Object.assign(RES,{indomitable:{name:"Indomitable",rest:"lr",max:l=>l>=9?1:0},wholeness:{name:"Wholeness of Body",rest:"lr",max:l=>l>=6?1:0}});
+{const base=featRes;featRes=h=>{const r=base(h);if(h.id==="fighter"&&lvl()>=9&&!r.includes("indomitable"))r.push("indomitable");if(h.sub==="openhand"&&lvl()>=6&&!r.includes("wholeness"))r.push("wholeness");return r;};}
+const resLeft=(h,k)=>h.res&&h.res[k]!==undefined?h.res[k]:RES[k].max(lvl());
+
+// ---------- saving throws ----------
+{const base=saveRoll;saveRoll=function(u,a,dc,o){o=o||{};
+  if(isH(u,"ranger","gloom",7)&&a==="wis"&&!u.info.saves.includes("wis"))o=Object.assign({},o,{bonusProf:true});
+  let r=base(u,a,dc,o);
+  if(o.bonusProf&&!r.ok&&r.total+prof()>=dc)r={...r,ok:true,txt:r.txt+` +${prof()} Iron Mind`};
+  // Indomitable (fighter 9): reroll a failed save, once per long rest
+  if(!r.ok&&isH(u,"fighter",null,9)&&!u.wild&&resLeft(u,"indomitable")>0){u.res.indomitable=resLeft(u,"indomitable")-1;const r2=base(u,a,dc,o);float(u,"INDOMITABLE","#ffe060");log(`${esc(u.name)} refuses to break (Indomitable): ${r2.txt}.`,"magic");r=r2;}
+  return r;};}
+// Evasion for monks too (level 7)
+{const base=areaSave;areaSave=async function(u,list,abil,dice,type,lvlS){const ev=list.filter(v=>isH(v,"monk",null,7)&&!v.wild&&abil==="dex");if(!ev.length)return base(u,list,abil,dice,type,lvlS);
+  const dc=spellDC(u);for(const v of ev){const s=saveRoll(v,abil,dc);const dm=roll(dice).total;log(`${esc(v.name)} (Evasion): ${s.txt}.`,"magic");await dealDamage(v,s.ok?0:Math.floor(dm/2),type,{src:u,spellLvl:lvlS});}return base(u,list.filter(v=>!ev.includes(v)),abil,dice,type,lvlS);};}
+// Supreme Sneak (thief 9): advantage on Stealth
+{const base=check;check=function(u,sk,dc,o){if(sk==="stealth"&&isH(u,"rogue","thief",9))o=Object.assign({},o||{},{adv:true});return base(u,sk,dc,o);};}
+
+// ---------- initiative: Feral Instinct (barbarian 7) ----------
+{const base=rollInit;rollInit=function(u,bonus){if(!isH(u,"barbarian",null,7)||u.keepInit!==undefined)return base(u,bonus);const a=base(u,bonus),b=base(u,bonus);u.init=Math.max(a,b);return u.init;};}
+
+// ---------- start of each hero's turn: shaking off fear and charms ----------
+{const base=heroTurn;heroTurn=function(u){const r=base(u);try{if(u&&u.side==="h"){const clear=(why,...ks)=>{for(const k of ks)if(u.st[k]){delete u.st[k];float(u,"SHAKES IT OFF","#c0e0ff");log(`${esc(u.name)} shakes off being ${k} (${why}).`,"magic");}};
+    if(isH(u,"monk",null,7))clear("Stillness of Mind","frightened","charmed");
+    if(isH(u,"barbarian","berserker",6)&&u.st.raging)clear("Mindless Rage","frightened","charmed");
+    const pal=heroesUp().find(p=>p.id==="paladin"&&!p.wild&&cheb(p,u)<=2);
+    if(pal&&lvl()>=10)clear("Aura of Courage","frightened");if(pal&&pal.sub==="devotion"&&lvl()>=7)clear("Aura of Devotion","charmed");}}catch(e){}return r;};}
+
+// ---------- hitting harder ----------
+effect("laterHits","Brutal Critical, Divine Strike, Potent Spellcasting, Empowered Evocation, Exceptional Training",{onHit:async c=>{const a=c.a;if(!a||a.side!=="h"||a.wild&&a.id!=="beast")return;const L=lvl();
+  // Brutal Critical (barbarian 9): one extra weapon die on a crit
+  if(c.crit&&isH(a,"barbarian",null,9)&&c.w.melee&&!c.w.spell){const p=parseDice(c.w.dice);if(p){const e=rnd(p.d);c.total+=e;c.parts.push(`+${e} brutal critical`);}}
+  // Divine Strike (life and war clerics, 8): +1d8 on a weapon hit once a turn
+  if((isH(a,"cleric","life",8)||isH(a,"cleric","war",8))&&!c.w.spell&&C&&a._dsRound!==C.round){a._dsRound=C.round;const n=roll("1d8",c.crit).total;c.total+=n;c.parts.push(`+${n} divine strike`);}
+  // Potent Spellcasting (light cleric 8): +WIS to cantrip damage
+  if(isH(a,"cleric","light",8)&&c.w.cantrip){const b=Math.max(0,abm(a,"wis"));c.total+=b;c.parts.push(`+${b} potent spellcasting`);}
+  // Empowered Evocation (evoker 10): +INT to spell damage
+  if(isH(a,"wizard","evoker",10)&&c.w.spell){const b=Math.max(0,abm(a,"int"));c.total+=b;c.parts.push(`+${b} empowered evocation`);}
+  // Exceptional Training (beast master 7): the wolf hits harder
+  if(a.id==="beast"&&lvl()>=7&&G.party.some(h=>h.sub==="beastmaster"&&!h.dead)){c.total+=2;c.parts.push("+2 exceptional training");}}});
+
+// ---------- defending ----------
+// Multiattack Defense (hunter 7): +4 AC against a creature that already hit you this turn
+effect("multiDefense","Hunter (level 7): +4 AC against a creature that already hit you this turn",{attackMods:c=>{const t=c.t;if(isH(t,"ranger","hunter",7)&&C&&t._hitBy&&t._hitBy.a===c.a&&t._hitBy.k===C.round+"/"+C.units.indexOf(c.a)){c.bonus-=4;c.notes&&c.notes.push("multiattack defense");}},
+  afterHit:async c=>{const t=c.t;if(isH(t,"ranger","hunter",7)&&C)t._hitBy={a:c.a,k:C.round+"/"+C.units.indexOf(c.a)};}});
+effect("laterDefence","Aura of Warding, Inured to Undeath",{damageIn:async c=>{const u=c.u;if(!u||u.side!=="h"||c.n<=0)return;
+  if(c.type==="necrotic"&&isH(u,"wizard","necro",10))halve(c,"inured to undeath");
+  else if(c.o&&(c.o.spellLvl||c.o.spell)&&lvl()>=7&&heroesUp().some(p=>p.sub==="ancients"&&!p.wild&&cheb(p,u)<=2))halve(c,"aura of warding");}});
+// Additional Fighting Style (champion 10): Defence, +1 AC
+{const base=acOf;acOf=function(u){const a=base(u);return a+(isH(u,"fighter","champion",10)&&!u.wild&&!u.armourOff?1:0);};}
+
+// ---------- Wholeness of Body (open hand monk 6): heal 3 × level, once per long rest ----------
+function wholenessBtn(h,inFight){if(!isH(h,"monk","openhand",6)||h.wild||h.down)return null;const left=resLeft(h,"wholeness");
+  return {t:"WHOLENESS OF BODY",sub:`${inFight?"Action · ":""}heal ${3*lvl()} HP · ${left} use${left===1?"":"s"} left (long rest)`,dis:left<=0||h.hp>=h.maxHp||(inFight&&!hasAction()),f:async()=>{h.res.wholeness=left-1;if(inFight){busy=true;C.actions--;}heal(h,3*lvl());await say(`The ${h.name} breathes deep and their wounds close.`,900);if(inFight)afterAction();}};}
+{const base=classActions;classActions=function(h){const A=base(h);const b=wholenessBtn(h,false);if(b)A.push(b);return A;};}
+{const base=actionButtons;actionButtons=function(u){const B=base(u);const b=C&&wholenessBtn(u,true);if(b)B.push(b);return B;};}
+
+// ---------- what the level-up message says ----------
+{const base=levelPerks;levelPerks=function(L){let s=base(L);const p=[];const has=(c,sub)=>G&&G.party.some(h=>!h.dead&&h.id===c&&(!sub||h.sub===sub));
+  if(L===6){if(has("barbarian","berserker"))p.push("berserkers can't be frightened while raging");if(has("monk","openhand"))p.push("open hand monks learn Wholeness of Body");}
+  if(L===7){if(has("barbarian"))p.push("barbarians get Feral Instinct (advantage on initiative)");if(has("monk"))p.push("monks get Evasion and Stillness of Mind");if(has("ranger","hunter"))p.push("hunters get Multiattack Defense");if(has("ranger","gloom"))p.push("gloom stalkers get Iron Mind");if(has("ranger","beastmaster"))p.push("the beast master's wolf hits harder");if(has("paladin","devotion"))p.push("Aura of Devotion");if(has("paladin","ancients"))p.push("Aura of Warding");}
+  if(L===8&&has("cleric"))p.push("life and war clerics get Divine Strike, light clerics get Potent Spellcasting");
+  if(L===9){if(has("fighter"))p.push("fighters get Indomitable");if(has("barbarian"))p.push("barbarians get Brutal Critical");if(has("rogue","thief"))p.push("thieves get Supreme Sneak");}
+  if(L===10){if(has("fighter","champion"))p.push("champions get +1 AC");if(has("wizard","evoker"))p.push("evokers get Empowered Evocation");if(has("wizard","necro"))p.push("necromancers resist necrotic");if(has("paladin"))p.push("Aura of Courage");}
+  return s+(p.length?";"+p.map(x=>" "+x).join(";"):"");};}
 
 // ================= the character art: the "Basic Humanoid II" pack, plus sprites drawn to match it =================
 // The pack is licensed for use in this game only. The atlas is built by tools/art/export.py and embedded at build time.
