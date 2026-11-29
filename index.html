@@ -1118,6 +1118,8 @@ const isRamp=(x,y)=>G.ramp.has(y*G.W+x);
 const fireAt=(x,y)=>G.fire.has(y*G.W+x);
 const litAt=(x,y)=>!S.rules.darkness||(G.lit&&G.lit[y*G.W+x]===1);
 const SIGHT_BLOCK={boulder:1,cavein:1,tent:1,shelf:1};// big enough to hide behind completely
+// a pit next to a door could leave no way past it
+function nearDoor(x,y){return G.objs.some(o=>o.type==="door"&&Math.abs(o.x-x)+Math.abs(o.y-y)<=2);}
 function trapNearby(x,y){const rr=roomOf(x,y);return rr?G.traps.some(t=>!t.ours&&roomOf(t.x,t.y)===rr):G.traps.some(t=>!t.ours&&cheb(t,{x,y})<5);}// one trap per room
 function blocksSight(x,y){if(isWall(x,y))return true;if(G.smoke&&G.smoke.has(y*G.W+x))return true;const d=doorAt(x,y);if(d&&!d.open)return true;const o=G.objs.find(q=>q.x===x&&q.y===y&&!q.gone&&SIGHT_BLOCK[q.type]);return !!o;}
 function blocksObj(x,y){const o=objAt(x,y);return !!(o&&BLOCKERS[o.type]);}
@@ -1229,10 +1231,10 @@ function genFloorInner(){
   for(let i=0;i<D.gold;i++){const p=interiorFree(pick(rooms),false);if(p)G.items.push({x:p.x,y:p.y,gold:ri(4,12)*G.floor});}
   if(Math.random()<.5){const p=interiorFree(pick(rooms),false);if(p)G.items.push({x:p.x,y:p.y,item:pick(["torch","oil"])});}
   // traps: corridors and rooms (never the start room or next to the stairs)
-  const nT=D.traps+G.floor-1;const tw=Object.entries(TRAPS);const tot=tw.reduce((a,[,v])=>a+v.w,0);
+  const nT=Math.round((D.traps+G.floor-1)*.65);const tw=Object.entries(TRAPS);const tot=tw.reduce((a,[,v])=>a+v.w,0);
   for(let i=0,g2=0;i<nT&&g2<300;g2++){const x=ri(1,G.W-2),y=ri(1,G.H-2);if(isWall(x,y)||reserved(x,y)||doorAt(x,y)||elevAt(x,y))continue;
     const rr=roomOf(x,y);if(rr&&(rr.role==="start"))continue;if(cheb({x,y},start)<4)continue;if(G.stairs&&cheb({x,y},G.stairs)<=1)continue;if(trapNearby(x,y))continue;
-    let q=Math.random()*tot,type="darts";for(const [k,v] of tw){q-=v.w;if(q<=0){type=k;break;}}
+    let q=Math.random()*tot,type="darts";for(const [k,v] of tw){q-=v.w;if(q<=0){type=k;break;}}if(type==="pit"&&nearDoor(x,y))continue;
     G.traps.push({x,y,type,dc:11+Math.ceil(G.floor/2),found:false,done:false});i++;}
   G.pal=palFor(G.floor,last);floorExtras(last);
   for(const h of G.party){h.dx=h.x*TS;h.dy=h.y*TS;}
@@ -2138,7 +2140,7 @@ if(G.party[0].down){const i=G.party.findIndex(h=>!h.down&&!h.dead);if(i>0){const
       toast(o.type==="rubble"?"The rat squeezes through the rocks and scouts the far side. It spots a loose stone: the rubble will be easier to shift now.":"The rat wriggles through a gap in the collapse and peers out the other side.");hud();return;}}
   {const hole=(G.holes||[]).find(q=>q.x===nx&&q.y===ny);if(hole){await holeInteract(hole,act);return;}}
   if(o&&(o.type==="barrel"||o.type==="boulder")&&act){await pushMenu(o,dx,dy);return;}
-  if(o&&BLOCKERS[o.type]){if(!act){if(chokepoint(o.x,o.y))hintA(`${BUMP_NAME[o.type]||"Something"} is blocking the way.`);return;}await interact(o);return;}
+  if(o&&BLOCKERS[o.type]){if(!act){if(chokepoint(o.x,o.y)&&WAY_BLOCKERS[o.type])hintA(`${BUMP_NAME[o.type]||"Something"} is blocking the way.`);return;}await interact(o);return;}
   if(isWall(nx,ny))return;
   const up=elevAt(nx,ny)>elevAt(L.x,L.y),down=elevAt(nx,ny)<elevAt(L.x,L.y),noRamp=!isRamp(nx,ny)&&!isRamp(L.x,L.y);
   const easyClimb=L.sub==="thief"||(L.wild&&L.wild.form==="spider")||perkOf(L,"surefooted");
@@ -2176,7 +2178,7 @@ async function checkAwareness(){if(mode!=="explore"||!G||G.over)return;stirSleep
     const c=await choose(`${grp.length} ${grp[0].name}${grp.length>1?"s":""} bristle at you. The ${dr.name} could speak to them in the old tongue.`,[{t:"SPEAK WITH ANIMALS",sub:oddsTag(dr,"nature",12)},{t:"FIGHT"}]);
     busy=false;if(c===0&&await speakWithAnimals(dr,grp)){$("tBox").hidden=true;return;}$("tBox").hidden=true;}
   aware.forEach(m=>m.bubble=now()+900);busy=true;await wait(500);busy=false;startCombat({by:aware});}
-function passiveDetect(){for(const h of heroesUp()){const pp=(x,y)=>passive(h,"perception")-2*exhOf(h)-(!litAt(x,y)&&!heroDV(h)?5:0);
+function passiveDetect(){for(const h of heroesUp().slice(0,1)){const pp=(x,y)=>passive(h,"perception")-2*exhOf(h)-(!litAt(x,y)&&!heroDV(h)?5:0);
     // traps are well hidden: only the hero walking in front, and only with very sharp eyes, notices one without searching
     if(h===G.party[0])for(const t of G.traps)if(!t.found&&!t.done&&cheb(h,t)<=1&&pp(t.x,t.y)>=t.dc+5){t.found=true;toast(`The ${h.name} spots ${aN(TRAPS[t.type].name)}!`);log(`${esc(h.name)} spots ${aN(TRAPS[t.type].name)} (Passive Perception).`,"gold");}
     if(G.secret&&!G.secret.found&&cheb(h,G.secret)<=2&&pp(G.secret.x,G.secret.y)>=15){revealSecret();toast(`The ${h.name} notices a hidden door in the rock!`);log("A secret door!","gold");}
@@ -2411,11 +2413,14 @@ async function kinTalk(m){const grp=G.mons.filter(q=>q.gid===m.gid&&q.hp>0);cons
   else if(c===1){const r=await check(L,"animal",12);if(r.ok){for(const q of grp)G.mons.splice(G.mons.indexOf(q),1);const xp=Math.floor(grp.reduce((a,q)=>a+q.xp,0)/2);await say(`The ${m.name}s slink off into the dark. (${r.txt}) +${xp} XP.`,1200,true);for(const msg of gainXpNow(xp))await say(msg,1200,true);}else await say(`They don't want to leave, but they won't bother you. (${r.txt})`,1100,true);}
   else if(c===2){for(const q of grp){q.peace=false;q.fooled=true;}busy=false;startCombat({bumped:m,partyFirst:true});return;}
   $("tBox").hidden=true;}
+// only things you'd want to clear out of a doorway get a "blocking the way" note; chests, shrines and the like you walk up to on purpose
+const WAY_BLOCKERS={boulder:1,cavein:1,rubble:1,tent:1,shelf:1,pillar:1,statue:1,barrel:1,cask:1,crate:1,table:1,cart:1};
 // is this square a doorway or corridor, where something standing in it really blocks the way?
 function chokepoint(x,y){return (isWall(x-1,y)&&isWall(x+1,y))||(isWall(x,y-1)&&isWall(x,y+1))||!!G.objs.find(o=>o.type==="door"&&cheb(o,{x,y})<=1);}
 // walking away clears a "press A" hint
-{const base=doMove;doMove=async function(dx,dy,act){const L=G&&G.party[0];const ox=L&&L.x,oy=L&&L.y;const r=await base(dx,dy,act);
-  if(L&&(L.x!==ox||L.y!==oy)&&!sayState&&!choosing){const t=$("tText");if(t&&t.querySelector(".abadge"))$("tBox").hidden=true;}return r;};}
+{const base=doMove;doMove=async function(dx,dy,act){const L=G&&G.party[0];const ox=L&&L.x,oy=L&&L.y;const t=$("tText");const before=t&&!$("tBox").hidden?t.textContent:null;const r=await base(dx,dy,act);
+  // walking away clears an old message (but not one that this step just produced)
+  if(L&&(L.x!==ox||L.y!==oy)&&!sayState&&!choosing&&before!==null&&t.textContent===before)$("tBox").hidden=true;return r;};}
 
 // ================= 5e exploration: searching, stealth & surprise, lore, light, exhaustion, camping =================
 // ---------- areas: you get one search per room (corridors are split into 6×6 chunks) ----------
@@ -2451,7 +2456,7 @@ function noticesParty(m){if(m.peace||m.hp<=0)return false;const up=heroesUp();co
   return pass*2<up.length;}
 // hidden lurkers: drawn only once someone's passive Perception beats their Stealth
 function spotLurkers(){for(const m of G.mons){if(!m.lurk||m.spotted||m.hp<=0||!seen(m.x,m.y))continue;
-    for(const h of heroesUp()){const pp=passive(h,"perception")-2*exhOf(h)-(!litAt(m.x,m.y)&&!heroDV(h)?5:0);if(pp>=m.hide||cheb(h,m)<=1){m.spotted=true;
+    for(const h of heroesUp().slice(0,1)){const pp=passive(h,"perception")-2*exhOf(h)-(!litAt(m.x,m.y)&&!heroDV(h)?5:0);if(pp>=m.hide||cheb(h,m)<=1){m.spotted=true;
       toast(`The ${h.name} spots ${aN(m.name)} lurking in the shadows!`);log(`${esc(h.name)} spots a hidden ${esc(m.name)} (Passive Perception ${pp} vs Stealth ${m.hide}).`,"gold");break;}}}}
 const isHiddenMon=m=>m.lurk&&!m.spotted;
 // when monsters strike first, heroes who don't notice them are surprised
@@ -2929,7 +2934,7 @@ function floorExtras(last){const th=THEMES[G.theme]||{};const normal=G.rooms.fil
   if(!last&&th.merchant&&!G.objs.some(o=>o.type==="merchant")&&Math.random()<th.merchant)place(pick(normal),{type:"merchant",stock:shopStock()});
   if(th.shrine&&!G.objs.some(o=>o.type==="shrine")&&Math.random()<th.shrine)place(pick(normal),{type:"shrine",used:false});
   if(!last&&(G.floor>=2||th.coffer)&&Math.random()<(th.coffer||.35))place(pick(normal),{type:"coffer",riddle:pick(RIDDLES),opened:false});
-  if(th.traps){const tw=Object.keys(TRAPS);for(let i=0,g=0;i<th.traps&&g<200;g++){const x=ri(1,G.W-2),y=ri(1,G.H-2);if(isWall(x,y)||reserved(x,y)||doorAt(x,y)||elevAt(x,y)||trapAt(x,y)||objAt(x,y))continue;const rr=roomOf(x,y);if(rr&&rr.role==="start")continue;if(cheb({x,y},G.party[0])<5)continue;if(trapNearby(x,y))continue;G.traps.push({x,y,type:pick(tw),dc:11+Math.ceil(G.floor/2),found:false,done:false});i++;}}
+  if(th.traps){const tw=Object.keys(TRAPS);for(let i=0,g=0;i<Math.ceil(th.traps*.6)&&g<200;g++){const x=ri(1,G.W-2),y=ri(1,G.H-2);if(isWall(x,y)||reserved(x,y)||doorAt(x,y)||elevAt(x,y)||trapAt(x,y)||objAt(x,y))continue;const rr=roomOf(x,y);if(rr&&rr.role==="start")continue;if(cheb({x,y},G.party[0])<5)continue;const ty=pick(tw);if(ty==="pit"&&nearDoor(x,y))continue;if(trapNearby(x,y))continue;G.traps.push({x,y,type:ty,dc:11+Math.ceil(G.floor/2),found:false,done:false});i++;}}
   // food is rare: only creatures that actually live down here keep larders
   for(const gid of new Set(G.mons.filter(m=>m.fac==="goblins"||m.fac==="kobolds").map(m=>m.gid))){if(Math.random()>.4)continue;const m=G.mons.find(q=>q.gid===gid);const r=roomOf(m.x,m.y);if(!r)continue;const p=interiorFree(r,false);if(p)G.items.push({x:p.x,y:p.y,item:"ration"});}
   // one group starts out patrolling
@@ -5014,8 +5019,8 @@ function nearDoorToBar(o){return G.objs.filter(d=>d.type==="door"&&!d.gone&&!d.b
 async function barricade(o,d){const what=BARRICADE[o.type];if(o.type==="table")for(const s of tableSegs(o))s.gone=true;else o.gone=true;d.open=false;d.barred=what;d.wedged=true;G.steps+=6;makeNoise(d.x,d.y,6);
   computeLight();fov();await say(`You drag the ${what} across and jam it against the door. Nothing is getting through from the other side (and camping nearby will be safer).`,1500,true);}
 {const base=decoInteract;decoInteract=async function(o){if(BARRICADE[o.type]&&!o.gone&&mode==="explore"){const d=nearDoorToBar(o);
-    if(d){const c=await choose(`The ${BARRICADE[o.type]} could be used to barricade the door to the ${dirTo(o,d)}.`,[{t:"BARRICADE THE DOOR",sub:"Monsters can't get through it · a bit noisy"},{t:"SOMETHING ELSE",sub:"Search it, push it..."},{t:"LEAVE IT"}]);
-      if(c===0){await barricade(o,d);$("tBox").hidden=true;return;}if(c!==1){$("tBox").hidden=true;return;}}}
+    if(d){const c=await choose(`The ${BARRICADE[o.type]} could be used to barricade the door to the ${dirTo(o,d)}.`,[{t:o.searched?"PUSH IT, OTHER OPTIONS":"SEARCH IT",sub:o.searched?"Already searched":"See what's in it (more options after)"},{t:"BARRICADE THE DOOR",sub:"Monsters can't get through it · a bit noisy"},{t:"LEAVE IT"}]);
+      if(c===1){await barricade(o,d);$("tBox").hidden=true;return;}if(c!==0){$("tBox").hidden=true;return;}}}
   return base(o);};}
 {const base=doorInteract;doorInteract=async function(d){if(!d.barred)return base(d);
   const c=await choose(`This door is barricaded with a ${d.barred}.`,[{t:"CLEAR THE BARRICADE",sub:"Drag it aside so the door can open"},{t:"LEAVE IT"}]);$("tBox").hidden=true;
@@ -5853,12 +5858,13 @@ Object.assign(BLOCKERS,{tent:1});Object.assign(WOODEN,{tent:1});BUMP_NAME.tent="
 // ---------- fights you hear before you see ----------
 function skHeard(sk){const L=G.party[0];const u=skUnits(sk);if(!u.length)return false;const d=Math.min(...u.map(m=>cheb(m,L)));return d>=7&&d<=18&&!u.some(m=>seen(m.x,m.y));}
 {const base=skTick;skTick=async function(){for(const sk of G.skirmishes||[]){if(sk.floor!==G.floor||sk.state!=="pending"||sk.heard||sk.phase==="over")continue;if(!skHeard(sk))continue;sk.heard=true;const u=skUnits(sk);const L=G.party[0];
-    const c=await choose(`Shouting, screams and the clash of steel echo from the ${dirTo(L,u[0])}. Somebody is fighting over there.`,[{t:"INVESTIGATE",sub:"Head towards the noise, carefully"},{t:"IGNORE IT",sub:"Not your fight"}]);$("tBox").hidden=true;
-    if(c===0){G.autoWalk={x:u[0].x,y:u[0].y,sk:sk.id,n:0};setTimeout(autoWalkStep,200);}return true;}
+    const c=await choose(`Shouting, screams and the clash of steel echo from the ${dirTo(L,u[0])}. Somebody is fighting over there.`,[{t:"INVESTIGATE",sub:"Head towards the noise, carefully"},{t:"WAIT FOR IT TO END",sub:"Keep still and listen until the fighting stops"},{t:"IGNORE IT",sub:"Not your fight"}]);$("tBox").hidden=true;
+    if(c===0){G.autoWalk={x:u[0].x,y:u[0].y,sk:sk.id,n:0};setTimeout(autoWalkStep,200);}
+    else if(c===1){sk.heardAt=G.steps;G.steps+=75;await say("You keep still and listen. The clash of steel rises... and then fades. Silence. Whoever won is still over there.",1700,true);$("tBox").hidden=true;hud();}return true;}
   return base();};}
 function walkPath(L,tx,ty,near){const W=G.W;const start=L.y*W+L.x;const prev=new Map([[start,-1]]);const q=[start];let goal=-1;
   while(q.length){const c=q.shift();const x=c%W,y=(c/W)|0;if(cheb({x,y},{x:tx,y:ty})<=near&&los(x,y,tx,ty)){goal=c;break;}
-    for(const [dx,dy] of DIRS4){const nx=x+dx,ny=y+dy,k=ny*W+nx;if(prev.has(k)||isWall(nx,ny)||blocksObj(nx,ny)||unitAt(nx,ny)&&!heroAt(nx,ny)||(G.stairs&&G.stairs.x===nx&&G.stairs.y===ny))continue;const d=doorAt(nx,ny);if(d&&d.locked)continue;const t=trapAt(nx,ny);if(t&&t.found)continue;if(pitAt(nx,ny)||fireAt(nx,ny)||gnd(nx,ny)===GROUND.acid||gnd(nx,ny)===GROUND.oil)continue;prev.set(k,c);q.push(k);}}
+    for(const [dx,dy] of DIRS4){const nx=x+dx,ny=y+dy,k=ny*W+nx;if(prev.has(k)||isWall(nx,ny)||blocksObj(nx,ny)||unitAt(nx,ny)&&!heroAt(nx,ny)||(G.stairs&&G.stairs.x===nx&&G.stairs.y===ny))continue;const d=doorAt(nx,ny);if(d&&d.locked)continue;const t=trapAt(nx,ny);if(t&&!t.done)continue;if(pitAt(nx,ny)||fireAt(nx,ny)||gnd(nx,ny)===GROUND.acid||gnd(nx,ny)===GROUND.oil)continue;prev.set(k,c);q.push(k);}}
   if(goal<0)return null;const path=[];for(let c=goal;c!==start;c=prev.get(c))path.unshift(c);return path;}
 async function autoWalkStep(){const a=G&&G.autoWalk;if(!a)return;if(mode!=="explore"||G.over){G.autoWalk=null;return;}if(busy||choosing||sayState){setTimeout(autoWalkStep,250);return;}
   const sk=(G.skirmishes||[]).find(s=>s.id===a.sk);if(!sk||sk.revealed||a.n++>40){G.autoWalk=null;return;}const L=G.party[0];const p=walkPath(L,a.x,a.y,6);if(!p||!p.length){G.autoWalk=null;return;}
@@ -6763,7 +6769,7 @@ Object.assign(FEAT_OPTS,{heavyarmour:{name:"Heavily Armoured",desc:"Trained in h
 
 // ---------- choices you can still take go to the top ----------
 {const base=choose;choose=function(q,opts){if(!Array.isArray(opts)||opts.length<2)return base(q,opts);const order=opts.map((o,i)=>i);
-  order.sort((a,b)=>((opts[a]&&opts[a].dis)?1:0)-((opts[b]&&opts[b].dis)?1:0));if(order.every((v,i)=>v===i))return base(q,opts);
+  const rank=o=>o&&o.dis?2:o&&/^(SEARCH|PRY IT OPEN|LOOK INSIDE|EXAMINE)/.test(o.t||"")?0:1;order.sort((a,b)=>rank(opts[a])-rank(opts[b]));if(order.every((v,i)=>v===i))return base(q,opts);
   return base(q,order.map(i=>opts[i])).then(r=>r>=0&&r<order.length?order[r]:r);};}
 
 // ---------- icons for the exploring toggles ----------
@@ -6779,6 +6785,52 @@ function setToggleIcon(el,glyph,label){if(!el)return;if(el.dataset.g===glyph&&el
 // ---------- the Periapt of Wound Closure can crack when it saves you ----------
 {const base=heroDowned;heroDowned=async function(h,over,o){const had=h&&h.side==="h"&&h.gear&&h.gear.includes("periapt");const r=await base(h,over,o);
   if(had&&h.down&&!h.dead&&h.stable&&Math.random()<1/3){h.gear=h.gear.filter(x=>x!=="periapt");log(`The ${esc(h.name)}'s Periapt of Wound Closure holds them to life... then cracks and crumbles to dust.`,"hurt");}return r;};}
+
+// ================= pits you can shove people into, picked-clean things vanish, waiting for a fire to burn out =================
+// ---------- shoving someone into a pit ----------
+const pitHere=(x,y)=>pitAt(x,y)||(G.traps||[]).find(t=>t.type==="pit"&&!t.done&&t.x===x&&t.y===y)||null;
+const cantFall=u=>u.big||u.key==="bat"||(u.tr&&u.tr.flyer)||(u.side==="h"&&u.wild&&u.wild.form==="spider");
+async function pitCheck(u){if(!u||!C)return;const p=pitHere(u.x,u.y);if(!p)return;
+  if(p.type==="pit"&&!pitAt(u.x,u.y)){p.done=true;p.found=true;openPit(u.x,u.y);computeLight();}
+  if(cantFall(u)){float(u,"FLUTTERS","#c0e0ff");return;}
+  if(u.side==="m"){if(u.hp<=0)return;float(u,"FALLS!","#ffb070");await say(`The ${u.name} tumbles into the pit... and doesn't come back up!`,1100);await dealDamage(u,u.hp+99,"bludgeoning",{fall:true});return;}
+  if(u.side==="h"&&!u.down&&!u.dead&&!u.st.inPit){u.st.inPit=true;u.st.prone=true;float(u,"IN THE PIT","#ffb070");await say(`The ${u.name} lands at the bottom of the pit! It'll take an action to climb out.`,1100);}}
+{const base=pushUnit;pushUnit=async function(u,dx,dy,n){await base(u,dx,dy,n);await pitCheck(u);};}
+// what a shove would do, so you can see a pit is behind them
+{const base=pushResult;pushResult=function(t,dx,dy){const p=pitHere(t.x+dx,t.y+dy);if(p&&!unitAt(t.x+dx,t.y+dy)&&(p.type!=="pit"||p.found||pitAt(t.x+dx,t.y+dy)))return t.side==="m"&&!cantFall(t)?"into the pit! (it won't come back)":"into the pit";return base(t,dx,dy);};}
+// stuck in a pit: no moving until you climb out
+{const base=heroTurn;heroTurn=function(u){const r=base(u);if(u&&u.st.inPit&&C){C.moveLeft=0;buildPanel();}return r;};}
+{const base=actionButtons;actionButtons=function(u){const B=base(u);if(!u||!u.st.inPit||!C)return B;
+  B.unshift({t:"CLIMB OUT OF THE PIT",sub:`Action · Athletics DC 12 · ${oddsTag(u,"athletics",12)}`,dis:!hasAction(),f:async()=>{busy=true;C.actions--;const r=await check(u,"athletics",12);
+    if(r.ok){const sp=DIRS8.map(([a,b])=>({x:u.x+a,y:u.y+b})).filter(p=>inB(p.x,p.y)&&!isWall(p.x,p.y)&&!blocksObj(p.x,p.y)&&!unitAt(p.x,p.y)&&!pitHere(p.x,p.y));
+      delete u.st.inPit;delete u.st.prone;if(sp.length){const p=sp[0];u.x=p.x;u.y=p.y;}await say(`The ${u.name} hauls themselves up out of the pit. (${r.txt})`,900);}
+    else await say(`The ${u.name} scrabbles at the walls and slides back down. (${r.txt})`,900);afterAction();}});return B;};}
+// clever, strong foes try to shove heroes into pits (goblins and kobolds know better than to try)
+const pitShover=m=>isSmart(m)&&!/goblin|kobold|archer|shaman/.test(m.key)&&(m.key.startsWith("orc")||!!(m.tr&&m.tr.rival)||!!HUMANOID[m.key])&&abm(m,"str")>=1&&!m.big;
+async function pitShove(m){if(!C||m.hp<=0||m.pitTried===C.round||!pitShover(m))return false;
+  for(const h of targetsOf(m).filter(t=>t.side==="h"&&!t.down&&!t.dead&&!t.st.inPit&&cheb(t,m)===1&&!cantFall(t))){const dx=Math.sign(h.x-m.x),dy=Math.sign(h.y-m.y);const bx=h.x+dx,by=h.y+dy;
+    if(!pitHere(bx,by)||unitAt(bx,by)||Math.random()<.4)continue;m.pitTried=C.round;
+    const ra=rnd(20)+abm(m,"str")+2;const tsk=skillBonus(h,"athletics")>=skillBonus(h,"acrobatics")?"athletics":"acrobatics";const rt=rnd(20)+skillBonus(h,tsk);
+    if(ra<rt){await say(`The ${m.name} tries to shove the ${h.name} into the pit, but they hold their ground! (${ra} vs ${rt})`,1100);return true;}
+    await say(`The ${m.name} slams into the ${h.name} and shoves them backwards into the pit! (${ra} vs ${rt})`,1100);await pushUnit(h,dx,dy,1);return true;}return false;}
+{const base=monsterFire;monsterFire=async function(m){if(await pitShove(m))return true;return base(m);};}
+// when the fight ends, the others haul anyone left in a pit back out (tiring work)
+{const base=victory;victory=async function(){const stuck=G.party.filter(h=>h.st&&h.st.inPit);for(const h of stuck){delete h.st.inPit;const p=nearFree(h.x,h.y);if(p&&pitAt(h.x,h.y)){h.x=p.x;h.y=p.y;h.dx=h.x*TS;h.dy=h.y*TS;}}
+  const r=await base();if(stuck.length){G.fatigue=(G.fatigue||0)+1;log(`The party hauls ${stuck.map(h=>esc(h.nick||h.name)).join(" and ")} out of the pit. Everyone's a bit more tired.`,"miss");hud();}return r;};}
+
+// ---------- picked mushrooms and searched animal carcasses are gone ----------
+{const base=D2_ACT.fungus;D2_ACT.fungus=async o=>{await base(o);if(o.picked)o.gone=true;};}
+{const base=makeCorpse;makeCorpse=function(m){base(m);const c=G.corpses[G.corpses.length-1];if(c&&m.tr&&m.tr.mind==="beast"&&!HUMAN[m.key])c.beast=true;};}
+{const base=corpseInteract;corpseInteract=async function(c){await base(c);if(c.beast&&c.searched){const i=G.corpses.indexOf(c);if(i>=0)G.corpses.splice(i,1);}};}
+
+// ---------- after setting something alight, you can wait for it to burn out ----------
+{const base=setAlight;setAlight=function(o){const was=o.burn;base(o);if(!was&&o.burn&&mode==="explore"&&G&&!G.burnWatch){G.burnWatch=o;setTimeout(burnPrompt,400);}};}
+async function burnPrompt(){const o=G&&G.burnWatch;if(!o)return;if(mode!=="explore"||o.gone||!o.burn){G.burnWatch=null;return;}
+  if(busy||choosing||sayState){setTimeout(burnPrompt,300);return;}
+  const nm=(BUMP_NAME[o.type]||"The fire").replace(/^An? /,"").toLowerCase();
+  const c=await choose(`The ${nm} is burning.`,[{t:"WAIT FOR IT TO BURN OUT",sub:"Stay put until it's gone · the smoke and light may draw attention"},{t:"CARRY ON"}]);$("tBox").hidden=true;
+  if(c===0){for(let i=0;i<40&&mode==="explore"&&!o.gone&&o.burn>0;i++){await waitStep();await wait(110);}if(mode==="explore")toast(o.gone?`The ${nm} burns away to ash.`:"You stop waiting.");}
+  G.burnWatch=null;}
 
 // ================= the character art: the "Basic Humanoid II" pack, plus sprites drawn to match it =================
 // The pack is licensed for use in this game only. The atlas is built by tools/art/export.py and embedded at build time.
