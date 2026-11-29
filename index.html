@@ -397,6 +397,10 @@ button.gtile{cursor:pointer}
 .item .have{display:inline-flex;align-items:center;gap:3px;margin-left:6px;padding:1px 6px;border-radius:8px;background:rgba(0,0,0,.25);font-size:12px;color:var(--gold);vertical-align:middle}
 .item .have canvas{width:12px;height:12px;image-rendering:pixelated}
 #tglRow .chip .tglicon{width:20px;height:20px;image-rendering:pixelated;display:block;margin:0 auto}
+.zoombtn{right:auto;left:2%}
+/* phones: let the game screen use nearly the full width */
+.app.port{padding-left:max(4px,env(safe-area-inset-left,0px));padding-right:max(4px,env(safe-area-inset-right,0px))}
+.app.port .bezel{padding:4px;border-radius:8px 8px 18px 8px}
 
 </style>
 
@@ -414,6 +418,7 @@ button.gtile{cursor:pointer}
     <div class="screen" id="screenWrap">
       <canvas id="screen" width="240" height="160" aria-label="Game screen"></canvas>
       <button class="lookbtn" id="lookBtn" type="button" aria-label="Look ahead">LOOK</button>
+      <button class="lookbtn zoombtn" id="zoomBtn" type="button" aria-label="Change screen zoom" hidden>ZOOM</button>
       <div class="tbox" id="tBox" hidden><span id="tText"></span><i id="tMore" hidden>▼</i></div>
     </div>
   </div>
@@ -1088,7 +1093,7 @@ function chest2(open,mimic){const P=P2(16,16);const w="#9a6838",band="#c8a040";
 
 // ================= world: map, features, light, sight, paths =================
 let cv=$("screen"),ctx=cv.getContext("2d");ctx.imageSmoothingEnabled=false;
-const SW=240,TS=16;let SH=160;// the screen is 240 pixels wide; on a tall phone it can show more rows (SH grows)
+let SW=240;const TS=16;let SH=160;// the screen is 240 pixels wide; on a tall phone it can show more rows (SH grows)
 let G=null,C=null,mode="title",busy=false,camFocus=null;
 const cam={x:0,y:0,shake:0};
 const fx=[];
@@ -1300,7 +1305,11 @@ function dijkstra(u,maxCost,opts){opts=opts||{};const W=G.W,start=u.y*W+u.x;cons
   return best;}
 function pathTo(dist,k){const p=[];while(k!==-1&&dist.has(k)){p.unshift(k);k=dist.get(k).p;}return p.slice(1);}
 
-function setScreenRows(h){h=Math.max(160,Math.min(420,Math.round(h)));if(h===SH)return;SH=h;cv.height=SH;ctx.imageSmoothingEnabled=false;cv.style.aspectRatio=`240/${SH}`;}
+function setScreenRows(h){h=Math.max(Math.round(SW*2/3),Math.min(420,Math.round(h)));if(h===SH)return;SH=h;cv.height=SH;ctx.imageSmoothingEnabled=false;cv.style.aspectRatio=`${SW}/${SH}`;}
+// zoom: a narrower view (fewer squares across) drawn at the same size makes everything bigger
+const ZOOMS=[{w:240,label:"1×"},{w:192,label:"1.25×"},{w:160,label:"1.5×"}];
+function zoomLevel(){try{const z=localStorage.getItem("lc_zoom");if(z!==null)return Math.max(0,Math.min(ZOOMS.length-1,+z));}catch(e){}return matchMedia("(max-width: 700px)").matches?1:0;}
+function setScreenCols(w){if(w===SW)return;SW=w;cv.width=SW;cv.height=SH;ctx.imageSmoothingEnabled=false;cv.style.aspectRatio=`${SW}/${SH}`;}
 
 // ===== Fire Red-style cave terrain: painted per pixel once per floor (and again when the ground changes) =====
 function rng(seed){return function(){seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
@@ -4039,7 +4048,7 @@ function draw(t,dt){const sp=dt*TS/115;
     if(mode==="explore"){cam.x=tx;cam.y=ty;}else{cam.x+=(tx-cam.x)*.12;cam.y+=(ty-cam.y)*.12;}}
   let camX=Math.round(cam.x),camY=Math.round(cam.y);if(t-cam.shake<260){camX+=ri(-2,2);camY+=ri(-2,2);}
   ctx.fillStyle="#080706";ctx.fillRect(0,0,SW,SH);ctx.drawImage(G.terr,camX,camY,SW,SH,0,0,SW,SH);
-  const x0=Math.floor(camX/TS),y0=Math.floor(camY/TS),x1=x0+SW/TS+1,y1=y0+SH/TS+1;const vis=(x,y)=>G.demo||seen(x,y);
+  const x0=Math.floor(camX/TS),y0=Math.floor(camY/TS),x1=x0+Math.ceil(SW/TS)+1,y1=y0+SH/TS+1;const vis=(x,y)=>G.demo||seen(x,y);
   // fire
   for(const k of G.fire.keys()){const x=k%G.W,y=(k/G.W)|0;if(x<x0-1||x>x1||y<y0-1||y>y1||!G.explored[y][x])continue;drawFire(x*TS-camX,y*TS-camY,t,k);}
   // doors, torches, traps
@@ -6898,14 +6907,15 @@ setInterval(()=>{if(!G){ghostSince=0;return;}const ghost=(sayState&&$("tBox").hi
 const WIDE_TOP=46,WIDE_BOTTOM=232,PORT_ROW=40,PORT_BOTTOM=176;// PC layout: space kept above the screen (turn order) and below it (choices, action bar)
 (function(){const LOG_MIN=44;let queued=false;
   function fitScreen(){queued=false;const app=$("app"),bz=document.querySelector(".bezel");if(!app||!bz)return;
+    setScreenCols(app.classList.contains("port")?ZOOMS[zoomLevel()].w:240);const zb=$("zoomBtn");if(zb){zb.hidden=!app.classList.contains("port");zb.textContent="ZOOM "+ZOOMS[zoomLevel()].label;}
     if(app.classList.contains("port")){// tall phone: the screen fills the width and grows taller to use the free space (it shows more of the dungeon)
       const bs=getComputedStyle(bz);const padX=parseFloat(bs.paddingLeft)+parseFloat(bs.paddingRight),padY=parseFloat(bs.paddingTop)+parseFloat(bs.paddingBottom);
       const cs=getComputedStyle(app);const gap=parseFloat(cs.rowGap)||0;let used=parseFloat(cs.paddingTop)+parseFloat(cs.paddingBottom);
       for(const id of ["party","fxRow","rail"]){const e=$(id);if(e&&(!e.hidden||id==="fxRow"))used+=(id==="fxRow"?24:e.offsetHeight)+gap;}
       used+=document.querySelector(".top").offsetHeight+gap+document.querySelector(".hud").offsetHeight+gap+PORT_ROW+gap+PORT_BOTTOM+gap;
-      const full=app.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight);const sc=(full-padX)/240;const avail=app.clientHeight-used-padY;
-      if(avail>=160*sc){setScreenRows(avail/sc);bz.style.minWidth="0";bz.style.width=full+"px";return;}
-      setScreenRows(160);bz.style.minWidth="0";bz.style.width=Math.max(150,Math.min(full,Math.floor(avail*1.5+padX)))+"px";return;}
+      const full=app.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight);const sc=(full-padX)/SW;const avail=app.clientHeight-used-padY;
+      if(avail>=SW*2/3*sc){setScreenRows(avail/sc);bz.style.minWidth="0";bz.style.width=full+"px";return;}
+      setScreenRows(SW*2/3);bz.style.minWidth="0";bz.style.width=Math.max(150,Math.min(full,Math.floor(avail*1.5+padX)))+"px";return;}
     setScreenRows(160);
     if(app.classList.contains("land")){const col=$("colC");const bs=getComputedStyle(bz);const padX=parseFloat(bs.paddingLeft)+parseFloat(bs.paddingRight),padY=parseFloat(bs.paddingTop)+parseFloat(bs.paddingBottom);
       const sc=Math.min((col.clientWidth-padX)/240,(col.clientHeight-padY)/160);bz.style.minWidth="0";bz.style.width=Math.max(120,Math.floor(240*sc+padX))+"px";return;}
@@ -6922,7 +6932,8 @@ const WIDE_TOP=46,WIDE_BOTTOM=232,PORT_ROW=40,PORT_BOTTOM=176;// PC layout: spac
   window.addEventListener("resize",queue);if(window.visualViewport)visualViewport.addEventListener("resize",queue);
   if(document.fonts&&document.fonts.ready)document.fonts.ready.then(queue);
   if(window.ResizeObserver){const ro=new ResizeObserver(queue);const app=$("app");if(app){ro.observe(app);for(const el of app.children)if(!el.classList.contains("bezel")&&!el.classList.contains("log"))ro.observe(el);}}
-  queue();})();
+  queue();
+  const zb=$("zoomBtn");if(zb)zb.addEventListener("click",e=>{e.stopPropagation();const n=(zoomLevel()+1)%ZOOMS.length;try{localStorage.setItem("lc_zoom",String(n));}catch(er){}SH=0;fitScreen();toast(`Screen zoom ${ZOOMS[n].label}`);});})();
 
 // ---------- PC layout: the game screen in the middle (Solasta-style), menu icons down the left, party and log on the right ----------
 Object.assign(GLYPHS,{
