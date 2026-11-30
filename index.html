@@ -6812,11 +6812,12 @@ Object.assign(FEAT_OPTS,{heavyarmour:{name:"Heavily Armoured",desc:"Trained in h
 Object.assign(GLYPHS,{
   lanternOn:["....SSSS....","...S....S...","..SSSSSSSS..","..SyyyyyyS..","..SyyooyyS..","..SyoyyoyS..","..SyyrryyS..","..SyyyyyyS..","..SSSSSSSS..","...SSSSSS...","............","............"],
   lanternOff:["....SSSS....","...S....S...","..SSSSSSSS..","..SkkkkkkS..","..SkkkkkkS..","..SkkSSkkS..","..SkkkkkkS..","..SkkkkkkS..","..SSSSSSSS..","...SSSSSS...","............","............"],
-  magnify:["............","...ssss.....","..s....s....",".s..cc..s...",".s.c....s...",".s......s...","..s....s....","...ssssNN...","........NN..",".........NN.","..........N.","............"],
+  magnify:["............","...ssss.....","..s....s....",".s..cc..s...",".s.c....s...",".s......s...","..s....s....","...sssskk...","........kk..",".........kk.","..........k.","............"],
+  eyeOn:["............","............","............","...ssswws...","..swwwkkws..",".swwwkkkwws.",".swwwkkkwws.","..swwwkkws..","...ssswws...","............","............","............"],
   eyeOff:["............","..........rR",".........rR.","..ssswwsrR..",".swwwkkrRws.","swwwkkrRwwws","swwwkrRkwwws",".swwrRkwwws.","..srRwwsss..","..rR........",".rR.........","............"]});
 function setToggleIcon(el,glyph,label){if(!el)return;if(el.dataset.g===glyph&&el.querySelector("canvas"))return;el.dataset.g=glyph;el.innerHTML="";const c=document.createElement("canvas");c.width=c.height=12;c.className="tglicon";c.getContext("2d").drawImage(glyphCanvas(glyph),0,0);el.appendChild(c);el.title=label;el.setAttribute("aria-label",label);}
 {const base=hud;hud=function(...a){const r=base(...a);try{if(G&&!G.demo){const on=!!(G.light&&G.fuel>0);setToggleIcon($("tgLight"),on?"lanternOn":"lanternOff",on?"Light on (tap to put it out)":"Light off (tap to light it)");
-    setToggleIcon($("tgSearch"),"magnify","Search");setToggleIcon($("tgSneak"),"eyeOff",G.sneak?"Sneaking (tap to stop)":"Sneak");}}catch(e){}return r;};}
+    setToggleIcon($("tgSearch"),"magnify","Search");setToggleIcon($("tgSneak"),G.sneak?"eyeOn":"eyeOff",G.sneak?"Sneaking (tap to stop)":"Sneak");}}catch(e){}return r;};}
 
 // ---------- the Periapt of Wound Closure can crack when it saves you ----------
 {const base=heroDowned;heroDowned=async function(h,over,o){const had=h&&h.side==="h"&&h.gear&&h.gear.includes("periapt");const r=await base(h,over,o);
