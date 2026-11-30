@@ -7330,7 +7330,7 @@ async function runFlight(){const F=G.flight;F.done=true;const r=G.rooms[F.room];
 const LEADER_OF={goblin:"Goblin Leader",kobold:"Kobold Leader"};
 function promoteLeaders(){const byG={};for(const m of G.mons)if(m.gid&&m.hp>0&&!m.peace&&/^(goblin|kobold)/.test(m.key||""))(byG[m.gid]=byG[m.gid]||[]).push(m);
   for(const grp of Object.values(byG)){if(grp.length<2||grp.some(m=>m.boss||m.leader||m.key==="goblinboss")||Math.random()>.3)continue;const m=grp.find(q=>LEADER_OF[q.key]);if(!m)continue;
-    Object.assign(m,{leader:true,name:LEADER_OF[m.key],maxHp:Math.round(m.maxHp*1.6),hit:(m.hit||0)+1,ac:(m.ac||10)+1,xp:Math.round((m.xp||10)*2)});m.hp=m.maxHp;if(m.dmg&&!/[+-]\d+$/.test(m.dmg))m.dmg+="+1";}}
+    Object.assign(m,{leader:true,sprite:m.key+"_lead",name:LEADER_OF[m.key],maxHp:Math.round(m.maxHp*1.6),hit:(m.hit||0)+1,ac:(m.ac||10)+1,xp:Math.round((m.xp||10)*2)});m.hp=m.maxHp;if(m.dmg&&!/[+-]\d+$/.test(m.dmg))m.dmg+="+1";}}
 {const base=genFloor;genFloor=function(){const r=base();try{promoteLeaders();}catch(e){}return r;};}
 {const base=monsterDies;monsterDies=async function(m,o){const r=await base(m,o);try{if(m&&m.leader&&C){const rest=C.units.filter(u=>u.side==="m"&&u.gid===m.gid&&u.hp>0&&u.inCombat&&!u.fleeing);
     if(rest.length&&Math.random()<.35){for(const u of rest){u.fleeing=true;float(u,"FLEE!","#ffffff");}log(`With their leader dead, the ${esc(rest[0].name.toLowerCase())}s lose their nerve and run!`,"gold");}}}catch(e){}return r;};}
@@ -7345,6 +7345,16 @@ function promoteLeaders(){const byG={};for(const m of G.mons)if(m.gid&&m.hp>0&&!
 {const base=monsterPreTurn;monsterPreTurn=async function(m){if(m&&m.escort&&C){float(m,"COWERS","#c0c0c0");await wait(250);return true;}return base(m);};}
 {const base=monsterDies;monsterDies=async function(m,o){const r=await base(m,o);if(m&&m.escort){G.escort=null;m.follow=false;log("The apprentice falls. They won't be going home.","hurt");toast("The apprentice is dead.");}return r;};}
 {const base=victory;victory=async function(...a){for(const m of G.mons)if(m.escort&&m.hp>0){m.team=null;m.peace=true;m.state="idle";}return base(...a);};}
+// leaders wear a black version of their gang's clothes
+const LEADER_CLOTH={goblin:["#c7935d","#a15735","#dab580","#682a19","#512c00"],kobold:["#4a4a5a","#2e2e3c"]};
+const BLACK_RAMP=["#0c0c10","#16161c","#202028","#2c2a34","#3a3842"];
+HUMAN.goblin_lead=1;HUMAN.kobold_lead=1;LOOKS.goblin_lead=LOOKS.goblin;LOOKS.kobold_lead=LOOKS.kobold;
+{const base=heroSpr;heroSpr=function(cls,dir,frame,race){const mm=/^(goblin|kobold)_lead$/.exec(cls||"");if(!mm)return base(cls,dir,frame,race);
+  const k="LEAD"+cls+dir+(frame===1||frame===2?1:0);if(sprCache[k])return sprCache[k];const src=heroSpr(mm[1],dir,frame,race);// the outermost version, with the pack art
+  const cols=LEADER_CLOTH[mm[1]].slice().sort((a,b)=>lum(a)-lum(b));const map={};cols.forEach((c,i)=>{map[c]=BLACK_RAMP[Math.min(BLACK_RAMP.length-1,Math.round(i*(BLACK_RAMP.length-1)/Math.max(1,cols.length-1)))+(mm[1]==="kobold"?0:0)];});
+  const hex=(r,g,b)=>"#"+[r,g,b].map(n=>n.toString(16).padStart(2,"0")).join("");
+  const c=recolorCanvas(src,(r,g,b)=>{const t=map[hex(r,g,b)];if(!t)return null;const n=parseInt(t.slice(1),16);return [n>>16&255,n>>8&255,n&255];});
+  if(ART.ready)sprCache[k]=c;return c;};}
 
 // ================= rare events: little things that happen now and then, to make floors feel alive =================
 // About 2 floors in 5 get one of these. Each one happens at most once per run.
