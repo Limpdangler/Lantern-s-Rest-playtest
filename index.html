@@ -5980,7 +5980,39 @@ function seededRandom(seed) {
   };
 }
 const NATIVE_RANDOM = Math.random;
+// ---------- building a new floor, in order ----------
+// Everything here follows the dungeon seed, so the same seed always gives the same floors.
 function genFloor() {
+  if (!G || G.seed === undefined || G.demo) return newFloorSteps();
+  const prev = Math.random;
+  Math.random = seededRandom(G.seed * 31 + G.floor * 7907 + (G.reroll || 0) * 104723 + 12345);
+  try {
+    return newFloorSteps();
+  } finally {
+    Math.random = prev;
+  }
+}
+function newFloorSteps() {
+  const escortBefore = G && G.escort;
+  saveFloorSnapshot(); // for the softlock floor reroll
+  rivalsBeforeNewFloor();
+  buildFloorLayout(); // the map, rooms, monsters, loot and furniture
+  if (!G) return;
+  rivalsAfterNewFloor();
+  try {
+    planFlight(); // people who might come running out of a room
+  } catch (e) {}
+  try {
+    promoteLeaders(); // goblin and kobold leaders
+  } catch (e) {}
+  try {
+    rareOnNewFloor(escortBefore);
+  } catch (e) {
+    console.warn("rare events", e);
+  }
+}
+// the map itself, built from its own seed (kept separate so older seeds give the same layouts)
+function buildFloorLayout() {
   if (G && G.seed !== undefined && !G.demo) {
     const prev = Math.random;
     Math.random = seededRandom(G.seed * 7919 + G.floor * 104729 + (G.reroll || 0) * 15485863);
@@ -7645,7 +7677,33 @@ function gearFx(h) {
   }
   return f;
 }
+// ---------- Armour Class: the base number, then armour, shields, class features and spells, in order ----------
 function acOf(u) {
+  let ac = acBasics(u);
+  if (!u || u.side !== "h" || u.wild) return ac;
+  // armour you're actually wearing replaces the class's default armour
+  if (armourOf(u) && !(u.armourOff && u.info.unarmAC))
+    ac = ac - u.def.ac + armourAC(u) + (SHIELD_USERS.includes(u.id) ? 2 : 0);
+  if (SHIELD_USERS.includes(u.id) && !u.shieldBroken && twoHandedMain(u)) ac -= 2;
+  // shields are real items: swap the old built-in +2 for the shield actually held
+  if (!(u.armourOff && u.info.unarmAC)) {
+    const sid = shieldOf(u);
+    const implicit = SHIELD_USERS.includes(u.id) && !twoHandedMain(u) ? 2 : 0;
+    ac = ac - implicit + (sid && hasShield(u) ? SHIELDS[sid].ac : 0);
+  }
+  if (isH(u, "fighter", "champion", 10) && !u.armourOff) ac += 1; // champions' extra fighting style
+  // Mage Armour (no armour on) and Barkskin set a minimum
+  if (
+    u.mageArmor &&
+    (u.armourOff ||
+      (!u.armourItem && (u.id === "wizard" || u.id === "monk" || !u.info.armour || u.info.armour === "none")))
+  )
+    ac = Math.max(ac, 13 + abm(u, "dex"));
+  if (u.st.barkskin) ac = Math.max(ac, 16);
+  return ac;
+}
+// the base Armour Class: class or monster AC, DEX, conditions and magic
+function acBasics(u) {
   if (u.side === "m") return u.ac;
   const curse = G.curseFloor === G.floor ? 1 : 0;
   if (u.wild) return (u.wild.form === "bear" ? 11 : 13) - curse;
@@ -7822,7 +7880,85 @@ function saveRoll(u, a, dc, o) {
 }
 
 // ---------- weapons & attack maths ----------
+// ---------- which weapon someone is using (main or alt), in order of what takes priority ----------
 function weaponOf(u, which) {
+  let w = chosenWeapon(u, which);
+  // monsters with a melee backup switch to it when someone is right next to them
+  if (u && u.side === "m" && u.tr && u.tr.swap && !w.melee) {
+    const near = (typeof targetsOf === "function" ? targetsOf(u) : heroesUp()).some(t => cheb(t, u) <= 1);
+    if (near)
+      w = {
+        name: u.tr.swap.name,
+        dice: u.tr.swap.dice,
+        type: u.tr.swap.type,
+        range: 1,
+        melee: true,
+        spell: false
+      };
+  }
+  // heroes who chose to throw javelins instead of axes (or the other way round)
+  if (u && u.side === "h" && !u.wild && u.throwSwap && w && w.thrown && !w.found && THROW_SWAP[w.name])
+    w = Object.assign({}, w, THROW_SWAP[w.name]);
+  return w;
+}
+function chosenWeapon(u, which) {
+  if (u && u.side === "h" && !u.wild) {
+    // 1. a weapon item equipped in that slot
+    migrateWpn(u);
+    const slot = which || "main";
+    const id = u.wslot[slot];
+    if (id && slotOpen(u, slot)) {
+      const o = weaponFromItem(u, id);
+      if (o) {
+        o.two = !!WEAPONS[parseWeapon(id).key].two;
+        return o;
+      }
+    }
+    // 2. an older-style found weapon
+    if (u.wpn && slot === (castsMain(u) ? "alt" : "main")) {
+      const o = weaponFromItem(u, u.wpn);
+      if (o) return o;
+    }
+    // 3. the gunslinger's pistol and sidearm
+    if (u.sub === "gunslinger") {
+      if (slot !== "alt")
+        return {
+          name: "Pistol",
+          abil: "dex",
+          finesse: true,
+          dice: "1d10",
+          type: "piercing",
+          range: 6,
+          gun: true,
+          melee: false
+        };
+      return u.gsAlt === "whip"
+        ? {
+            name: "Whip",
+            abil: "dex",
+            finesse: true,
+            dice: "1d4",
+            type: "slashing",
+            range: 1,
+            reach: 2,
+            melee: true,
+            whip: true
+          }
+        : {
+            name: "Shortsword",
+            abil: "dex",
+            finesse: true,
+            dice: "1d6",
+            type: "piercing",
+            range: 1,
+            melee: true
+          };
+    }
+  }
+  // 4. the class's or monster's standard weapon
+  return weaponBasics(u, which);
+}
+function weaponBasics(u, which) {
   if (u.side === "m")
     return {
       name: u.tr.atk,
@@ -8155,7 +8291,36 @@ async function attackInner(a, t, w, o) {
 }
 
 // ---------- damage, healing, death ----------
+// ---------- taking damage: who can be hurt at all, immunities, then the hit itself, in order ----------
 async function dealDamage(u, amt, type, o) {
+  // ghosts: attacks pass through them, and they can't touch anything
+  if (isEther(u) && amt > 0) {
+    float(u, "PASSES THROUGH", "#d0d8ff");
+    log(`It passes straight through the ghostly ${esc(u.name)}.`, "miss");
+    return 0;
+  }
+  if (o && isEther(o.src) && amt > 0 && u !== o.src) {
+    float(u, "NO EFFECT", "#d0d8ff");
+    log(`The ghostly ${esc(o.src.name)} can't touch anything.`, "miss");
+    return 0;
+  }
+  // magic items: fire immunity, poison resistance
+  if (u && u.side === "h" && type === "fire" && gearFx(u).fireImm && amt > 0) {
+    float(u, "IMMUNE", "#ffb070");
+    return 0;
+  }
+  if (u && u.side === "h" && type === "poison" && gearFx(u).poisonRes) amt = Math.floor(amt / 2);
+  // fire or acid stops a troll-like monster regenerating next turn
+  if (u && u.side === "m" && u.tr && u.tr.regen && u.tr.regen.stop.includes(type) && amt > 0)
+    u.noRegen = (C ? C.round : 0) + 1;
+  // hurting a neutral creature makes its friends turn on you
+  if (u && u.side === "m" && u.neutral && amt > 0 && o && o.src && o.src.side === "h" && u.hp > 0)
+    provoke(u, `The ${o.src.name} hurt one of the ${u.name}'s friends`);
+  // lightning in water spreads; otherwise, the hit itself
+  return lightningInWater(u, amt, type, o);
+}
+// the hit itself: resistances, temporary HP, dropping to 0, death
+async function dealDamageBasics(u, amt, type, o) {
   o = o || {};
   if (u.dead || (u.side === "m" && (u.hp <= 0 || u._dead))) return 0;
   if (u.side === "h" && u.down) {
@@ -9265,7 +9430,32 @@ function useAttack(u) {
   C.attacksLeft--;
 }
 const hasAction = () => C.actions > 0;
+// ---------- the start of a hero's turn (or an allied rival's), in order ----------
 function heroTurn(u) {
+  if (u && gearFx(u).poisonRes && u.st.poisoned) delete u.st.poisoned; // magic items that cure poison
+  if (u && u.side === "h") {
+    u.dispHit = false;
+    const r = gearFx(u).regen; // magic items that heal each turn
+    if (r && !u.down && !u.dead && u.hp < u.maxHp) {
+      u.hp = Math.min(u.maxHp, u.hp + r);
+      float(u, "+" + r, "#8aff7a");
+    }
+  }
+  if (u.st.paralysed && u.st.paralysed.ghoul) ghoulParalysisTurn(u);
+  else {
+    heroTurnBasics(u);
+    if (u.rival && mode === "combat" && C && C.cur === u) allyTurn(u); // allied rivals act on their own
+  }
+  if (u && u.st.inPit && C) {
+    C.moveLeft = 0; // stuck in a pit: no moving until you climb out
+    buildPanel();
+  }
+  try {
+    shakeOffConditions(u);
+  } catch (e) {}
+}
+// resetting actions, movement and per-turn effects
+function heroTurnBasics(u) {
   u.readied = null;
   C.meleeAttacked = false;
   C.moveLeft = speedOf(u);
@@ -10215,7 +10405,36 @@ async function castFireball(u, x, y, lvl, dc) {
 }
 
 // ---------- general actions ----------
+// ---------- the ACTIONS list in combat: the basic actions, then adjustments, in order ----------
 function actionButtons(u) {
+  let B = actionButtonsBasics(u);
+  // no spellcasting in armour you aren't trained in
+  if (armourNonProf(u)) {
+    const w = weaponOf(u, "main");
+    const ms = w.spell ? w.name.toUpperCase() : null;
+    for (const b of B)
+      if (/slot|spell|cantrip/i.test(b.sub || "") || (ms && String(b.t).toUpperCase().includes(ms))) {
+        b.dis = true;
+        b.sub = "Can't cast spells in armour you aren't trained in";
+      }
+  }
+  // animals can't use hands, items or spells
+  if (u.wild)
+    B = B.filter(
+      b =>
+        !/STABILI|SNUFF|PICK LOCK|OPEN DOOR|CLOSE DOOR|DISARM|POISON|DIP|THROW|GIVE|LIGHT|SHIELD|ARMOUR|SPELL|CAST|SHOOT|RELOAD|JAM/.test(
+          String(b.t).toUpperCase()
+        )
+    );
+  if (u && u.st.inPit && C) B.unshift(climbOutButton(u)); // stuck in a pit
+  const whole = C && wholenessBtn(u, true); // open hand monks
+  if (whole) B.push(whole);
+  const swap = C && swapThrowBtn(u, true); // switch between axes and javelins
+  if (swap) B.push(swap);
+  return B;
+}
+// the standard actions: attack, dash, dodge, help, hide, shove...
+function actionButtonsBasics(u) {
   const B = [];
   const act = hasAction() && C.attacksLeft === 0;
   B.push({
@@ -13736,9 +13955,19 @@ function leaveCampfire() {
   const near = [[0, 0]].concat(DIRS8).map(([dx, dy]) => ({ x: L.x + dx, y: L.y + dy }));
   const clear = p => !isWall(p.x, p.y) && !objAt(p.x, p.y) && !doorAt(p.x, p.y) && gnd(p.x, p.y) === 0;
   const spot =
-    near.find(p => clear(p) && !(G.stairs && G.stairs.x === p.x && G.stairs.y === p.y) && !heroAt(p.x, p.y)) ||
-    near.find(clear);
-  if (spot) G.objs.push({ type: "campfire", x: spot.x, y: spot.y, deco: true, seen: true, lit: G.steps, floor: G.floor });
+    near.find(
+      p => clear(p) && !(G.stairs && G.stairs.x === p.x && G.stairs.y === p.y) && !heroAt(p.x, p.y)
+    ) || near.find(clear);
+  if (spot)
+    G.objs.push({
+      type: "campfire",
+      x: spot.x,
+      y: spot.y,
+      deco: true,
+      seen: true,
+      lit: G.steps,
+      floor: G.floor
+    });
 }
 // the basic rules of a night's rest
 async function longRestBasics(camp) {
@@ -13889,7 +14118,29 @@ async function doRest(long) {
   hud();
   autoSave(true);
 }
+// ---------- the short rest, in order ----------
 async function shortRest() {
+  clearBrews(); // brews from the ladder trader wear off
+  G.owlTired = false;
+  const hdBefore = new Map(G.party.map(h => [h, h.hdLeft]));
+  for (const h of G.party) h.task = null;
+  await shortRestBasics(); // spending Hit Dice, short-rest abilities
+  // heroes who didn't spend Hit Dice can do a rest task instead
+  const lines = [];
+  for (const h of G.party) {
+    if (h.dead || h.down) continue;
+    if (h.hdLeft === hdBefore.get(h)) {
+      const l = doTask(h);
+      if (l) lines.push(l);
+    }
+  }
+  if (lines.length) await say(lines.join(" "), 1800, true);
+  const att = attuneAll(); // magic items finish attuning
+  if (att.length) await say(att.join(" "), 1800, true);
+  G.altarBless = false;
+}
+// spending Hit Dice and recharging short-rest abilities
+async function shortRestBasics() {
   G.shortRests++;
   const lines = [];
   for (const h of G.party) {
@@ -14036,7 +14287,91 @@ function noteKill(m) {
       "magic"
     );
 }
+// ---------- leaving a body behind, and what's on it, in order ----------
 function makeCorpse(m) {
+  G.corpses = G.corpses || [];
+  const n0 = G.corpses.length;
+  corpseBasics(m);
+  const c = G.corpses.length > n0 ? G.corpses[G.corpses.length - 1] : null; // the body just made (if any)
+  if (!c || !c.loot) return;
+  // a rival adventurer carries their share of the company's purse
+  if (m.rival) {
+    const co = (G.rivals || []).find(q => q.id === m.rival);
+    if (co) {
+      const alive = rivalMembers(co).filter(q => q !== m).length;
+      const share = alive ? Math.floor(co.pot / (alive + 1)) : co.pot;
+      co.pot -= share;
+      c.loot.gold += share + ri(3, 8) * G.floor;
+      if (Math.random() < 0.35) {
+        const it = rollItem(false);
+        if (it) c.loot.items.push(it);
+      }
+    }
+  }
+  // their weapon
+  const wopts = CORPSE_WEAPONS[m.key] || (m.cls && CORPSE_WEAPONS[m.cls]);
+  if (wopts && Math.random() < 0.35) {
+    const id = "w_" + pick(wopts);
+    registerWeapon(id);
+    c.loot.items.push(id);
+  }
+  // their armour
+  const aopts =
+    m.key === "orc"
+      ? ["hide", "chainmail", "ringmail"]
+      : m.cls === "fighter" || m.cls === "paladin"
+        ? ["chainmail", "scale", "splint"]
+        : m.cls
+          ? ["leather", "studded", "chainshirt"]
+          : m.key === "skeleton"
+            ? ["chainshirt", "leather"]
+            : null;
+  if (aopts && Math.random() < 0.12) {
+    const id = "a_" + pick(aopts);
+    registerArmour(id);
+    c.loot.items.push(id);
+  }
+  // bosses and chiefs carry magic gear and treasure
+  if (m.boss || m.chief) {
+    c.big = true;
+    const plus = m.boss ? 2 : 1;
+    const gear =
+      Math.random() < 0.5
+        ? `w_${pick(Object.keys(WEAPONS))}_p${plus}`
+        : `a_${pick(Object.keys(ARMOURS))}_p${plus}`;
+    registerWeapon(gear);
+    c.loot.items.push(gear);
+    if (m.boss) {
+      c.loot.gold += ri(40, 80) * G.floor;
+      for (let i = 0; i < 2; i++) {
+        const it = rollItem(true);
+        if (it) c.loot.items.push(it);
+      }
+      c.loot.items.push("gpotion");
+    } else {
+      c.loot.gold += ri(10, 25) * G.floor;
+      const it = rollItem(true);
+      if (it) c.loot.items.push(it);
+    }
+  }
+  // almanacs: the Butcher's lets you dress game, the Scavenger's finds more
+  const L = G.lore || {};
+  if (
+    L.butcher &&
+    m.tr &&
+    m.tr.mind === "beast" &&
+    /^(wolf|bear|boar|rat|bat)/.test(m.key) &&
+    Math.random() < (m.key === "rat" || m.key === "bat" ? 0.3 : 0.75)
+  )
+    for (let i = 0, n = m.key === "rat" || m.key === "bat" ? 1 : ri(1, 2); i < n; i++)
+      c.loot.items.push("ration");
+  if (L.scav && Math.random() < 0.25) {
+    const it = rollItem(false);
+    if (it) c.loot.items.push(it);
+  }
+  if (m.tr && m.tr.mind === "beast" && !HUMAN[m.key]) c.beast = true; // animal carcasses vanish once searched
+}
+function corpseBasics(m) {
   G.corpses = G.corpses || [];
   const smart = [
     "goblin",
@@ -19402,23 +19737,6 @@ function doTask(h) {
   if (T.id === "meditate") h.res.ki = (h.res.ki || 0) + 1;
   return T.line(h);
 }
-{
-  const base = shortRest;
-  shortRest = async function () {
-    const before = new Map(G.party.map(h => [h, h.hdLeft]));
-    for (const h of G.party) h.task = null;
-    await base();
-    const lines = [];
-    for (const h of G.party) {
-      if (h.dead || h.down) continue;
-      if (h.hdLeft === before.get(h)) {
-        const l = doTask(h);
-        if (l) lines.push(l);
-      }
-    }
-    if (lines.length) await say(lines.join(" "), 1800, true);
-  };
-}
 effect("taskBuffs", "Rest tasks: honed weapons and studied spells", {
   onHit: async c => {
     if (isHero(c.a) && c.a.task === "hone" && c.w.melee && !c.w.spell) {
@@ -19973,14 +20291,6 @@ function attuneAll() {
     } finally {
       h.gear = keep;
     }
-  };
-}
-{
-  const base = shortRest;
-  shortRest = async function () {
-    await base();
-    const l = attuneAll();
-    if (l.length) await say(l.join(" "), 1800, true);
   };
 }
 // the equipment panel: one box per body slot with an icon, what's in it and what it does
@@ -20742,46 +21052,6 @@ LOOKS.gunslinger = Object.assign({}, LOOKS.fighter, {
 });
 RES.grit = { name: "Grit", rest: "sr", max: l => (l >= 7 ? 4 : l >= 5 ? 3 : 2) };
 const isGun = w => !!(w && w.gun);
-{
-  const base = weaponOf;
-  weaponOf = (u, which) => {
-    if (u.side === "h" && u.sub === "gunslinger" && !u.wild) {
-      if (which !== "alt")
-        return {
-          name: "Pistol",
-          abil: "dex",
-          finesse: true,
-          dice: "1d10",
-          type: "piercing",
-          range: 6,
-          gun: true,
-          melee: false
-        };
-      return u.gsAlt === "whip"
-        ? {
-            name: "Whip",
-            abil: "dex",
-            finesse: true,
-            dice: "1d4",
-            type: "slashing",
-            range: 1,
-            reach: 2,
-            melee: true,
-            whip: true
-          }
-        : {
-            name: "Shortsword",
-            abil: "dex",
-            finesse: true,
-            dice: "1d6",
-            type: "piercing",
-            range: 1,
-            melee: true
-          };
-    }
-    return base(u, which);
-  };
-}
 const GUN_NOISE = 30;
 function gunshot(u) {
   makeNoise(u.x, u.y, GUN_NOISE);
@@ -27074,24 +27344,6 @@ function rivalLootChest(co, mem, o) {
     return base(a, b);
   };
 }
-{
-  const base = makeCorpse;
-  makeCorpse = function (m) {
-    base(m);
-    if (!m.rival) return;
-    const co = (G.rivals || []).find(c => c.id === m.rival);
-    const c = G.corpses[G.corpses.length - 1];
-    if (!co || !c) return;
-    const alive = rivalMembers(co).filter(q => q !== m).length;
-    const share = alive ? Math.floor(co.pot / (alive + 1)) : co.pot;
-    co.pot -= share;
-    c.loot.gold += share + ri(3, 8) * G.floor;
-    if (Math.random() < 0.35) {
-      const it = rollItem(false);
-      if (it) c.loot.items.push(it);
-    }
-  };
-}
 
 // ---------- every step while exploring ----------
 async function dodgeRoll(v, dc) {
@@ -27172,38 +27424,8 @@ async function d2StepBasics() {
     if (mode === "explore") await d2Step();
   };
 }
-// fled foes may follow the party down the ladder
-{
-  const base = genFloor;
-  genFloor = function () {
-    if (G && !G.demo)
-      for (const co of G.rivals || [])
-        if (!co.allied && !co.gone && co.met && co.floor < G.floor && rivalMembers(co).length) {
-          co.history = co.history || "met";
-          rememberRivals(co);
-        }
-    base();
-    if (!G || G.demo) return;
-    for (const g of G.grudges || [])
-      if (!g.done && g.floor === G.floor - 1) {
-        if (g.back && Math.random() < 0.4) {
-          g.floor = G.floor;
-          g.at = G.steps + ri(40, 110);
-        } else g.done = true;
-      }
-    G.grudges = (G.grudges || []).filter(g => !g.done);
-    G.rivals = (G.rivals || []).filter(c => c.allied || c.floor === G.floor);
-  };
-}
 
 // ---------- rival allies think for themselves in a fight ----------
-{
-  const base = heroTurn;
-  heroTurn = function (u) {
-    base(u);
-    if (u.rival && mode === "combat" && C && C.cur === u) allyTurn(u);
-  };
-}
 async function allyTurn(u) {
   busy = true;
   buildPanel();
@@ -27559,13 +27781,6 @@ effect("altarbless", "Blessed at an altar: +1 to hit until the next rest", {
     }
   }
 });
-{
-  const base = shortRest;
-  shortRest = async function () {
-    await base();
-    G.altarBless = false;
-  };
-}
 
 // ---------- barricading doors with furniture ----------
 const BARRICADE = { crate: "crate", cask: "cask", table: "table", bed: "bed", pew: "pew" };
@@ -27746,6 +27961,29 @@ function fitChips() {
 }
 window.addEventListener("resize", () => setTimeout(fitChips, 50));
 setTimeout(fitChips, 300);
+
+// before a new floor: rival companies you met remember you (part of genFloor)
+function rivalsBeforeNewFloor() {
+  if (!G || G.demo) return;
+  for (const co of G.rivals || [])
+    if (!co.allied && !co.gone && co.met && co.floor < G.floor && rivalMembers(co).length) {
+      co.history = co.history || "met";
+      rememberRivals(co);
+    }
+}
+// after a new floor: grudges may follow you down; rivals from other floors are left behind (part of genFloor)
+function rivalsAfterNewFloor() {
+  if (!G || G.demo) return;
+  for (const g of G.grudges || [])
+    if (!g.done && g.floor === G.floor - 1) {
+      if (g.back && Math.random() < 0.4) {
+        g.floor = G.floor;
+        g.at = G.steps + ri(40, 110);
+      } else g.done = true;
+    }
+  G.grudges = (G.grudges || []).filter(g => !g.done);
+  G.rivals = (G.rivals || []).filter(c => c.allied || c.floor === G.floor);
+}
 
 // ================= backgrounds: what each hero did before the dungeon, told around the campfire =================
 const BACKGROUNDS = {
@@ -29869,47 +30107,6 @@ function puddleFrom(x, y) {
   }
   return sn;
 }
-{
-  const base = dealDamage;
-  dealDamage = async function (u, amt, type, o) {
-    o = o || {};
-    if (type !== "lightning" || o.chain || !G || !nearWater(u)) return base(u, amt, type, o);
-    const pool = puddleFrom(u.x, u.y);
-    const touching = v => [[0, 0]].concat(DIRS8).some(([dx, dy]) => pool.has((v.y + dy) * G.W + v.x + dx));
-    const others = G.party
-      .concat(G.mons)
-      .filter(
-        v =>
-          v !== u &&
-          !v.dead &&
-          !(v.side === "m" && v.hp <= 0) &&
-          !(v.side === "h" && v.down) &&
-          touching(v) &&
-          (v.side === "h" || !C || v.inCombat || cheb(v, u) <= 8)
-      );
-    for (const k of pool) {
-      const x = k % G.W,
-        y = (k / G.W) | 0;
-      if (Math.random() < 0.35)
-        fx.push({
-          type: "shot",
-          from: { x, y },
-          to: { x: x + ri(-1, 1), y: y + ri(-1, 1) },
-          t: now(),
-          col: "#c8f0ff"
-        });
-    }
-    float(u, "ZAP!", "#c8f0ff");
-    log(
-      `The lightning crackles through the water${others.length ? `, shocking ${others.map(v => esc(v.name)).join(", ")}` : ""}!`,
-      "magic"
-    );
-    const r = await base(u, Math.ceil(amt * 1.5), type, o);
-    for (const v of others)
-      await base(v, Math.max(1, Math.floor(amt / 2)), "lightning", Object.assign({}, o, { chain: true }));
-    return r;
-  };
-}
 // the wizard's Shocking Grasp: the party's electric spell
 {
   const base = gunButtons;
@@ -30320,6 +30517,51 @@ async function setSnare(h) {
     else alertParty(`Somewhere ${dirTo(G.party[0], t)}, a snare snaps shut and something yelps!`);
     return true;
   };
+}
+
+// lightning striking someone in water arcs to everyone else touching the same puddle (part of dealDamage)
+async function lightningInWater(u, amt, type, o) {
+  o = o || {};
+  if (type !== "lightning" || o.chain || !G || !nearWater(u)) return dealDamageBasics(u, amt, type, o);
+  const pool = puddleFrom(u.x, u.y);
+  const touching = v => [[0, 0]].concat(DIRS8).some(([dx, dy]) => pool.has((v.y + dy) * G.W + v.x + dx));
+  const others = G.party
+    .concat(G.mons)
+    .filter(
+      v =>
+        v !== u &&
+        !v.dead &&
+        !(v.side === "m" && v.hp <= 0) &&
+        !(v.side === "h" && v.down) &&
+        touching(v) &&
+        (v.side === "h" || !C || v.inCombat || cheb(v, u) <= 8)
+    );
+  for (const k of pool) {
+    const x = k % G.W,
+      y = (k / G.W) | 0;
+    if (Math.random() < 0.35)
+      fx.push({
+        type: "shot",
+        from: { x, y },
+        to: { x: x + ri(-1, 1), y: y + ri(-1, 1) },
+        t: now(),
+        col: "#c8f0ff"
+      });
+  }
+  float(u, "ZAP!", "#c8f0ff");
+  log(
+    `The lightning crackles through the water${others.length ? `, shocking ${others.map(v => esc(v.name)).join(", ")}` : ""}!`,
+    "magic"
+  );
+  const r = await dealDamageBasics(u, Math.ceil(amt * 1.5), type, o);
+  for (const v of others)
+    await dealDamageBasics(
+      v,
+      Math.max(1, Math.floor(amt / 2)),
+      "lightning",
+      Object.assign({}, o, { chain: true })
+    );
+  return r;
 }
 
 // ================= hidden places behind cracked walls =================
@@ -31628,16 +31870,6 @@ function weaponFromItem(h, id) {
   };
 }
 const castsMain = h => !!(h.info && h.info.atk && h.info.atk.spell);
-{
-  const base = weaponOf;
-  weaponOf = function (u, which) {
-    if (u && u.side === "h" && u.wpn && !u.wild && (which || "main") === (castsMain(u) ? "alt" : "main")) {
-      const w = weaponFromItem(u, u.wpn);
-      if (w) return w;
-    }
-    return base(u, which);
-  };
-}
 // special weapon effects
 effect("specialWeapons", "Flaming, Frost and Vampiric weapons", {
   onHit: async c => {
@@ -31696,20 +31928,6 @@ const CORPSE_WEAPONS = {
   paladin: ["longsword", "glaive"],
   monk: ["quarterstaff", "spear"]
 };
-{
-  const base = makeCorpse;
-  makeCorpse = function (m) {
-    base(m);
-    const c = G.corpses[G.corpses.length - 1];
-    if (!c || !c.loot) return;
-    const opts = CORPSE_WEAPONS[m.key] || (m.cls && CORPSE_WEAPONS[m.cls]);
-    if (opts && Math.random() < 0.35) {
-      const id = "w_" + pick(opts);
-      registerWeapon(id);
-      c.loot.items.push(id);
-    }
-  };
-}
 {
   const base = rollLoot;
   rollLoot = function (rich) {
@@ -33119,24 +33337,6 @@ function slotKind(h, which) {
   const b = which === "main" ? h.info.atk : h.info.alt;
   return b && b.range && b.range > 1 ? "ranged" : "melee";
 }
-{
-  const base = weaponOf;
-  weaponOf = function (u, which) {
-    if (u && u.side === "h" && !u.wild) {
-      migrateWpn(u);
-      const w = which || "main";
-      const id = u.wslot[w];
-      if (id && slotOpen(u, w)) {
-        const o = weaponFromItem(u, id);
-        if (o) {
-          o.two = !!WEAPONS[parseWeapon(id).key].two;
-          return o;
-        }
-      }
-    }
-    return base(u, which);
-  };
-}
 function equipWeapon(h, id, which) {
   registerWeapon(id);
   migrateWpn(h);
@@ -33272,17 +33472,6 @@ function armourAC(h) {
   return A.ac + a.plus + (A.type === "light" ? dx : A.type === "medium" ? Math.min(2, dx) : 0);
 }
 {
-  const base = acOf;
-  acOf = function (u) {
-    let ac = base(u);
-    if (u.side !== "h" || u.wild) return ac;
-    if (armourOf(u) && !(u.armourOff && u.info.unarmAC))
-      ac = ac - u.def.ac + armourAC(u) + (SHIELD_USERS.includes(u.id) ? 2 : 0);
-    if (SHIELD_USERS.includes(u.id) && !u.shieldBroken && twoHandedMain(u)) ac -= 2;
-    return ac;
-  };
-}
-{
   const base = speedOf2;
   speedOf2 = function (u) {
     let s = base(u);
@@ -33309,25 +33498,6 @@ function armourAC(h) {
     o = Object.assign({}, o || {});
     if (u && u.side === "h" && armourNonProf(u) && (a === "str" || a === "dex")) o.dis = true;
     return base(u, a, dc, o);
-  };
-}
-// no spellcasting in armour you aren't trained in
-{
-  const base = actionButtons;
-  actionButtons = function (u) {
-    const B = base(u);
-    if (!armourNonProf(u)) return B;
-    const mainSpell = h => {
-      const w = weaponOf(h, "main");
-      return w.spell ? w.name.toUpperCase() : null;
-    };
-    const ms = mainSpell(u);
-    for (const b of B)
-      if (/slot|spell|cantrip/i.test(b.sub || "") || (ms && String(b.t).toUpperCase().includes(ms))) {
-        b.dis = true;
-        b.sub = "Can't cast spells in armour you aren't trained in";
-      }
-    return B;
   };
 }
 function equipArmour(h, id) {
@@ -33366,29 +33536,6 @@ function removeArmour(h) {
       L.items.push(id);
     }
     return L;
-  };
-}
-{
-  const base = makeCorpse;
-  makeCorpse = function (m) {
-    base(m);
-    const c = G.corpses[G.corpses.length - 1];
-    if (!c || !c.loot) return;
-    const opts =
-      m.key === "orc"
-        ? ["hide", "chainmail", "ringmail"]
-        : m.cls === "fighter" || m.cls === "paladin"
-          ? ["chainmail", "scale", "splint"]
-          : m.cls
-            ? ["leather", "studded", "chainshirt"]
-            : m.key === "skeleton"
-              ? ["chainshirt", "leather"]
-              : null;
-    if (opts && Math.random() < 0.12) {
-      const id = "a_" + pick(opts);
-      registerArmour(id);
-      c.loot.items.push(id);
-    }
   };
 }
 // heavy, cheap common armour: ask first, like common weapons
@@ -33641,20 +33788,6 @@ const HANDS_SKILLS = [
     return base(t, u);
   };
 }
-// in a fight: an animal can move, bite, dodge, hide and shove, and that's about it
-{
-  const base = actionButtons;
-  actionButtons = function (u) {
-    const B = base(u);
-    if (!u.wild) return B;
-    return B.filter(
-      b =>
-        !/STABILI|SNUFF|PICK LOCK|OPEN DOOR|CLOSE DOOR|DISARM|POISON|DIP|THROW|GIVE|LIGHT|SHIELD|ARMOUR|SPELL|CAST|SHOOT|RELOAD|JAM/.test(
-          String(b.t).toUpperCase()
-        )
-    );
-  };
-}
 {
   const base = itemButtons;
   itemButtons = function (u) {
@@ -33895,13 +34028,6 @@ async function spiderOver(o) {
   };
 }
 {
-  const base = shortRest;
-  shortRest = async function (...a) {
-    G.owlTired = false;
-    return base(...a);
-  };
-}
-{
   const base = classCombatButtons;
   classCombatButtons = function (u) {
     const B = base(u);
@@ -34003,14 +34129,6 @@ async function ceilingDebris(x, y, chance, why) {
 }
 
 // ---------- allies of convenience: hurt them in any way and they turn on you ----------
-{
-  const base = dealDamage;
-  dealDamage = async function (u, amt, type, o) {
-    if (u && u.side === "m" && u.neutral && amt > 0 && o && o.src && o.src.side === "h" && u.hp > 0)
-      provoke(u, `The ${o.src.name} hurt one of the ${u.name}'s friends`);
-    return base(u, amt, type, o);
-  };
-}
 // once the monsters are dead, the people you saved may thank you... or not
 async function skGrateful(sk, left) {
   const side = sk ? sk.sides.find(s => s.team === left[0].team) : null;
@@ -34520,25 +34638,6 @@ MON2.troll = () => {
 };
 
 // ---------- ranged fighters draw a blade when you get in close ----------
-{
-  const base = weaponOf;
-  weaponOf = function (u, which) {
-    const w = base(u, which);
-    if (u && u.side === "m" && u.tr && u.tr.swap && !w.melee) {
-      const near = (typeof targetsOf === "function" ? targetsOf(u) : heroesUp()).some(t => cheb(t, u) <= 1);
-      if (near)
-        return {
-          name: u.tr.swap.name,
-          dice: u.tr.swap.dice,
-          type: u.tr.swap.type,
-          range: 1,
-          melee: true,
-          spell: false
-        };
-    }
-    return w;
-  };
-}
 // ---------- ghoul claws paralyse; vampires drink; trolls and vampires knit back together ----------
 effect("ghoulTouch", "Ghoul claws can paralyse (CON save)", {
   onHit: async c => {
@@ -34574,36 +34673,7 @@ effect("vampireDrain", "Vampire bite heals the vampire", {
     log(`The ${esc(a.name)} drinks deep and heals ${n}.`, "hurt");
   }
 });
-{
-  const base = dealDamage;
-  dealDamage = async function (u, amt, type, o) {
-    if (u && u.side === "m" && u.tr && u.tr.regen && u.tr.regen.stop.includes(type) && amt > 0)
-      u.noRegen = (C ? C.round : 0) + 1;
-    return base(u, amt, type, o);
-  };
-}
 // ---------- heroes paralysed by ghouls lose their turn until a CON save ----------
-{
-  const base = heroTurn;
-  heroTurn = function (u) {
-    if (!(u.st.paralysed && u.st.paralysed.ghoul)) return base(u);
-    busy = true;
-    buildPanel();
-    (async () => {
-      const p = u.st.paralysed;
-      float(u, "PARALYSED", "#d0a0ff");
-      await say(`The ${u.name} is paralysed and can't move!`, 800);
-      const s = saveRoll(u, "con", p.dc);
-      if (s.ok) {
-        delete u.st.paralysed;
-        float(u, "FREE", "#ffffff");
-        await say(`The feeling floods back into the ${u.name}'s limbs. (${s.txt})`, 800);
-      } else log(`${esc(u.name)} is still paralysed (${s.txt}).`, "hurt");
-      busy = true;
-      nextTurn();
-    })();
-  };
-}
 
 // ---------- 2×2 creatures ----------
 function bigFits(u, x, y) {
@@ -35304,36 +35374,6 @@ async function lairAction(m) {
   }
   return false;
 }
-// bosses carry the best loot
-{
-  const base = makeCorpse;
-  makeCorpse = function (m) {
-    base(m);
-    if (!(m.boss || m.chief)) return;
-    const c = G.corpses[G.corpses.length - 1];
-    if (!c) return;
-    c.big = true;
-    const plus = m.boss ? 2 : 1;
-    const gear =
-      Math.random() < 0.5
-        ? `w_${pick(Object.keys(WEAPONS))}_p${plus}`
-        : `a_${pick(Object.keys(ARMOURS))}_p${plus}`;
-    registerWeapon(gear);
-    c.loot.items.push(gear);
-    if (m.boss) {
-      c.loot.gold += ri(40, 80) * G.floor;
-      for (let i = 0; i < 2; i++) {
-        const it = rollItem(true);
-        if (it) c.loot.items.push(it);
-      }
-      c.loot.items.push("gpotion");
-    } else {
-      c.loot.gold += ri(10, 25) * G.floor;
-      const it = rollItem(true);
-      if (it) c.loot.items.push(it);
-    }
-  };
-}
 // each boss has its own moment of fury at half health
 {
   const base = bossPhase;
@@ -35370,6 +35410,25 @@ async function lairAction(m) {
       log(`${esc(h.name)}: ${s.txt}.`, "magic");
     }
   };
+}
+
+// a hero paralysed by a ghoul spends their turn trying to shake it off (part of heroTurn)
+function ghoulParalysisTurn(u) {
+  busy = true;
+  buildPanel();
+  (async () => {
+    const p = u.st.paralysed;
+    float(u, "PARALYSED", "#d0a0ff");
+    await say(`The ${u.name} is paralysed and can't move!`, 800);
+    const s = saveRoll(u, "con", p.dc);
+    if (s.ok) {
+      delete u.st.paralysed;
+      float(u, "FREE", "#ffffff");
+      await say(`The feeling floods back into the ${u.name}'s limbs. (${s.txt})`, 800);
+    } else log(`${esc(u.name)} is still paralysed (${s.txt}).`, "hurt");
+    busy = true;
+    nextTurn();
+  })();
 }
 
 // ================= levelling up: higher-level spells, class features, extra feats; boss tuning; very rare magic items =================
@@ -36030,20 +36089,6 @@ effect("displaceHit", "Cloak of Displacement stops working once you're hit", {
     if (isHero(c.u) && gearFx(c.u).displace && c.o.attack && c.n > 0) c.u.dispHit = true;
   }
 });
-{
-  const base = heroTurn;
-  heroTurn = function (u) {
-    if (u && u.side === "h") {
-      u.dispHit = false;
-      const r = gearFx(u).regen;
-      if (r && !u.down && !u.dead && u.hp < u.maxHp) {
-        u.hp = Math.min(u.maxHp, u.hp + r);
-        float(u, "+" + r, "#8aff7a");
-      }
-    }
-    return base(u);
-  };
-}
 {
   const base = saveRoll;
   saveRoll = function (u, a, dc, o) {
@@ -37153,13 +37198,6 @@ function clearBrews() {
     }
   }
 }
-{
-  const base = shortRest;
-  shortRest = async function (...a) {
-    clearBrews();
-    return base(...a);
-  };
-}
 // drinking in a fight
 {
   const base = itemButtons;
@@ -37265,35 +37303,6 @@ function clearBrews() {
   const base = heroDV;
   heroDV = function (h) {
     return base(h) || !!(h && gearFx(h).dv);
-  };
-}
-// fire immunity, poison resistance, etherealness
-{
-  const base = dealDamage;
-  dealDamage = async function (u, amt, type, o) {
-    if (isEther(u) && amt > 0) {
-      float(u, "PASSES THROUGH", "#d0d8ff");
-      log(`It passes straight through the ghostly ${esc(u.name)}.`, "miss");
-      return 0;
-    }
-    if (o && isEther(o.src) && amt > 0 && u !== o.src) {
-      float(u, "NO EFFECT", "#d0d8ff");
-      log(`The ghostly ${esc(o.src.name)} can't touch anything.`, "miss");
-      return 0;
-    }
-    if (u && u.side === "h" && type === "fire" && gearFx(u).fireImm && amt > 0) {
-      float(u, "IMMUNE", "#ffb070");
-      return 0;
-    }
-    if (u && u.side === "h" && type === "poison" && gearFx(u).poisonRes) amt = Math.floor(amt / 2);
-    return base(u, amt, type, o);
-  };
-}
-{
-  const base = heroTurn;
-  heroTurn = function (u) {
-    if (u && gearFx(u).poisonRes && u.st.poisoned) delete u.st.poisoned;
-    return base(u);
   };
 }
 {
@@ -37406,28 +37415,6 @@ function readAlmanac2(id) {
   heal = function (u, n) {
     if (u && u.side === "h" && G && G.lore && G.lore.heal && n > 0) n += 2;
     return base(u, n);
-  };
-}
-{
-  const base = makeCorpse;
-  makeCorpse = function (m) {
-    base(m);
-    const c = G.corpses[G.corpses.length - 1];
-    if (!c || !c.loot) return;
-    const L = G.lore || {};
-    if (
-      L.butcher &&
-      m.tr &&
-      m.tr.mind === "beast" &&
-      /^(wolf|bear|boar|rat|bat)/.test(m.key) &&
-      Math.random() < (m.key === "rat" || m.key === "bat" ? 0.3 : 0.75)
-    )
-      for (let i = 0, n = m.key === "rat" || m.key === "bat" ? 1 : ri(1, 2); i < n; i++)
-        c.loot.items.push("ration");
-    if (L.scav && Math.random() < 0.25) {
-      const it = rollItem(false);
-      if (it) c.loot.items.push(it);
-    }
   };
 }
 {
@@ -37603,17 +37590,6 @@ function strapShield(h) {
 }
 hasShield = u =>
   u.side === "h" ? !!shieldOf(u) && !u.wild && shieldHandFree(u) : !!(u.tr && u.tr.shield) && !u.shieldBroken;
-{
-  const base = acOf;
-  acOf = function (u) {
-    if (!u || u.side !== "h" || u.wild) return base(u);
-    const sid = shieldOf(u);
-    const ac = base(u);
-    if (u.armourOff && u.info.unarmAC) return ac;
-    const implicit = SHIELD_USERS.includes(u.id) && !twoHandedMain(u) ? 2 : 0; // the class AC already counted an old-style shield
-    return ac - implicit + (sid && hasShield(u) ? SHIELDS[sid].ac : 0);
-  };
-}
 // an untrained shield counts like untrained armour
 {
   const base = armourNonProf;
@@ -37882,55 +37858,6 @@ async function pitCheck(u) {
     return base(t, dx, dy);
   };
 }
-// stuck in a pit: no moving until you climb out
-{
-  const base = heroTurn;
-  heroTurn = function (u) {
-    const r = base(u);
-    if (u && u.st.inPit && C) {
-      C.moveLeft = 0;
-      buildPanel();
-    }
-    return r;
-  };
-}
-{
-  const base = actionButtons;
-  actionButtons = function (u) {
-    const B = base(u);
-    if (!u || !u.st.inPit || !C) return B;
-    B.unshift({
-      t: "CLIMB OUT OF THE PIT",
-      sub: `Action · Athletics DC 12 · ${oddsTag(u, "athletics", 12)}`,
-      dis: !hasAction(),
-      f: async () => {
-        busy = true;
-        C.actions--;
-        const r = await check(u, "athletics", 12);
-        if (r.ok) {
-          const sp = DIRS8.map(([a, b]) => ({ x: u.x + a, y: u.y + b })).filter(
-            p =>
-              inB(p.x, p.y) &&
-              !isWall(p.x, p.y) &&
-              !blocksObj(p.x, p.y) &&
-              !unitAt(p.x, p.y) &&
-              !pitHere(p.x, p.y)
-          );
-          delete u.st.inPit;
-          delete u.st.prone;
-          if (sp.length) {
-            const p = sp[0];
-            u.x = p.x;
-            u.y = p.y;
-          }
-          await say(`The ${u.name} hauls themselves up out of the pit. (${r.txt})`, 900);
-        } else await say(`The ${u.name} scrabbles at the walls and slides back down. (${r.txt})`, 900);
-        afterAction();
-      }
-    });
-    return B;
-  };
-}
 // clever, strong foes try to shove heroes into pits (goblins and kobolds know better than to try)
 const pitShover = m =>
   isSmart(m) &&
@@ -37985,14 +37912,6 @@ async function pitShove(m) {
   };
 }
 {
-  const base = makeCorpse;
-  makeCorpse = function (m) {
-    base(m);
-    const c = G.corpses[G.corpses.length - 1];
-    if (c && m.tr && m.tr.mind === "beast" && !HUMAN[m.key]) c.beast = true;
-  };
-}
-{
   const base = corpseInteract;
   corpseInteract = async function (c) {
     await base(c);
@@ -38043,6 +37962,39 @@ async function burnPrompt() {
     if (mode === "explore") toast(o.gone ? `The ${nm} burns away to ash.` : "You stop waiting.");
   }
   G.burnWatch = null;
+}
+
+// the CLIMB OUT button for a hero stuck in a pit (part of actionButtons)
+function climbOutButton(u) {
+  return {
+    t: "CLIMB OUT OF THE PIT",
+    sub: `Action · Athletics DC 12 · ${oddsTag(u, "athletics", 12)}`,
+    dis: !hasAction(),
+    f: async () => {
+      busy = true;
+      C.actions--;
+      const r = await check(u, "athletics", 12);
+      if (r.ok) {
+        const sp = DIRS8.map(([a, b]) => ({ x: u.x + a, y: u.y + b })).filter(
+          p =>
+            inB(p.x, p.y) &&
+            !isWall(p.x, p.y) &&
+            !blocksObj(p.x, p.y) &&
+            !unitAt(p.x, p.y) &&
+            !pitHere(p.x, p.y)
+        );
+        delete u.st.inPit;
+        delete u.st.prone;
+        if (sp.length) {
+          const p = sp[0];
+          u.x = p.x;
+          u.y = p.y;
+        }
+        await say(`The ${u.name} hauls themselves up out of the pit. (${r.txt})`, 900);
+      } else await say(`The ${u.name} scrabbles at the walls and slides back down. (${r.txt})`, 900);
+      afterAction();
+    }
+  };
 }
 
 // ================= helped adventurers who want to join, talking to them afterwards, waiting again, abilities tab toggles =================
@@ -38615,31 +38567,6 @@ const resLeft = (h, k) => (h.res && h.res[k] !== undefined ? h.res[k] : RES[k].m
 }
 
 // ---------- start of each hero's turn: shaking off fear and charms ----------
-{
-  const base = heroTurn;
-  heroTurn = function (u) {
-    const r = base(u);
-    try {
-      if (u && u.side === "h") {
-        const clear = (why, ...ks) => {
-          for (const k of ks)
-            if (u.st[k]) {
-              delete u.st[k];
-              float(u, "SHAKES IT OFF", "#c0e0ff");
-              log(`${esc(u.name)} shakes off being ${k} (${why}).`, "magic");
-            }
-        };
-        if (isH(u, "monk", null, 7)) clear("Stillness of Mind", "frightened", "charmed");
-        if (isH(u, "barbarian", "berserker", 6) && u.st.raging)
-          clear("Mindless Rage", "frightened", "charmed");
-        const pal = heroesUp().find(p => p.id === "paladin" && !p.wild && cheb(p, u) <= 2);
-        if (pal && lvl() >= 10) clear("Aura of Courage", "frightened");
-        if (pal && pal.sub === "devotion" && lvl() >= 7) clear("Aura of Devotion", "charmed");
-      }
-    } catch (e) {}
-    return r;
-  };
-}
 
 // ---------- hitting harder ----------
 effect(
@@ -38727,14 +38654,6 @@ effect("laterDefence", "Aura of Warding, Inured to Undeath", {
       halve(c, "aura of warding");
   }
 });
-// Additional Fighting Style (champion 10): Defence, +1 AC
-{
-  const base = acOf;
-  acOf = function (u) {
-    const a = base(u);
-    return a + (isH(u, "fighter", "champion", 10) && !u.wild && !u.armourOff ? 1 : 0);
-  };
-}
 
 // ---------- Wholeness of Body (open hand monk 6): heal 3 × level, once per long rest ----------
 function wholenessBtn(h, inFight) {
@@ -38754,15 +38673,6 @@ function wholenessBtn(h, inFight) {
       await say(`The ${h.name} breathes deep and their wounds close.`, 900);
       if (inFight) afterAction();
     }
-  };
-}
-{
-  const base = actionButtons;
-  actionButtons = function (u) {
-    const B = base(u);
-    const b = C && wholenessBtn(u, true);
-    if (b) B.push(b);
-    return B;
   };
 }
 
@@ -38801,6 +38711,24 @@ function wholenessBtn(h, inFight) {
     }
     return s + (p.length ? ";" + p.map(x => " " + x).join(";") : "");
   };
+}
+
+// at the start of a hero's turn, some class features shake off fear and charms (part of heroTurn)
+function shakeOffConditions(u) {
+  if (!u || u.side !== "h") return;
+  const clear = (why, ...ks) => {
+    for (const k of ks)
+      if (u.st[k]) {
+        delete u.st[k];
+        float(u, "SHAKES IT OFF", "#c0e0ff");
+        log(`${esc(u.name)} shakes off being ${k} (${why}).`, "magic");
+      }
+  };
+  if (isH(u, "monk", null, 7)) clear("Stillness of Mind", "frightened", "charmed");
+  if (isH(u, "barbarian", "berserker", 6) && u.st.raging) clear("Mindless Rage", "frightened", "charmed");
+  const pal = heroesUp().find(p => p.id === "paladin" && !p.wild && cheb(p, u) <= 2);
+  if (pal && lvl() >= 10) clear("Aura of Courage", "frightened");
+  if (pal && pal.sub === "devotion" && lvl() >= 7) clear("Aura of Devotion", "charmed");
 }
 
 // ================= thrown weapons you have to pick up again, torches lost in fire, and the floor reroll =================
@@ -38844,15 +38772,6 @@ const THROW_SWAP = {
   Handaxe: { name: "Javelin", type: "piercing", range: 6 },
   Javelin: { name: "Handaxe", type: "slashing", range: 4 }
 };
-{
-  const base = weaponOf;
-  weaponOf = function (u, which) {
-    const w = base(u, which);
-    if (u && u.side === "h" && !u.wild && u.throwSwap && w && w.thrown && !w.found && THROW_SWAP[w.name])
-      return Object.assign({}, w, THROW_SWAP[w.name]);
-    return w;
-  };
-}
 function swapThrowBtn(h, inFight) {
   const b = h && !h.wild && h.info && h.info.alt;
   if (!b || !b.thrown || !THROW_SWAP[b.name] || h.down || h.dead) return null;
@@ -38869,15 +38788,6 @@ function swapThrowBtn(h, inFight) {
       hud();
       if (inFight) buildPanel();
     }
-  };
-}
-{
-  const base = actionButtons;
-  actionButtons = function (u) {
-    const B = base(u);
-    const b = C && swapThrowBtn(u, true);
-    if (b) B.push(b);
-    return B;
   };
 }
 const throwKey = (u, w) =>
@@ -39107,24 +39017,6 @@ const burnTorches = () => {
 let FLOOR_SNAP = null,
   rerolling = false;
 const SNAP_KEY = "lantern-crawl-floorstart-v1";
-{
-  const base = genFloor;
-  genFloor = function () {
-    if (G && !G.demo && !G.over && !rerolling && G.party && G.party.length) {
-      try {
-        if (!G.mons) G.mons = [];
-        FLOOR_SNAP = JSON.stringify(packRun());
-        try {
-          localStorage.setItem(SNAP_KEY, FLOOR_SNAP);
-        } catch (e) {}
-      } catch (e) {
-        FLOOR_SNAP = null;
-        console.warn("floor snapshot", e);
-      }
-    }
-    return base();
-  };
-}
 async function rerollFloor() {
   let snap = FLOOR_SNAP;
   if (!snap) {
@@ -39214,6 +39106,21 @@ async function rerollFloor() {
     } catch (e) {}
     return r;
   };
+}
+
+// remember how things stood when you arrived, for the softlock floor reroll (part of genFloor)
+function saveFloorSnapshot() {
+  if (!(G && !G.demo && !G.over && !rerolling && G.party && G.party.length)) return;
+  try {
+    if (!G.mons) G.mons = [];
+    FLOOR_SNAP = JSON.stringify(packRun());
+    try {
+      localStorage.setItem(SNAP_KEY, FLOOR_SNAP);
+    } catch (e) {}
+  } catch (e) {
+    FLOOR_SNAP = null;
+    console.warn("floor snapshot", e);
+  }
 }
 
 // ================= special rooms: throne room, treasure room, banquet hall, garden, den, master bedroom, fountain, crypt, spider nest =================
@@ -39895,22 +39802,6 @@ Object.assign(SPELL_RUN, {
     return base(u, c);
   };
 }
-{
-  const base = acOf;
-  acOf = function (u) {
-    let a = base(u);
-    if (!u || u.side !== "h" || u.wild) return a;
-    if (
-      u.mageArmor &&
-      (u.armourOff ||
-        (!u.armourItem &&
-          (u.id === "wizard" || u.id === "monk" || !u.info.armour || u.info.armour === "none")))
-    )
-      a = Math.max(a, 13 + abm(u, "dex"));
-    if (u.st.barkskin) a = Math.max(a, 16);
-    return a;
-  };
-}
 effect("hailOfThorns", "Hail of Thorns bursts on the next ranged hit", {
   afterHit: async c => {
     const a = c.a;
@@ -40202,16 +40093,6 @@ function planFlight() {
   const c = pick(cands);
   G.flight = { room: G.rooms.indexOf(c.r), gid: c.mons[0].gid, done: false, n: ri(1, 2) };
 }
-{
-  const base = genFloor;
-  genFloor = function () {
-    const r = base();
-    try {
-      planFlight();
-    } catch (e) {}
-    return r;
-  };
-}
 const roomDist = (r, p) =>
   Math.max(Math.max(r.x - p.x, 0, p.x - (r.x + r.w - 1)), Math.max(r.y - p.y, 0, p.y - (r.y + r.h - 1)));
 async function runFlight() {
@@ -40314,16 +40195,6 @@ function promoteLeaders() {
     m.hp = m.maxHp;
     if (m.dmg && !/[+-]\d+$/.test(m.dmg)) m.dmg += "+1";
   }
-}
-{
-  const base = genFloor;
-  genFloor = function () {
-    const r = base();
-    try {
-      promoteLeaders();
-    } catch (e) {}
-    return r;
-  };
 }
 {
   const base = monsterDies;
@@ -41062,38 +40933,6 @@ function planRare() {
     }
   }
 }
-{
-  const base = genFloor;
-  genFloor = function () {
-    // a lost apprentice you brought down the ladder pays you
-    const esc0 = G && G.escort;
-    const r = base();
-    try {
-      if (esc0 && esc0.floor === G.floor - 1) {
-        G.escort = null;
-        const g = ri(25, 45) * G.floor;
-        G.gold += g;
-        addItem("potion");
-        log(
-          `The apprentice hugs you at the foot of the ladder and runs off to the guild. They send ${g} gold and a healing potion as thanks.`,
-          "gold"
-        );
-      }
-      if (G.ghostQuest && G.ghostQuest.floor === G.floor - 1 && !G.ghostQuest.done) {
-        G.ghostQuest = null;
-        if (S.rules.fatigue) G.fatigue++;
-        log(
-          "A thin, sad wail follows you down the ladder. The ghost you didn't help haunts your sleep (the party is wearier).",
-          "hurt"
-        );
-      }
-      planRare();
-    } catch (e) {
-      console.warn("rare events", e);
-    }
-    return r;
-  };
-}
 async function rareTick() {
   const R = G.rare;
   if (!R || R.placed || R.done || G.steps < R.at || mode !== "explore" || busy) return;
@@ -41407,20 +41246,6 @@ Object.assign(D2_DRAW, {
 });
 
 // ---------- seeds: everything that happens while a floor is built (themes, events, leaders...) follows the dungeon seed ----------
-// This wrapper is the last one added to genFloor, so it runs first and covers all the others.
-{
-  const base = genFloor;
-  genFloor = function () {
-    if (!G || G.seed === undefined || G.demo) return base();
-    const prev = Math.random;
-    Math.random = seededRandom(G.seed * 31 + G.floor * 7907 + (G.reroll || 0) * 104723 + 12345);
-    try {
-      return base();
-    } finally {
-      Math.random = prev;
-    }
-  };
-}
 
 // followers, the dog, the wild magic room, the wandering chest and rare events (checked after every step)
 async function rareStepChecks() {
@@ -41498,6 +41323,29 @@ async function rareStepChecks() {
     console.warn("rare event", e);
   }
   return;
+}
+
+// arriving on a new floor: the apprentice's reward, the ghost's haunting, and this floor's rare event (part of genFloor)
+function rareOnNewFloor(escortBefore) {
+  if (escortBefore && escortBefore.floor === G.floor - 1) {
+    G.escort = null;
+    const g = ri(25, 45) * G.floor;
+    G.gold += g;
+    addItem("potion");
+    log(
+      `The apprentice hugs you at the foot of the ladder and runs off to the guild. They send ${g} gold and a healing potion as thanks.`,
+      "gold"
+    );
+  }
+  if (G.ghostQuest && G.ghostQuest.floor === G.floor - 1 && !G.ghostQuest.done) {
+    G.ghostQuest = null;
+    if (S.rules.fatigue) G.fatigue++;
+    log(
+      "A thin, sad wail follows you down the ladder. The ghost you didn't help haunts your sleep (the party is wearier).",
+      "hurt"
+    );
+  }
+  planRare();
 }
 
 // ================= the character art: the "Basic Humanoid II" pack, plus sprites drawn to match it =================
