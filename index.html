@@ -10970,7 +10970,85 @@ async function bossPhase(m) {
 }
 
 // ---------- end of combat ----------
+// ---------- winning a fight: everything that happens around the victory screen, in order ----------
 async function victory() {
+  // tidy up before the rewards
+  for (const m of G.mons)
+    if (m.escort && m.hp > 0) {
+      // the lost apprentice stops cowering
+      m.team = null;
+      m.peace = true;
+      m.state = "idle";
+    }
+  const stuckInPit = G.party.filter(h => h.st && h.st.inPit);
+  for (const h of stuckInPit) {
+    delete h.st.inPit;
+    const p = nearFree(h.x, h.y);
+    if (p && pitAt(h.x, h.y)) {
+      h.x = p.x;
+      h.y = p.y;
+      h.dx = h.x * TS;
+      h.dy = h.y * TS;
+    }
+  }
+  for (const h of G.party) if (h.st.paralysed && h.st.paralysed.ghoul) delete h.st.paralysed; // ghoul paralysis ends
+  const neutralLeft = C && C.neutralLeft; // people from a fight you joined who are still standing
+  for (const h of G.party)
+    if (onTable(h) && !h.dead) {
+      // nobody stays standing on a table
+      const p = nearFree(h.x, h.y);
+      if (p) {
+        h.x = p.x;
+        h.y = p.y;
+        h.dx = h.x * TS;
+        h.dy = h.y * TS;
+      }
+    }
+  if (C && C.routed) {
+    const n = C.routed.length;
+    await say(
+      `${n > 1 ? "The rest of them scatter" : "The " + C.routed[0] + " flees"} into the dark. The fight is over... but they may be back.`,
+      1300
+    );
+  }
+
+  // XP, loot and the victory message
+  await victoryBasics();
+
+  // afterwards
+  if (mode === "explore" && !G.over) {
+    // an allied rival company may turn on you
+    const co = (G.rivals || []).find(c => c.allied && c.floor === G.floor);
+    if (co) {
+      co.fights = (co.fights || 0) + 1;
+      const big = G.mons.some(m => m.hp > 0 && (m.boss || m.maxHp >= 20));
+      if (co.treach && !co.betrayed && (co.bandit || ((co.fights >= 2 || !big) && Math.random() < 0.6)))
+        await rivalBetray(co);
+    }
+  }
+  if (neutralLeft && neutralLeft.length && mode === "explore") {
+    // the people you helped thank you
+    for (const m of neutralLeft) m.bubble = now() + 900;
+    const sk = (G.skirmishes || []).find(s => s.id === neutralLeft[0].skirmish);
+    if (sk) {
+      sk.state = "done";
+      sk.winner = neutralLeft[0].team;
+      sk.friendly = true;
+      sk.talked = true;
+    }
+    await skGrateful(sk, neutralLeft);
+  }
+  if (stuckInPit.length) {
+    G.fatigue = (G.fatigue || 0) + 1;
+    log(
+      `The party hauls ${stuckInPit.map(h => esc(h.nick || h.name)).join(" and ")} out of the pit. Everyone's a bit more tired.`,
+      "miss"
+    );
+    hud();
+  }
+}
+// XP, loot and the victory message
+async function victoryBasics() {
   mode = "combatEnd";
   busy = true;
   buildPanel();
@@ -15651,7 +15729,64 @@ const DECO_TEXT = {
   leak: "Water seeps from a crack in the wall and pools on the floor.",
   web: "Thick, dusty cobwebs. Sticky, and very flammable."
 };
+// ---------- filling a new floor with things, in order ----------
 function placeDressing() {
+  themeRooms(); // room themes (libraries, shrines, throne rooms...) and their furniture
+  placeDressingBasics(); // rubble, bones, cracks and other set dressing
+  spawnRivals(); // rival adventurers
+  spawnSkirmish(); // a fight already going on somewhere
+  for (const o of G.objs) if (o.type === "chest") kitChest(o); // chest locks, bands and traps
+  carveHidden(); // secret places behind cracked walls
+  if (!G.demo) {
+    // now and then a chest holds a weapon or a suit of magic armour
+    const chests = G.objs.filter(o => o.type === "chest" && !o.mimic && o.loot);
+    if (chests.length && Math.random() < 0.33) {
+      const best = chests.find(o => o.vault) || chests.find(o => o.locked) || pick(chests);
+      best.loot.items.push(randomWeaponId(true));
+    }
+  }
+  if (!G.demo && G.floor >= 2 && monByKey("orc") && Math.random() <= 0.3) {
+    // an orc camp in a quiet room well away from the start
+    const sr = G.rooms.find(r => r.role === "start") || G.rooms[0];
+    const rooms = G.rooms.filter(
+      r =>
+        !r.role &&
+        !r.theme &&
+        r.w >= 5 &&
+        r.h >= 4 &&
+        cheb({ x: r.cx, y: r.cy }, { x: sr.cx, y: sr.cy }) >= 9 &&
+        !G.mons.some(m => inRoom(r, m.x, m.y))
+    );
+    if (rooms.length) placeOrcCamp(pick(rooms), null);
+  }
+  if (!G.demo && Math.random() < 0.12) {
+    const chests = G.objs.filter(o => o.type === "chest" && !o.mimic && o.loot);
+    if (chests.length) {
+      const id = "a_" + pick(Object.keys(ARMOURS)) + "_p1";
+      registerArmour(id);
+      pick(chests).loot.items.push(id);
+    }
+  }
+  addPets(); // beasts that might become allies
+  furnishLairs(); // boss lairs
+  if (!G.demo && G.floor >= 2) {
+    // rarely, one of the almanacs lies somewhere on the floor
+    const left = ALMANACS.filter(
+      id => !(G.lore && G.lore[ALMANAC_LORE[id]]) && !G.bag[id] && !(G.almanacSeen || []).includes(id)
+    );
+    if (left.length && Math.random() < 0.07) {
+      const r = pick(G.rooms.filter(q => q.role !== "start"));
+      const p = r && interiorFree(r, false);
+      if (p) {
+        const id = pick(left);
+        G.items.push({ x: p.x, y: p.y, item: id });
+        G.almanacSeen = (G.almanacSeen || []).concat([id]);
+      }
+    }
+  }
+}
+// rubble, bones, cracks and other set dressing
+function placeDressingBasics() {
   const rooms = G.rooms.filter(r => !r.role || r.role === "vault");
   if (!rooms.length) return;
   const put = (type, blocking, extra) => {
@@ -16077,7 +16212,85 @@ async function chooseFeats() {
   hud();
 }
 // ---------- party-sheet abilities (out of combat) ----------
+// ---------- the ABILITIES list while exploring: every out-of-combat ability a hero has, in the order they're listed ----------
 function classActions(h) {
+  if (h && h.wild) return []; // nothing while in animal form
+  let A = classActionsBasics(h);
+  const ready = !h.dead && !h.down && mode === "explore";
+  if (ready) {
+    A = A.concat(wizardFire(h), aimButtons(h)); // fire cantrips and aimed throws
+    if (h.id === "paladin")
+      A.push({
+        t: "DIVINE SENSE",
+        sub: "Feel for undead within 12 squares",
+        f: () => {
+          closeMenu();
+          divineSense(h);
+        }
+      });
+    A = A.concat(gunExploreButtons(h));
+    if (h.race === "tiefling")
+      A.push({
+        t: "THAUMATURGY",
+        sub: "Cantrip: light or snuff a torch you can see",
+        f: () => thaumaturgy(h, false)
+      });
+    if (h.id === "cleric") {
+      const ok = nearWater(G.party[0]);
+      const used = (G.holyMade || 0) >= 2;
+      A.push({
+        t: "BLESS WATER",
+        sub: !ok
+          ? "Stand in or next to a puddle"
+          : (G.bag.bottle || 0) < 1
+            ? "Needs an empty bottle to hold it"
+            : used
+              ? "You've blessed all the water you can until you rest"
+              : "Fill a bottle from the puddle and pray over it: Holy Water",
+        dis: !ok || (G.bag.bottle || 0) < 1 || used,
+        f: async () => {
+          takeItem("bottle");
+          addItem("holywater");
+          G.holyMade = (G.holyMade || 0) + 1;
+          G.steps += 6;
+          toast(
+            `The ${h.name} fills a bottle and murmurs a prayer over it. The water glows faintly: Holy Water.`
+          );
+          hud();
+        }
+      });
+    }
+    if (h.id === "wizard")
+      A.push({
+        t: "MINOR ILLUSION",
+        sub: "Cantrip: a noise somewhere else lures monsters away",
+        f: () => minorIllusion(h)
+      });
+    if (h.id === "druid")
+      A.push({
+        t: "PRODUCE FLAME",
+        sub: "Cantrip: light a torch, oil or wood you can see",
+        f: () => produceFlame(h, false)
+      });
+    if (h.id === "ranger")
+      A.push({
+        t: "SET A SNARE",
+        sub:
+          (G.bag.firewood || 0) < 1
+            ? "Needs 1 firewood for the stakes and spring-pole"
+            : "Uses 1 firewood · traps the next creature to step there in front of you",
+        dis: (G.bag.firewood || 0) < 1,
+        f: () => setSnare(h)
+      });
+  }
+  const whole = wholenessBtn(h, false); // open hand monks, level 6
+  if (whole) A.push(whole);
+  const swap = swapThrowBtn(h, false); // switch between axes and javelins
+  if (swap) A.push(swap);
+  return A;
+}
+// the class's own signature abilities
+function classActionsBasics(h) {
   const A = [];
   if (h.dead || h.down || mode !== "explore") return A;
   const L = G.party[0];
@@ -19485,14 +19698,6 @@ function wizardFire(h) {
     }
   ];
 }
-{
-  const base = classActions;
-  classActions = h => {
-    const A = base(h);
-    if (h.dead || h.down || mode !== "explore") return A;
-    return A.concat(wizardFire(h), aimButtons(h));
-  };
-}
 
 // ---------- stomping out fire ----------
 const stompable = (x, y) =>
@@ -20953,23 +21158,6 @@ function gunExploreButtons(h) {
       }
     });
   return A;
-}
-{
-  const base = classActions;
-  classActions = h => {
-    const A = base(h);
-    if (h.dead || h.down || mode !== "explore") return A;
-    if (h.id === "paladin" && !h.wild)
-      A.push({
-        t: "DIVINE SENSE",
-        sub: "Feel for undead within 12 squares",
-        f: () => {
-          closeMenu();
-          divineSense(h);
-        }
-      });
-    return A.concat(gunExploreButtons(h));
-  };
 }
 {
   const base = aimAt;
@@ -24876,14 +25064,6 @@ function themeRooms() {
     }
   }
 }
-{
-  const base = placeDressing;
-  placeDressing = function () {
-    themeRooms();
-    base();
-    spawnRivals();
-  };
-}
 
 // ---------- using the furniture ----------
 const tableSegs = o => (o.tid ? G.objs.filter(q => q.type === "table" && q.tid === o.tid && !q.gone) : [o]);
@@ -26017,19 +26197,6 @@ function noteGrudge(m) {
     return base();
   };
 }
-{
-  const base = victory;
-  victory = async function () {
-    if (C && C.routed) {
-      const n = C.routed.length;
-      await say(
-        `${n > 1 ? "The rest of them scatter" : "The " + C.routed[0] + " flees"} into the dark. The fight is over... but they may be back.`,
-        1300
-      );
-    }
-    return base();
-  };
-}
 function spawnSpots(L, minD, maxD) {
   const out = [];
   for (const [k, v] of dijkstra(L, maxD + 4)) {
@@ -26934,7 +27101,54 @@ async function dodgeRoll(v, dc) {
   }
   return saveRoll(v, "dex", dc);
 }
+// ---------- after every step: what the rest of the dungeon does, in order ----------
 async function d2Step() {
+  const exploring = () => mode === "explore" && G && !G.over;
+  // magic items that slowly heal (every 10 steps)
+  if (G && mode === "explore" && G.steps % 10 === 0)
+    for (const h of G.party) {
+      const r = gearFx(h).regen;
+      if (r && !h.dead && !h.down && h.hp < h.maxHp) h.hp++;
+    }
+  if (exploring() && (G.monTrapQ || []).length) await monsterTraps(); // monsters setting off traps
+  if (exploring()) syncPets(); // beast allies keep up
+  openFoundPits();
+  // orc camps and bandits can interrupt everything else
+  if (exploring() && !G.demo && G.party.length && ((await orcTick()) || (await banditCovet()))) {
+    if (G) openFoundPits();
+    return;
+  }
+  // monsters that never move (speed 0) stay rooted to their spot
+  for (const m of G.mons) if (m.speed === 0 && !m.anchor) m.anchor = { x: m.x, y: m.y };
+  // fights going on elsewhere; if one needs you, the usual step is skipped
+  const busyWithFight = exploring() && !G.demo && G.party.length && (await skTick());
+  if (!busyWithFight) {
+    await d2StepBasics(); // patrols, fleeing foes, events, rivals
+    if (exploring()) {
+      await sneakyDoors();
+      await doorPressure();
+    }
+  }
+  // monsters walking into the ranger's snares
+  if (mode === "explore" && G)
+    for (const m of G.mons) {
+      if (m.hp <= 0 || m.inCombat || m.peace) continue;
+      const t = trapAt(m.x, m.y);
+      if (t && t.type === "snare" && !t.done) await triggerNewTrap(t, m);
+    }
+  if (mode === "explore" && G) noticeCracks(); // spotting cracked walls
+  if (!G) return;
+  for (const m of G.mons)
+    if (m.speed === 0 && m.anchor && !m.inCombat) {
+      m.x = m.anchor.x;
+      m.y = m.anchor.y;
+      m.dx = m.x * TS;
+      m.dy = m.y * TS;
+    }
+  openFoundPits();
+}
+// patrols, fleeing foes coming back, chance events, rivals
+async function d2StepBasics() {
   if (mode !== "explore" || !G || G.over || G.demo || !G.party.length) return;
   const L = G.party[0];
   relinkRivals();
@@ -27054,20 +27268,6 @@ async function allyTurn(u) {
       nextTurn();
     }
   }
-}
-// ...and some were only ever using you
-{
-  const base = victory;
-  victory = async function () {
-    await base();
-    if (mode !== "explore" || G.over) return;
-    const co = (G.rivals || []).find(c => c.allied && c.floor === G.floor);
-    if (!co) return;
-    co.fights = (co.fights || 0) + 1;
-    const big = G.mons.some(m => m.hp > 0 && (m.boss || m.maxHp >= 20));
-    if (co.treach && !co.betrayed && (co.bandit || ((co.fights >= 2 || !big) && Math.random() < 0.6)))
-      await rivalBetray(co);
-  };
 }
 // bandits in disguise never make it to the ladder with you
 {
@@ -27190,23 +27390,6 @@ effect("tabletop", "Up on a table: +2 to hit, but enemies get +2 to hit you too"
   const base = drawHero;
   drawHero = function (h, camX, camY, t) {
     base(h, camX, camY + (onTable(h) ? 4 : 0), t);
-  };
-}
-// nobody stays perched on furniture once the fight is over
-{
-  const base = victory;
-  victory = async function () {
-    for (const h of G.party)
-      if (onTable(h) && !h.dead) {
-        const p = nearFree(h.x, h.y);
-        if (p) {
-          h.x = p.x;
-          h.y = p.y;
-          h.dx = h.x * TS;
-          h.dy = h.y * TS;
-        }
-      }
-    return base();
   };
 }
 
@@ -28441,15 +28624,6 @@ async function sneakyDoors() {
     return base(o);
   };
 }
-{
-  const base = d2Step;
-  d2Step = async function () {
-    await base();
-    if (mode !== "explore" || !G || G.over) return;
-    await sneakyDoors();
-    await doorPressure();
-  };
-}
 
 // ---------- tieflings: thaumaturgy lights or snuffs a torch they can see ----------
 function thaumTargets(h) {
@@ -28502,19 +28676,6 @@ async function thaumaturgy(h, inFight) {
   if (inFight) await say(msg, 700);
   else toast(msg);
   return true;
-}
-{
-  const base = classActions;
-  classActions = h => {
-    const A = base(h);
-    if (h.race === "tiefling" && !h.dead && !h.down && !h.wild && mode === "explore")
-      A.push({
-        t: "THAUMATURGY",
-        sub: "Cantrip: light or snuff a torch you can see",
-        f: () => thaumaturgy(h, false)
-      });
-    return A;
-  };
 }
 {
   const base = gunButtons;
@@ -28729,13 +28890,6 @@ function spawnSkirmish() {
   });
   G.skirmishes = (G.skirmishes || []).filter(s => s.floor === G.floor);
   G.skirmishes.push(sk);
-}
-{
-  const base = placeDressing;
-  placeDressing = function () {
-    base();
-    spawnSkirmish();
-  };
 }
 const skUnits = (sk, side) =>
   G.mons.filter(m => m.skirmish === sk.id && m.hp > 0 && (!side || m.team === side.team));
@@ -29248,35 +29402,6 @@ async function skTick() {
   }
   return false;
 }
-{
-  const base = d2Step;
-  d2Step = async function () {
-    if (mode === "explore" && G && !G.over && !G.demo && G.party.length) {
-      if (await skTick()) return;
-    }
-    return base();
-  };
-}
-// a fight that ended with you in it: neutral survivors go back to minding their own business
-{
-  const base = victory;
-  victory = async function () {
-    const left = C && C.neutralLeft;
-    const r = await base();
-    if (left && left.length && mode === "explore") {
-      for (const m of left) m.bubble = now() + 900;
-      const sk = (G.skirmishes || []).find(s => s.id === left[0].skirmish);
-      if (sk) {
-        sk.state = "done";
-        sk.winner = left[0].team;
-        sk.friendly = true;
-        sk.talked = true;
-      }
-      await skGrateful(sk, left);
-    }
-    return r;
-  };
-}
 
 // attack a sleeping creature and its sleeping friends wake up
 {
@@ -29359,13 +29484,6 @@ function kitChest(o) {
       o.junk = pick(JUNK);
     }
   }
-}
-{
-  const base = placeDressing;
-  placeDressing = function () {
-    base();
-    for (const o of G.objs) if (o.type === "chest") kitChest(o);
-  };
 }
 // ---------- traps ----------
 async function chestTrap2(o, h) {
@@ -29846,37 +29964,6 @@ ITEMS.holywater = {
   desc: "Blessed by a cleric. Throw it at an undead creature (range 5) for 2d6 radiant damage. Ordinary creatures just get wet."
 };
 {
-  const base = classActions;
-  classActions = h => {
-    const A = base(h);
-    if (h.id !== "cleric" || h.dead || h.down || h.wild || mode !== "explore") return A;
-    const ok = nearWater(G.party[0]);
-    const used = (G.holyMade || 0) >= 2;
-    A.push({
-      t: "BLESS WATER",
-      sub: !ok
-        ? "Stand in or next to a puddle"
-        : (G.bag.bottle || 0) < 1
-          ? "Needs an empty bottle to hold it"
-          : used
-            ? "You've blessed all the water you can until you rest"
-            : "Fill a bottle from the puddle and pray over it: Holy Water",
-      dis: !ok || (G.bag.bottle || 0) < 1 || used,
-      f: async () => {
-        takeItem("bottle");
-        addItem("holywater");
-        G.holyMade = (G.holyMade || 0) + 1;
-        G.steps += 6;
-        toast(
-          `The ${h.name} fills a bottle and murmurs a prayer over it. The water glows faintly: Holy Water.`
-        );
-        hud();
-      }
-    });
-    return A;
-  };
-}
-{
   const base = itemButtons;
   itemButtons = u => {
     const B = base(u);
@@ -29921,19 +30008,6 @@ ITEMS.holywater = {
 }
 
 // ---------- wizard: Minor Illusion makes a noise somewhere else; Comprehend Languages ----------
-{
-  const base = classActions;
-  classActions = h => {
-    const A = base(h);
-    if (h.id !== "wizard" || h.dead || h.down || h.wild || mode !== "explore") return A;
-    A.push({
-      t: "MINOR ILLUSION",
-      sub: "Cantrip: a noise somewhere else lures monsters away",
-      f: () => minorIllusion(h)
-    });
-    return A;
-  };
-}
 async function minorIllusion(h) {
   const L = G.party[0];
   const opts = [];
@@ -30070,19 +30144,6 @@ async function produceFlame(h, inFight) {
   return true;
 }
 {
-  const base = classActions;
-  classActions = h => {
-    const A = base(h);
-    if (h.id !== "druid" || h.dead || h.down || h.wild || mode !== "explore") return A;
-    A.push({
-      t: "PRODUCE FLAME",
-      sub: "Cantrip: light a torch, oil or wood you can see",
-      f: () => produceFlame(h, false)
-    });
-    return A;
-  };
-}
-{
   const base = gunButtons;
   gunButtons = u => {
     const B = base(u);
@@ -30206,24 +30267,6 @@ function liarSense() {
 
 // ---------- ranger: snares (they use up firewood for stakes and spring-poles) ----------
 TRAPS.snare = { name: "snare", w: 0 };
-{
-  const base = classActions;
-  classActions = h => {
-    const A = base(h);
-    if (h.id !== "ranger" || h.dead || h.down || h.wild || mode !== "explore") return A;
-    const L = G.party[0];
-    A.push({
-      t: "SET A SNARE",
-      sub:
-        (G.bag.firewood || 0) < 1
-          ? "Needs 1 firewood for the stakes and spring-pole"
-          : "Uses 1 firewood · traps the next creature to step there in front of you",
-      dis: (G.bag.firewood || 0) < 1,
-      f: () => setSnare(h)
-    });
-    return A;
-  };
-}
 function snareSpot() {
   const L = G.party[0];
   const fd = L.face === "b" ? [0, -1] : L.face === "f" ? [0, 1] : [L.flip ? -1 : 1, 0];
@@ -30276,19 +30319,6 @@ async function setSnare(h) {
     if (C) await say(`The ${u.name} steps in the snare and is yanked off its feet! (Escape DC ${t.dc})`, 900);
     else alertParty(`Somewhere ${dirTo(G.party[0], t)}, a snare snaps shut and something yelps!`);
     return true;
-  };
-}
-// monsters wandering about outside a fight can blunder into snares too
-{
-  const base = d2Step;
-  d2Step = async function () {
-    await base();
-    if (mode !== "explore" || !G) return;
-    for (const m of G.mons) {
-      if (m.hp <= 0 || m.inCombat || m.peace) continue;
-      const t = trapAt(m.x, m.y);
-      if (t && t.type === "snare" && !t.done) await triggerNewTrap(t, m);
-    }
   };
 }
 
@@ -30764,13 +30794,6 @@ function fillHidden(kind, r, tiles, door) {
     }
   }
 }
-{
-  const base = placeDressing;
-  placeDressing = function () {
-    base();
-    carveHidden();
-  };
-}
 Object.assign(BLOCKERS, { coffin: 1, darkaltar: 1, survivor: 1, abyss: 1, desk: 1 });
 Object.assign(COVER, { coffin: 1, darkaltar: 1, desk: 1 });
 Object.assign(WOODEN, { coffin: 1, desk: 1 });
@@ -30821,13 +30844,6 @@ function noticeCracks() {
         log("Found a crack in the wall.", "gold");
       }
     }
-  };
-}
-{
-  const base = d2Step;
-  d2Step = async function () {
-    await base();
-    if (mode === "explore" && G) noticeCracks();
   };
 }
 {
@@ -31384,22 +31400,6 @@ Object.assign(D2_DRAW, {
     f("#5a5a68", 9, 5, 3, 2);
   }
 });
-// things rooted to the floor stay where they are
-{
-  const base = d2Step;
-  d2Step = async function () {
-    for (const m of G.mons) if (m.speed === 0 && !m.anchor) m.anchor = { x: m.x, y: m.y };
-    await base();
-    if (!G) return;
-    for (const m of G.mons)
-      if (m.speed === 0 && m.anchor && !m.inCombat) {
-        m.x = m.anchor.x;
-        m.y = m.anchor.y;
-        m.dx = m.x * TS;
-        m.dy = m.y * TS;
-      }
-  };
-}
 {
   const base = stepToward;
   stepToward = function (m, gx, gy) {
@@ -31722,19 +31722,6 @@ const CORPSE_WEAPONS = {
     return L;
   };
 }
-// magic weapons: not every floor. Roughly one floor in three hides one, in a rich chest or a vault
-{
-  const base = placeDressing;
-  placeDressing = function () {
-    base();
-    if (G.demo) return;
-    const chests = G.objs.filter(o => o.type === "chest" && !o.mimic && o.loot);
-    if (chests.length && Math.random() < 0.33) {
-      const best = chests.find(o => o.vault) || chests.find(o => o.locked) || pick(chests);
-      best.loot.items.push(randomWeaponId(true));
-    }
-  };
-}
 // common weapons are heavy and cheap: ask before picking one up
 async function offerCommon(ids, where) {
   const kept = [];
@@ -31961,24 +31948,6 @@ function placeOrcCamp(r, tiles, door) {
   G.orcCamps = (G.orcCamps || []).filter(c => c.floor === f);
   G.orcCamps.push(camp);
   r.theme = tiles ? "h_orccamp" : "orccamp";
-}
-{
-  const base = placeDressing;
-  placeDressing = function () {
-    base();
-    if (G.demo || G.floor < 2 || !monByKey("orc") || Math.random() > 0.3) return;
-    const sr = G.rooms.find(r => r.role === "start") || G.rooms[0];
-    const rooms = G.rooms.filter(
-      r =>
-        !r.role &&
-        !r.theme &&
-        r.w >= 5 &&
-        r.h >= 4 &&
-        cheb({ x: r.cx, y: r.cy }, { x: sr.cx, y: sr.cy }) >= 9 &&
-        !G.mons.some(m => inRoom(r, m.x, m.y))
-    );
-    if (rooms.length) placeOrcCamp(pick(rooms), null);
-  };
 }
 {
   const base = fillHidden;
@@ -32682,17 +32651,6 @@ Object.assign(D2_DRAW, {
     f(`rgba(255,100,30,${0.3 + 0.2 * Math.sin(t / 150)})`, 1, 12, 14, 3);
   }
 });
-// d2Step: orcs and bandits get a look at you first
-{
-  const base = d2Step;
-  d2Step = async function () {
-    if (mode === "explore" && G && !G.over && !G.demo && G.party.length) {
-      if (await orcTick()) return;
-      if (await banditCovet()) return;
-    }
-    return base();
-  };
-}
 
 // ================= solo wording, revealed pits, fights that move on without you, parties found resting =================
 // ---------- a lone hero doesn't get "everyone" and "the others" ----------
@@ -32791,14 +32749,6 @@ function openFoundPits() {
     computeLight();
     fov();
   }
-}
-{
-  const base = d2Step;
-  d2Step = async function () {
-    openFoundPits();
-    await base();
-    if (G) openFoundPits();
-  };
 }
 {
   const base = search;
@@ -33441,21 +33391,6 @@ function removeArmour(h) {
     }
   };
 }
-{
-  const base = placeDressing;
-  placeDressing = function () {
-    base();
-    if (G.demo) return;
-    if (Math.random() < 0.12) {
-      const chests = G.objs.filter(o => o.type === "chest" && !o.mimic && o.loot);
-      if (chests.length) {
-        const id = "a_" + pick(Object.keys(ARMOURS)) + "_p1";
-        registerArmour(id);
-        pick(chests).loot.items.push(id);
-      }
-    }
-  };
-}
 // heavy, cheap common armour: ask first, like common weapons
 const isCommonGear = id => {
   if (isCommonWeapon(id)) return true;
@@ -33725,13 +33660,6 @@ const HANDS_SKILLS = [
   itemButtons = function (u) {
     if (u && u.wild) return [];
     return base(u);
-  };
-}
-{
-  const base = classActions;
-  classActions = function (h) {
-    if (h && h.wild) return [];
-    return base(h);
   };
 }
 // ---------- the bear: smash wooden doors, chests, crates and tents ----------
@@ -34676,13 +34604,6 @@ effect("vampireDrain", "Vampire bite heals the vampire", {
     })();
   };
 }
-{
-  const base = victory;
-  victory = async function () {
-    for (const h of G.party) if (h.st.paralysed && h.st.paralysed.ghoul) delete h.st.paralysed;
-    return base();
-  };
-}
 
 // ---------- 2×2 creatures ----------
 function bigFits(u, x, y) {
@@ -34869,14 +34790,6 @@ async function monsterTraps() {
     }
   }
 }
-{
-  const base = d2Step;
-  d2Step = async function () {
-    if (mode === "explore" && G && !G.over && (G.monTrapQ || []).length) await monsterTraps();
-    if (mode === "explore" && G && !G.over) syncPets();
-    return base();
-  };
-}
 
 // ---------- beast allies: goblins and kobolds keep vermin, orcs sometimes keep wolves ----------
 function addPets() {
@@ -34916,14 +34829,6 @@ function addPets() {
       G.mons.push(pet);
     }
   }
-}
-{
-  const base = placeDressing;
-  placeDressing = function () {
-    base();
-    addPets();
-    furnishLairs();
-  };
 }
 // a rival party may bring a wolf; deeper down, rival parties are bigger
 {
@@ -36145,17 +36050,6 @@ effect("displaceHit", "Cloak of Displacement stops working once you're hit", {
     if (u && u.side === "h" && a === "dex" && gearFx(u).dexsave)
       o = Object.assign({}, o || {}, { adv: true });
     return base(u, a, dc, o);
-  };
-}
-{
-  const base = d2Step;
-  d2Step = async function () {
-    if (G && mode === "explore" && G.steps % 10 === 0)
-      for (const h of G.party) {
-        const r = gearFx(h).regen;
-        if (r && !h.dead && !h.down && h.hp < h.maxHp) h.hp++;
-      }
-    return base();
   };
 }
 
@@ -37589,26 +37483,6 @@ function readAlmanac2(id) {
     return base(o);
   };
 }
-// almanacs are very rare finds in the dungeon: never more than one on a floor
-{
-  const base = placeDressing;
-  placeDressing = function () {
-    base();
-    if (G.demo || G.floor < 2) return;
-    const left = ALMANACS.filter(
-      id => !(G.lore && G.lore[ALMANAC_LORE[id]]) && !G.bag[id] && !(G.almanacSeen || []).includes(id)
-    );
-    if (left.length && Math.random() < 0.07) {
-      const r = pick(G.rooms.filter(q => q.role !== "start"));
-      const p = r && interiorFree(r, false);
-      if (p) {
-        const id = pick(left);
-        G.items.push({ x: p.x, y: p.y, item: id });
-        G.almanacSeen = (G.almanacSeen || []).concat([id]);
-      }
-    }
-  };
-}
 // icons
 {
   const base = drawIconTo;
@@ -38099,33 +37973,6 @@ async function pitShove(m) {
   monsterFire = async function (m) {
     if (await pitShove(m)) return true;
     return base(m);
-  };
-}
-// when the fight ends, the others haul anyone left in a pit back out (tiring work)
-{
-  const base = victory;
-  victory = async function () {
-    const stuck = G.party.filter(h => h.st && h.st.inPit);
-    for (const h of stuck) {
-      delete h.st.inPit;
-      const p = nearFree(h.x, h.y);
-      if (p && pitAt(h.x, h.y)) {
-        h.x = p.x;
-        h.y = p.y;
-        h.dx = h.x * TS;
-        h.dy = h.y * TS;
-      }
-    }
-    const r = await base();
-    if (stuck.length) {
-      G.fatigue = (G.fatigue || 0) + 1;
-      log(
-        `The party hauls ${stuck.map(h => esc(h.nick || h.name)).join(" and ")} out of the pit. Everyone's a bit more tired.`,
-        "miss"
-      );
-      hud();
-    }
-    return r;
   };
 }
 
@@ -38910,15 +38757,6 @@ function wholenessBtn(h, inFight) {
   };
 }
 {
-  const base = classActions;
-  classActions = function (h) {
-    const A = base(h);
-    const b = wholenessBtn(h, false);
-    if (b) A.push(b);
-    return A;
-  };
-}
-{
   const base = actionButtons;
   actionButtons = function (u) {
     const B = base(u);
@@ -39031,15 +38869,6 @@ function swapThrowBtn(h, inFight) {
       hud();
       if (inFight) buildPanel();
     }
-  };
-}
-{
-  const base = classActions;
-  classActions = function (h) {
-    const A = base(h);
-    const b = swapThrowBtn(h, false);
-    if (b) A.push(b);
-    return A;
   };
 }
 {
@@ -40555,18 +40384,6 @@ function promoteLeaders() {
       toast("The apprentice is dead.");
     }
     return r;
-  };
-}
-{
-  const base = victory;
-  victory = async function (...a) {
-    for (const m of G.mons)
-      if (m.escort && m.hp > 0) {
-        m.team = null;
-        m.peace = true;
-        m.state = "idle";
-      }
-    return base(...a);
   };
 }
 // leaders wear a black version of their gang's clothes
