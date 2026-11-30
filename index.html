@@ -7326,6 +7326,26 @@ async function runFlight(){const F=G.flight;F.done=true;const r=G.rooms[F.room];
     if(rm&&!isWall(L.x,L.y)&&roomDist(rm,L)<=7&&roomDist(rm,L)>=2){busy=true;try{await runFlight();}finally{busy=false;}}}
   return base(dx,dy,act);};}
 
+// ---------- goblin and kobold leaders: a tougher one in charge, and when it falls the rest may run ----------
+const LEADER_OF={goblin:"Goblin Leader",kobold:"Kobold Leader"};
+function promoteLeaders(){const byG={};for(const m of G.mons)if(m.gid&&m.hp>0&&!m.peace&&/^(goblin|kobold)/.test(m.key||""))(byG[m.gid]=byG[m.gid]||[]).push(m);
+  for(const grp of Object.values(byG)){if(grp.length<2||grp.some(m=>m.boss||m.leader||m.key==="goblinboss")||Math.random()>.3)continue;const m=grp.find(q=>LEADER_OF[q.key]);if(!m)continue;
+    Object.assign(m,{leader:true,name:LEADER_OF[m.key],maxHp:Math.round(m.maxHp*1.6),hit:(m.hit||0)+1,ac:(m.ac||10)+1,xp:Math.round((m.xp||10)*2)});m.hp=m.maxHp;if(m.dmg&&!/[+-]\d+$/.test(m.dmg))m.dmg+="+1";}}
+{const base=genFloor;genFloor=function(){const r=base();try{promoteLeaders();}catch(e){}return r;};}
+{const base=monsterDies;monsterDies=async function(m,o){const r=await base(m,o);try{if(m&&m.leader&&C){const rest=C.units.filter(u=>u.side==="m"&&u.gid===m.gid&&u.hp>0&&u.inCombat&&!u.fleeing);
+    if(rest.length&&Math.random()<.35){for(const u of rest){u.fleeing=true;float(u,"FLEE!","#ffffff");}log(`With their leader dead, the ${esc(rest[0].name.toLowerCase())}s lose their nerve and run!`,"gold");}}}catch(e){}return r;};}
+// the last beast of a pack sometimes bolts
+{const base=monsterPreTurn;monsterPreTurn=async function(m){if(C&&m.hp>0&&!m.boss&&!m.fleeing&&!m.lastBeast&&m.tr&&m.tr.mind==="beast"&&m.gid){const pack=C.units.filter(u=>u!==m&&u.side==="m"&&u.gid===m.gid);
+    if(pack.length&&pack.every(u=>u.hp<=0)){m.lastBeast=true;if(Math.random()<.5){m.fleeing=true;float(m,"FLEE!","#ffffff");log(`The last ${esc(m.name)} yelps and bolts for the dark!`,"gold");}}}
+  return base(m);};}
+
+// ---------- the lost apprentice can be hurt: monsters go for them in a fight ----------
+{const base=startCombat;startCombat=async function(o){const r=await base(o);try{const ap=G.mons.find(m=>m.escort&&m.hp>0);if(C&&ap&&!C.units.includes(ap)&&cheb(ap,G.party[0])<=8){
+    ap.inCombat=true;ap.team="ally";ap.state="combat";rollInit(ap,0);C.units.push(ap);C.units.sort(initOrder);renderStrip();log("The apprentice cowers behind you. Keep them alive!","hurt");}}catch(e){console.warn(e);}return r;};}
+{const base=monsterPreTurn;monsterPreTurn=async function(m){if(m&&m.escort&&C){float(m,"COWERS","#c0c0c0");await wait(250);return true;}return base(m);};}
+{const base=monsterDies;monsterDies=async function(m,o){const r=await base(m,o);if(m&&m.escort){G.escort=null;m.follow=false;log("The apprentice falls. They won't be going home.","hurt");toast("The apprentice is dead.");}return r;};}
+{const base=victory;victory=async function(...a){for(const m of G.mons)if(m.escort&&m.hp>0){m.team=null;m.peace=true;m.state="idle";}return base(...a);};}
+
 // ================= rare events: little things that happen now and then, to make floors feel alive =================
 // About 2 floors in 5 get one of these. Each one happens at most once per run.
 const RARE_EVENTS={};const RARE_PLACED={};
@@ -7371,7 +7391,7 @@ Object.assign(RARE_EVENTS,{
     if(c===0){takeItem("ration");m.follow=true;G.petSniff=G.steps+ri(8,25);hud();await say("The dog wolfs it down, then trots happily at your heels. It keeps sniffing the floor...",1400,true);return true;}
     shoo([m]);await say("The dog slinks back into the dark.",900,true);return true;}},
   // 7. a lost apprentice to escort
-  escort:{run:async L=>{const p=nearFree(L.x+2,L.y)||nearFree(L.x,L.y);if(!p)return false;const m=mkMon(monByKey("kobold"),p.x,p.y);Object.assign(m,{name:"Lost Apprentice",sprite:"peasant",peace:true,neutral:true,escort:true,state:"idle",xp:0});G.mons.push(m);fov();
+  escort:{run:async L=>{const p=nearFree(L.x+2,L.y)||nearFree(L.x,L.y);if(!p)return false;const m=mkMon(monByKey("kobold"),p.x,p.y);Object.assign(m,{name:"Lost Apprentice",sprite:"peasant",peace:true,neutral:true,escort:true,state:"idle",xp:0,maxHp:9,hp:9,ac:10});G.mons.push(m);fov();
     const c=await choose(`A frightened young apprentice stumbles out of the dark. "Please! My master went down and never came back. Can you get me to the ladder? The guild will pay you!"`,[{t:"TAKE THEM WITH YOU",sub:"Get them to the ladder down for a reward"},{t:"POINT THEM BACK THE WAY YOU CAME"}]);$("tBox").hidden=true;
     if(c===0){m.follow=true;G.escort={floor:G.floor};await say(`"Thank you! I'll stay right behind you."`,1000,true);return true;}shoo([m]);await say("They nod shakily and scurry back the way you came.",1000,true);return true;}},
   // 8. a gambler
