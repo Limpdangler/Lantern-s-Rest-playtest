@@ -11142,7 +11142,112 @@ async function tryMove(dx, dy, act) {
     if (mode === "explore") busy = false;
   }
 }
+// ---------- taking a step (or bumping into something), in order ----------
 async function doMove(dx, dy, act) {
+  // people may come running out of a room just ahead
+  await flightCheck(dx, dy, act);
+  await stepOrBump(dx, dy, act);
+  // things that can happen once you've stepped
+  await sparedFoeReturns();
+  await rareStepChecks();
+}
+// bumping into special people and places, or else an ordinary step
+async function stepOrBump(dx, dy, act) {
+  const L = G && G.party[0];
+  if (L && mode === "explore") {
+    const m = monAt(L.x + dx, L.y + dy);
+    // people from a fight you came across
+    const sk = m && m.skirmish && (G.skirmishes || []).find(s => s.id === m.skirmish);
+    if (sk && m.peace) {
+      if (!act) {
+        hintA(`The ${m.name} watches you warily.`);
+        return;
+      }
+      if (sk.state === "watching" || sk.state === "pending") {
+        const c = await choose(`The ${m.name} is in the middle of a fight.`, [
+          { t: "JOIN THE FIGHT", sub: "Roll initiative and jump in" },
+          { t: "WAIT AND WATCH", sub: "Let it play out" },
+          { t: "BACK OFF" }
+        ]);
+        $("tBox").hidden = true;
+        if (c === 1) {
+          if (sk.state === "pending") {
+            sk.revealed = true;
+            skApplyPhase(sk);
+          }
+          sk.state = "watching";
+          await skWait(sk);
+        }
+        if (c !== 0) return;
+        if (sk.state === "pending") {
+          sk.revealed = true;
+          skApplyPhase(sk);
+        }
+        await skJoin(sk);
+        return;
+      }
+      if (sk.state === "done" && sk.talked) {
+        await skTalk(sk, m);
+        return;
+      }
+      if (sk.state === "done" && !sk.talked) {
+        await skAftermath(sk, false);
+        return;
+      }
+      const c = await choose(`The ${m.name} eyes you warily.`, [
+        { t: "ATTACK", sub: "They're watching you" },
+        { t: "LEAVE THEM BE" }
+      ]);
+      $("tBox").hidden = true;
+      if (c === 0) await skFight(sk, skSideOf(sk, m), true);
+      return;
+    }
+    // an orc camp you're at peace with
+    const camp = campOf(m);
+    if (camp && m.peace) {
+      if (!act) {
+        hintA(`The ${m.name} eyes you.`);
+        return;
+      }
+      camp.met = true;
+      await orcTalk(camp, false);
+      return;
+    }
+    // a crack in the wall you've found
+    const cr = crackAt(L.x + dx, L.y + dy);
+    if (cr && cr.found) {
+      if (!act) {
+        hintA("A crack in the wall. Something's behind it.");
+        return;
+      }
+      await crackInteract(cr);
+      return;
+    }
+    // climbing out of a pit you're standing in
+    if (pitAt(L.x, L.y)) {
+      await climbOut(dx, dy);
+      return;
+    }
+  }
+  // an ordinary step; walking away clears an old message (but not one this step just produced)
+  const ox = L && L.x,
+    oy = L && L.y;
+  const t = $("tText");
+  const before = t && !$("tBox").hidden ? t.textContent : null;
+  await stepBasics(dx, dy, act);
+  if (
+    L &&
+    (L.x !== ox || L.y !== oy) &&
+    !sayState &&
+    !choosing &&
+    before !== null &&
+    t.textContent === before &&
+    !(G.msgHold && G.steps < G.msgHold)
+  )
+    $("tBox").hidden = true;
+}
+// the basic step: moving, opening doors, picking things up, traps, noise, light
+async function stepBasics(dx, dy, act) {
   // act: true when the player chose to use what is there (A button or tapping it), false when just walking with the D-pad
   if (G.party[0].down) {
     const i = G.party.findIndex(h => !h.down && !h.dead);
@@ -13006,30 +13111,6 @@ function chokepoint(x, y) {
     !!G.objs.find(o => o.type === "door" && cheb(o, { x, y }) <= 1)
   );
 }
-// walking away clears a "press A" hint
-{
-  const base = doMove;
-  doMove = async function (dx, dy, act) {
-    const L = G && G.party[0];
-    const ox = L && L.x,
-      oy = L && L.y;
-    const t = $("tText");
-    const before = t && !$("tBox").hidden ? t.textContent : null;
-    const r = await base(dx, dy, act);
-    // walking away clears an old message (but not one that this step just produced)
-    if (
-      L &&
-      (L.x !== ox || L.y !== oy) &&
-      !sayState &&
-      !choosing &&
-      before !== null &&
-      t.textContent === before &&
-      !(G.msgHold && G.steps < G.msgHold)
-    )
-      $("tBox").hidden = true;
-    return r;
-  };
-}
 
 // ================= 5e exploration: searching, stealth & surprise, lore, light, exhaustion, camping =================
 // ---------- areas: you get one search per room (corridors are split into 6×6 chunks) ----------
@@ -13505,7 +13586,84 @@ async function campFlow(atLadder) {
   $("tBox").hidden = true;
   return camp;
 }
+// ---------- the long rest: everything that happens when the party camps for the night, in order ----------
 async function applyLongRest(camp) {
+  // before sleeping
+  for (const h of G.party) h.mageArmor = false; // Mage Armour lasts until a long rest
+  clearBrews(); // brews from the ladder trader wear off
+  for (const h of G.party)
+    if (h.aid) {
+      // Aid's extra hit points fade
+      h.maxHp -= h.aid;
+      h.hp = Math.min(h.hp, h.maxHp);
+      h.aid = 0;
+    }
+  G.owlTired = false;
+  if (G && !G.demo && G.party.some(needsBg)) await campfireTales(camp); // heroes tell their backstories
+  const hungry = !((G.bag.ration || 0) > 0);
+  const hpBefore = new Map(G.party.map(h => [h, h.hp]));
+  for (const h of G.party) h.task = null;
+
+  // the night itself: food, healing, hit dice, exhaustion, cold camps
+  let out = await longRestBasics(camp);
+
+  // waking up
+  for (const h of G.party) if (!h.dead && PREP_CLASSES.includes(h.id)) await prepareSpells(h);
+  for (const h of G.party) {
+    const l = doTask(h); // rest tasks (watch, mend, forage...)
+    if (l) out.push(l);
+  }
+  out = out.concat(attuneAll()); // magic items finish attuning
+  G.altarBless = false;
+  if (!hungry) {
+    G.hungry = 0;
+  } else {
+    // going to bed hungry: nobody heals, and it starts to hurt
+    G.hungry = (G.hungry || 0) + 1;
+    for (const h of G.party) if (!h.dead && hpBefore.has(h)) h.hp = Math.min(h.maxHp, hpBefore.get(h));
+    out.push("No food: everyone sleeps off their tiredness, but nobody heals.");
+    if (G.hungry >= 2) {
+      for (const h of G.party)
+        if (!h.dead && !h.down) {
+          const d = Math.min(h.hp - 1, ri(1, 3) + G.hungry - 2);
+          if (d > 0) h.hp -= d;
+        }
+      out.push(`STARVING (${G.hungry} nights without food): everyone loses a little HP.`);
+    }
+    let grumble = false;
+    for (const h of G.party)
+      if (!h.dead && !h.isYou && h.trait) {
+        h.appr = Math.max(-10, (h.appr || 0) - 1);
+        grumble = true;
+      }
+    if (grumble) out.push("Your companions grumble about their empty bellies (they like you a little less).");
+  }
+  hud();
+  if (camp && camp.type === "fire" && !camp.atLadder && G.party[0]) leaveCampfire();
+  G.holyMade = 0;
+  for (const h of G.party)
+    if (h.bgHidden && h.hired && !h.dead) {
+      // hired heroes open up about their past
+      delete h.bgHidden;
+      log(
+        `Around the campfire, ${esc(h.nick)} finally talks about their past: ${esc(BACKGROUNDS[h.bg].name)} (${esc(bgBonusText(h.bg))}).`,
+        "lv"
+      );
+    }
+  return out;
+}
+// a fire camp leaves its ashes behind on the map
+function leaveCampfire() {
+  const L = G.party[0];
+  const near = [[0, 0]].concat(DIRS8).map(([dx, dy]) => ({ x: L.x + dx, y: L.y + dy }));
+  const clear = p => !isWall(p.x, p.y) && !objAt(p.x, p.y) && !doorAt(p.x, p.y) && gnd(p.x, p.y) === 0;
+  const spot =
+    near.find(p => clear(p) && !(G.stairs && G.stairs.x === p.x && G.stairs.y === p.y) && !heroAt(p.x, p.y)) ||
+    near.find(clear);
+  if (spot) G.objs.push({ type: "campfire", x: spot.x, y: spot.y, deco: true, seen: true, lit: G.steps, floor: G.floor });
+}
+// the basic rules of a night's rest
+async function longRestBasics(camp) {
   const food = (G.bag.ration || 0) > 0;
   const light = anyPerk("lighteater") && Math.random() < 0.5;
   if (food && !light) takeItem("ration");
@@ -17904,7 +18062,71 @@ function speakerFor(m) {
 }
 const isSmart = m => m.side === "m" && m.tr && m.tr.mind === "smart" && !m.boss;
 // runs at the start of every monster's turn; returns true if the turn is used up
+// ---------- the start of a monster's turn: everything that can happen before it acts, in order ----------
+// Returns true if the monster's turn is used up (or it died), false if it goes on to act normally.
 async function monsterPreTurn(m) {
+  // undead caught in a shaft of sunlight burn
+  const sb = G.objs.find(o => o.type === "sunbeam" && !o.gone);
+  if (sb && m.tr && m.tr.undead && cheb(m, sb) <= 2 && m.hp > 0) {
+    const n = roll("2d4").total;
+    await dealDamage(m, n, "radiant", {});
+    log(`The sunlight burns the ${esc(m.name)}! (${n} radiant)`, "magic");
+    if (m.hp <= 0) return true;
+  }
+  // the lost apprentice just cowers
+  if (m && m.escort && C) {
+    float(m, "COWERS", "#c0c0c0");
+    await wait(250);
+    return true;
+  }
+  // the last beast of a pack sometimes bolts
+  if (C && m.hp > 0 && !m.boss && !m.fleeing && !m.lastBeast && m.tr && m.tr.mind === "beast" && m.gid) {
+    const pack = C.units.filter(u => u !== m && u.side === "m" && u.gid === m.gid);
+    if (pack.length && pack.every(u => u.hp <= 0)) {
+      m.lastBeast = true;
+      if (Math.random() < 0.5) {
+        m.fleeing = true;
+        float(m, "FLEE!", "#ffffff");
+        log(`The last ${esc(m.name)} yelps and bolts for the dark!`, "gold");
+      }
+    }
+  }
+  // the last person standing may run or beg for mercy
+  if (await lastStandTurn(m)) return true;
+  // rival adventurers: rage, second wind, beast companions, healing friends
+  if (await rivalTurnStart(m)) return true;
+  // Spirit Guardians and Moonbeam
+  if (await concAuraDamage(m)) return true;
+  // a boss's second phase at half health
+  if (m.chief && m.phase === 1 && m.hp <= m.maxHp / 2 && C) {
+    m.phase = 2;
+    await bossPhase(m);
+  }
+  // regeneration, then the lair acting on the boss's turn
+  if (m.tr && m.tr.regen && m.hp > 0 && m.hp < m.maxHp && C) {
+    if ((m.noRegen || 0) >= C.round) {
+      float(m, "NO REGEN", "#ffb070");
+    } else {
+      const n = Math.min(m.tr.regen.n, m.maxHp - m.hp);
+      m.hp += n;
+      float(m, "+" + n, "#8aff7a");
+      log(
+        `The ${esc(m.name)}'s wounds knit closed (+${n}).${m.tr.regen.stop.length ? ` ${cap(m.tr.regen.stop.join(" or "))} would stop it.` : ""}`,
+        "hurt"
+      );
+    }
+  }
+  if (await lairAction(m)) return false;
+  // furniture, fleeing foes and other dungeon behaviour
+  if (await d2PreTurn(m)) return true;
+  // calling for help, morale, talking
+  if (await monsterPreTurnBasics(m)) return true;
+  // clever monsters with fire: lighting oil, burning webs (not when badly hurt)
+  if (!C || m.hp <= 0 || m.st.asleep || m.hp <= m.maxHp * 0.35) return false;
+  return monsterFire(m);
+}
+// calling for help, morale and talking: the original start-of-turn rules
+async function monsterPreTurnBasics(m) {
   if (!C || m.hp <= 0) return false;
   // call for help: the first time a clever monster gets hurt or sees its friends fall, it may shout for the next group over
   if (
@@ -18104,14 +18326,6 @@ async function prepareSpells(h) {
   }
   h.prepared = sel;
   log(`${esc(h.name)} prepared: ${sel.map(s => SPELLS[s].name).join(", ")}.`, "magic");
-}
-{
-  const base = applyLongRest;
-  applyLongRest = async camp => {
-    const lines = await base(camp);
-    for (const h of G.party) if (!h.dead && PREP_CLASSES.includes(h.id)) await prepareSpells(h);
-    return lines;
-  };
 }
 
 // ================= house rules & class interactions (Calvin's list, 26 Nov) =================
@@ -18992,18 +19206,6 @@ function doTask(h) {
     if (lines.length) await say(lines.join(" "), 1800, true);
   };
 }
-{
-  const base = applyLongRest;
-  applyLongRest = async camp => {
-    for (const h of G.party) h.task = null;
-    const out = await base(camp);
-    for (const h of G.party) {
-      const l = doTask(h);
-      if (l) out.push(l);
-    }
-    return out;
-  };
-}
 effect("taskBuffs", "Rest tasks: honed weapons and studied spells", {
   onHit: async c => {
     if (isHero(c.a) && c.a.task === "hone" && c.w.melee && !c.w.spell) {
@@ -19574,13 +19776,6 @@ function attuneAll() {
     await base();
     const l = attuneAll();
     if (l.length) await say(l.join(" "), 1800, true);
-  };
-}
-{
-  const base = applyLongRest;
-  applyLongRest = async camp => {
-    const out = await base(camp);
-    return out.concat(attuneAll());
   };
 }
 // the equipment panel: one box per body slot with an icon, what's in it and what it does
@@ -25773,13 +25968,6 @@ async function d2PreTurn(m) {
   }
   return false;
 }
-{
-  const base = monsterPreTurn;
-  monsterPreTurn = async function (m) {
-    if (await d2PreTurn(m)) return true;
-    return base(m);
-  };
-}
 
 // ---------- foes who run away and come back ----------
 function noteGrudge(m) {
@@ -27178,14 +27366,6 @@ async function cornered(m) {
     return base(m);
   };
 }
-{
-  const base = monsterPreTurn;
-  monsterPreTurn = async function (m) {
-    if (await base(m)) return true;
-    if (!C || m.hp <= 0 || m.st.asleep || m.hp <= m.maxHp * 0.35) return false;
-    return monsterFire(m);
-  };
-}
 
 // ---------- the altar's blessing lasts until the next rest ----------
 effect("altarbless", "Blessed at an altar: +1 to hit until the next rest", {
@@ -27201,14 +27381,6 @@ effect("altarbless", "Blessed at an altar: +1 to hit until the next rest", {
   shortRest = async function () {
     await base();
     G.altarBless = false;
-  };
-}
-{
-  const base = applyLongRest;
-  applyLongRest = async function (camp) {
-    const out = await base(camp);
-    G.altarBless = false;
-    return out;
   };
 }
 
@@ -27328,80 +27500,8 @@ async function barricade(o, d) {
 }
 
 // ---------- hunger: sleeping on an empty stomach ----------
-{
-  const base = applyLongRest;
-  applyLongRest = async function (camp) {
-    const hungry = !((G.bag.ration || 0) > 0);
-    const before = new Map(G.party.map(h => [h, h.hp]));
-    const out = await base(camp);
-    if (!hungry) {
-      G.hungry = 0;
-    } else {
-      G.hungry = (G.hungry || 0) + 1;
-      for (const h of G.party) if (!h.dead && before.has(h)) h.hp = Math.min(h.maxHp, before.get(h));
-      out.push("No food: everyone sleeps off their tiredness, but nobody heals.");
-      if (G.hungry >= 2) {
-        for (const h of G.party)
-          if (!h.dead && !h.down) {
-            const d = Math.min(h.hp - 1, ri(1, 3) + G.hungry - 2);
-            if (d > 0) {
-              h.hp -= d;
-            }
-          }
-        out.push(`STARVING (${G.hungry} nights without food): everyone loses a little HP.`);
-      }
-      let grumble = false;
-      for (const h of G.party)
-        if (!h.dead && !h.isYou && h.trait) {
-          h.appr = Math.max(-10, (h.appr || 0) - 1);
-          grumble = true;
-        }
-      if (grumble)
-        out.push("Your companions grumble about their empty bellies (they like you a little less).");
-    }
-    hud();
-    return out;
-  };
-}
 
 // ---------- a fire camp leaves its ashes behind ----------
-{
-  const base = applyLongRest;
-  applyLongRest = async function (camp) {
-    const out = await base(camp);
-    if (camp && camp.type === "fire" && !camp.atLadder && G.party[0]) {
-      const L = G.party[0];
-      const spot =
-        [[0, 0]]
-          .concat(DIRS8)
-          .map(([dx, dy]) => ({ x: L.x + dx, y: L.y + dy }))
-          .find(
-            p =>
-              !isWall(p.x, p.y) &&
-              !objAt(p.x, p.y) &&
-              !doorAt(p.x, p.y) &&
-              gnd(p.x, p.y) === 0 &&
-              !(G.stairs && G.stairs.x === p.x && G.stairs.y === p.y) &&
-              !heroAt(p.x, p.y)
-          ) ||
-        [[0, 0]]
-          .concat(DIRS8)
-          .map(([dx, dy]) => ({ x: L.x + dx, y: L.y + dy }))
-          .find(p => !isWall(p.x, p.y) && !objAt(p.x, p.y) && !doorAt(p.x, p.y) && gnd(p.x, p.y) === 0);
-      if (spot)
-        G.objs.push({
-          type: "campfire",
-          x: spot.x,
-          y: spot.y,
-          deco: true,
-          seen: true,
-          lit: G.steps,
-          floor: G.floor
-        });
-    }
-    return out;
-  };
-}
 D2_ACT.campfire = async o => {
   const warm = G.steps - o.lit < 120;
   toast(
@@ -27653,13 +27753,6 @@ async function campfireTales(camp) {
     campScene = null;
     $("tBox").hidden = true;
   }
-}
-{
-  const base = applyLongRest;
-  applyLongRest = async function (camp) {
-    if (G && !G.demo && G.party.some(needsBg)) await campfireTales(camp);
-    return base(camp);
-  };
 }
 
 // ---------- the campfire scene: everyone sitting around the fire, the speaker bobbing ----------
@@ -28143,17 +28236,6 @@ async function climbOut(dx, dy) {
   L.y = p.y;
   fov();
   hud();
-}
-{
-  const base = doMove;
-  doMove = async function (dx, dy, act) {
-    const L = G && G.party[0];
-    if (L && pitAt(L.x, L.y) && mode === "explore") {
-      await climbOut(dx, dy);
-      return;
-    }
-    return base(dx, dy, act);
-  };
 }
 D2_ACT.pit = async o => {
   const L = G.party[0];
@@ -29144,46 +29226,6 @@ async function skFight(sk, side, ours, msg) {
     return base(c);
   };
 }
-// bumping into a calm skirmisher afterwards
-{
-  const base = doMove;
-  doMove = async function (dx, dy, act) {
-    const L = G && G.party[0];
-    if (L && mode === "explore") {
-      const m = monAt(L.x + dx, L.y + dy);
-      const sk = m && m.skirmish && (G.skirmishes || []).find(s => s.id === m.skirmish);
-      if (sk && m.peace) {
-        if (!act) {
-          hintA(`The ${m.name} watches you warily.`);
-          return;
-        }
-        if (sk.state === "watching" || sk.state === "pending") {
-          if (sk.state === "pending") {
-            sk.revealed = true;
-            skApplyPhase(sk);
-          }
-          await skJoin(sk);
-          return;
-        }
-        if (sk.state === "done" && !sk.talked) {
-          await skAftermath(sk, false);
-          return;
-        }
-        const c = await choose(`The ${m.name} eyes you warily.`, [
-          { t: "ATTACK", sub: "They're watching you" },
-          { t: "LEAVE THEM BE" }
-        ]);
-        $("tBox").hidden = true;
-        if (c === 0) {
-          const side = skSideOf(sk, m);
-          await skFight(sk, side, true);
-        }
-        return;
-      }
-    }
-    return base(dx, dy, act);
-  };
-}
 // every step: notice fights, watch them play out
 async function skTick() {
   const L = G.party[0];
@@ -29832,14 +29874,6 @@ ITEMS.holywater = {
       }
     });
     return A;
-  };
-}
-{
-  const base = applyLongRest;
-  applyLongRest = async function (camp) {
-    const r = await base(camp);
-    G.holyMade = 0;
-    return r;
   };
 }
 {
@@ -30802,24 +30836,6 @@ function noticeCracks() {
     const c = G && crackAt(x, y);
     if (c && c.found) return "bump";
     return base(x, y);
-  };
-}
-{
-  const base = doMove;
-  doMove = async function (dx, dy, act) {
-    const L = G && G.party[0];
-    if (L && mode === "explore") {
-      const c = crackAt(L.x + dx, L.y + dy);
-      if (c && c.found) {
-        if (!act) {
-          hintA("A crack in the wall. Something's behind it.");
-          return;
-        }
-        await crackInteract(c);
-        return;
-      }
-    }
-    return base(dx, dy, act);
   };
 }
 async function crackInteract(o) {
@@ -32181,26 +32197,6 @@ async function orcTick() {
     }
   }
   return false;
-}
-{
-  const base = doMove;
-  doMove = async function (dx, dy, act) {
-    const L = G && G.party[0];
-    if (L && mode === "explore") {
-      const m = monAt(L.x + dx, L.y + dy);
-      const camp = campOf(m);
-      if (camp && m.peace) {
-        if (!act) {
-          hintA(`The ${m.name} eyes you.`);
-          return;
-        }
-        camp.met = true;
-        await orcTalk(camp, false);
-        return;
-      }
-    }
-    return base(dx, dy, act);
-  };
 }
 D2_ACT.orcfire = async o =>
   toast("A crackling fire with a spitted boar roasting over it. It smells incredible.");
@@ -33971,13 +33967,6 @@ async function spiderOver(o) {
   };
 }
 {
-  const base = applyLongRest;
-  applyLongRest = async function (camp) {
-    G.owlTired = false;
-    return base(camp);
-  };
-}
-{
   const base = shortRest;
   shortRest = async function (...a) {
     G.owlTired = false;
@@ -34663,26 +34652,6 @@ effect("vampireDrain", "Vampire bite heals the vampire", {
     if (u && u.side === "m" && u.tr && u.tr.regen && u.tr.regen.stop.includes(type) && amt > 0)
       u.noRegen = (C ? C.round : 0) + 1;
     return base(u, amt, type, o);
-  };
-}
-{
-  const base = monsterPreTurn;
-  monsterPreTurn = async function (m) {
-    if (m.tr && m.tr.regen && m.hp > 0 && m.hp < m.maxHp && C) {
-      if ((m.noRegen || 0) >= C.round) {
-        float(m, "NO REGEN", "#ffb070");
-      } else {
-        const n = Math.min(m.tr.regen.n, m.maxHp - m.hp);
-        m.hp += n;
-        float(m, "+" + n, "#8aff7a");
-        log(
-          `The ${esc(m.name)}'s wounds knit closed (+${n}).${m.tr.regen.stop.length ? ` ${cap(m.tr.regen.stop.join(" or "))} would stop it.` : ""}`,
-          "hurt"
-        );
-      }
-    }
-    if (await lairAction(m)) return false;
-    return base(m);
   };
 }
 // ---------- heroes paralysed by ghouls lose their turn until a CON save ----------
@@ -35497,17 +35466,6 @@ async function lairAction(m) {
     }
   };
 }
-// mid-floor bosses get the same half-health moment
-{
-  const base = monsterPreTurn;
-  monsterPreTurn = async function (m) {
-    if (m.chief && m.phase === 1 && m.hp <= m.maxHp / 2 && C) {
-      m.phase = 2;
-      await bossPhase(m);
-    }
-    return base(m);
-  };
-}
 
 // ================= levelling up: higher-level spells, class features, extra feats; boss tuning; very rare magic items =================
 // ---------- when spell levels unlock ----------
@@ -35867,45 +35825,6 @@ Object.assign(SPELL_RUN, {
     afterAction();
   }
 });
-// Spirit Guardians and Moonbeam hurt enemies that start their turn inside them
-{
-  const base = monsterPreTurn;
-  monsterPreTurn = async function (m) {
-    if (C && m.hp > 0)
-      for (const h of heroesUp()) {
-        const c = h.conc;
-        if (!c) continue;
-        if (c.type === "guardians" && cheb(h, m) <= 2 && foesOf(h).includes(m)) {
-          const s = saveRoll(m, "wis", spellDC(h));
-          const d = roll(`${c.lvl}d8`).total;
-          log(`Spirit Guardians vs ${esc(m.name)}: ${s.txt}.`, "magic");
-          await dealDamage(m, s.ok ? Math.floor(d / 2) : d, "radiant", { src: h, spellLvl: c.lvl });
-          if (m.hp <= 0) return true;
-        }
-        if (c.type === "moonbeam" && cheb({ x: c.x, y: c.y }, m) <= 1) {
-          const s = saveRoll(m, "con", spellDC(h));
-          const d = roll(`${c.lvl}d10`).total;
-          log(`Moonbeam vs ${esc(m.name)}: ${s.txt}.`, "magic");
-          await dealDamage(m, s.ok ? Math.floor(d / 2) : d, "radiant", { src: h, spellLvl: c.lvl });
-          if (m.hp <= 0) return true;
-        }
-      }
-    return base(m);
-  };
-}
-// Aid wears off at a long rest
-{
-  const base = applyLongRest;
-  applyLongRest = async function (camp) {
-    for (const h of G.party)
-      if (h.aid) {
-        h.maxHp -= h.aid;
-        h.hp = Math.min(h.hp, h.maxHp);
-        h.aid = 0;
-      }
-    return base(camp);
-  };
-}
 {
   const base = applyLevel;
   applyLevel = function (h, init) {
@@ -36238,6 +36157,30 @@ effect("displaceHit", "Cloak of Displacement stops working once you're hit", {
       }
     return base();
   };
+}
+
+// Spirit Guardians and Moonbeam hurt monsters at the start of their turn (part of monsterPreTurn). Returns true if it died.
+async function concAuraDamage(m) {
+  if (C && m.hp > 0)
+    for (const h of heroesUp()) {
+      const c = h.conc;
+      if (!c) continue;
+      if (c.type === "guardians" && cheb(h, m) <= 2 && foesOf(h).includes(m)) {
+        const s = saveRoll(m, "wis", spellDC(h));
+        const d = roll(`${c.lvl}d8`).total;
+        log(`Spirit Guardians vs ${esc(m.name)}: ${s.txt}.`, "magic");
+        await dealDamage(m, s.ok ? Math.floor(d / 2) : d, "radiant", { src: h, spellLvl: c.lvl });
+        if (m.hp <= 0) return true;
+      }
+      if (c.type === "moonbeam" && cheb({ x: c.x, y: c.y }, m) <= 1) {
+        const s = saveRoll(m, "con", spellDC(h));
+        const d = roll(`${c.lvl}d10`).total;
+        log(`Moonbeam vs ${esc(m.name)}: ${s.txt}.`, "magic");
+        await dealDamage(m, s.ok ? Math.floor(d / 2) : d, "radiant", { src: h, spellLvl: c.lvl });
+        if (m.hp <= 0) return true;
+      }
+    }
+  return false;
 }
 
 // ================= the naga: serpent-folk of the deeper floors =================
@@ -37315,22 +37258,6 @@ function clearBrews() {
       h.hp = Math.min(h.hp, h.maxHp);
     }
   }
-}
-{
-  const base = applyLongRest;
-  applyLongRest = async function (camp) {
-    clearBrews();
-    const r = await base(camp);
-    for (const h of G.party)
-      if (h.bgHidden && h.hired && !h.dead) {
-        delete h.bgHidden;
-        log(
-          `Around the campfire, ${esc(h.nick)} finally talks about their past: ${esc(BACKGROUNDS[h.bg].name)} (${esc(bgBonusText(h.bg))}).`,
-          "lv"
-        );
-      }
-    return r;
-  };
 }
 {
   const base = shortRest;
@@ -38433,41 +38360,6 @@ async function skTalk(sk, m) {
     await skFight(sk, side, true);
   }
 }
-{
-  const base = doMove;
-  doMove = async function (dx, dy, act) {
-    const L = G && G.party[0];
-    if (L && act && mode === "explore") {
-      const m = monAt(L.x + dx, L.y + dy);
-      const sk = m && m.skirmish && (G.skirmishes || []).find(s => s.id === m.skirmish);
-      if (sk && m.peace) {
-        if (sk.state === "watching" || sk.state === "pending") {
-          const c = await choose(`The ${m.name} is in the middle of a fight.`, [
-            { t: "JOIN THE FIGHT", sub: "Roll initiative and jump in" },
-            { t: "WAIT AND WATCH", sub: "Let it play out" },
-            { t: "BACK OFF" }
-          ]);
-          $("tBox").hidden = true;
-          if (c === 0) return base(dx, dy, act);
-          if (c === 1) {
-            if (sk.state === "pending") {
-              sk.revealed = true;
-              skApplyPhase(sk);
-            }
-            sk.state = "watching";
-            await skWait(sk);
-          }
-          return;
-        }
-        if (sk.state === "done" && sk.talked) {
-          await skTalk(sk, m);
-          return;
-        }
-      }
-    }
-    return base(dx, dy, act);
-  };
-}
 
 // ---------- the abilities list: wait for a fight again, and tap ABILITIES again to close it ----------
 function fightWaits() {
@@ -38621,70 +38513,6 @@ const oncePer = (m, k, n) => {
 };
 
 // ---------- at the start of their turn ----------
-{
-  const base = monsterPreTurn;
-  monsterPreTurn = async function (m) {
-    if (rv(m)) {
-      // barbarians rage the moment the fight starts
-      if (m.cls === "barbarian" && !m.raging) {
-        m.raging = true;
-        float(m, "RAGE!", "#ff6a4a");
-        log(`The ${esc(m.name)} flies into a rage!`, "hurt");
-      }
-      // fighters catch their second wind once
-      if (m.cls === "fighter" && m.hp < m.maxHp / 2 && oncePer(m, "wind")) {
-        const n = roll(`1d10+${m.lvl}`).total;
-        heal(m, n);
-        log(`The ${esc(m.name)} catches their second wind: +${n} HP.`, "magic");
-      }
-      // beast masters bring their wolf along
-      if (m.sub === "beastmaster" && oncePer(m, "wolf")) {
-        const p = nearFree(m.x, m.y);
-        if (p) {
-          const w = mkMon(monByKey("wolf"), p.x, p.y);
-          Object.assign(w, {
-            gid: m.gid,
-            team: m.team,
-            neutral: m.neutral,
-            state: "combat",
-            inCombat: true,
-            name: "Wolf Companion",
-            rival: m.rival,
-            skirmish: m.skirmish
-          });
-          G.mons.push(w);
-          rollInit(w, abm(w, "dex"));
-          C.units.push(w);
-          C.units.sort(initOrder);
-          renderStrip();
-          log(`The ${esc(m.name)}'s wolf bounds into the fight!`, "hurt");
-        }
-      }
-      // healers patch up a badly hurt friend (spends their turn)
-      const healer = m.cls === "cleric" || m.cls === "druid" || m.sub === "mercy" || m.cls === "paladin";
-      if (healer) {
-        const hurt = mAllies(m)
-          .concat([m])
-          .filter(q => q.hp < q.maxHp * 0.4 && q.hp > 0)
-          .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
-        const max = m.cls === "paladin" ? 1 : 2 + (m.lvl >= 5 ? 1 : 0);
-        if (hurt && cheb(hurt, m) <= 6 && oncePer(m, "heal", max)) {
-          const lv = m.lvl >= 5 ? 3 : m.lvl >= 3 ? 2 : 1;
-          let n = m.cls === "paladin" ? 5 * m.lvl : roll(`${lv}d4+${Math.max(1, m.tr.abil.wis)}`).total;
-          if (m.sub === "life") n += 2 + lv;
-          n = Math.min(n, hurt.maxHp - hurt.hp);
-          heal(hurt, n);
-          await say(
-            `The ${m.name} ${m.cls === "paladin" ? "lays hands on" : "casts a healing spell on"} ${hurt === m ? "themselves" : "the " + hurt.name}: +${n} HP.`,
-            900
-          );
-          return true;
-        }
-      }
-    }
-    return base(m);
-  };
-}
 
 // ---------- when they hit ----------
 effect(
@@ -38789,6 +38617,69 @@ effect("rivalDefend", "Rival barbarians resist weapons while raging, rogues dodg
     if (m.sub) m.title = rivalTitle(m);
     return m;
   };
+}
+
+// what rival adventurers do at the start of their turn (part of monsterPreTurn). Returns true if it used up their turn.
+async function rivalTurnStart(m) {
+  if (rv(m)) {
+    // barbarians rage the moment the fight starts
+    if (m.cls === "barbarian" && !m.raging) {
+      m.raging = true;
+      float(m, "RAGE!", "#ff6a4a");
+      log(`The ${esc(m.name)} flies into a rage!`, "hurt");
+    }
+    // fighters catch their second wind once
+    if (m.cls === "fighter" && m.hp < m.maxHp / 2 && oncePer(m, "wind")) {
+      const n = roll(`1d10+${m.lvl}`).total;
+      heal(m, n);
+      log(`The ${esc(m.name)} catches their second wind: +${n} HP.`, "magic");
+    }
+    // beast masters bring their wolf along
+    if (m.sub === "beastmaster" && oncePer(m, "wolf")) {
+      const p = nearFree(m.x, m.y);
+      if (p) {
+        const w = mkMon(monByKey("wolf"), p.x, p.y);
+        Object.assign(w, {
+          gid: m.gid,
+          team: m.team,
+          neutral: m.neutral,
+          state: "combat",
+          inCombat: true,
+          name: "Wolf Companion",
+          rival: m.rival,
+          skirmish: m.skirmish
+        });
+        G.mons.push(w);
+        rollInit(w, abm(w, "dex"));
+        C.units.push(w);
+        C.units.sort(initOrder);
+        renderStrip();
+        log(`The ${esc(m.name)}'s wolf bounds into the fight!`, "hurt");
+      }
+    }
+    // healers patch up a badly hurt friend (spends their turn)
+    const healer = m.cls === "cleric" || m.cls === "druid" || m.sub === "mercy" || m.cls === "paladin";
+    if (healer) {
+      const hurt = mAllies(m)
+        .concat([m])
+        .filter(q => q.hp < q.maxHp * 0.4 && q.hp > 0)
+        .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+      const max = m.cls === "paladin" ? 1 : 2 + (m.lvl >= 5 ? 1 : 0);
+      if (hurt && cheb(hurt, m) <= 6 && oncePer(m, "heal", max)) {
+        const lv = m.lvl >= 5 ? 3 : m.lvl >= 3 ? 2 : 1;
+        let n = m.cls === "paladin" ? 5 * m.lvl : roll(`${lv}d4+${Math.max(1, m.tr.abil.wis)}`).total;
+        if (m.sub === "life") n += 2 + lv;
+        n = Math.min(n, hurt.maxHp - hurt.hp);
+        heal(hurt, n);
+        await say(
+          `The ${m.name} ${m.cls === "paladin" ? "lays hands on" : "casts a healing spell on"} ${hurt === m ? "themselves" : "the " + hurt.name}: +${n} HP.`,
+          900
+        );
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 // ================= later class and subclass features (levels 6 to 10), for your heroes and anyone who joins =================
@@ -40191,13 +40082,6 @@ Object.assign(SPELL_RUN, {
     return a;
   };
 }
-{
-  const base = applyLongRest;
-  applyLongRest = async function (camp) {
-    for (const h of G.party) h.mageArmor = false;
-    return base(camp);
-  };
-}
 effect("hailOfThorns", "Hail of Thorns bursts on the next ranged hit", {
   afterHit: async c => {
     const a = c.a;
@@ -40461,78 +40345,6 @@ async function spareFoe(m, treach) {
   hud();
   await say(`The ${m.name} scrambles away into the dark. ${msg}`, 1600);
 }
-{
-  const base = monsterPreTurn;
-  monsterPreTurn = async function (m) {
-    if (C && m.hp > 0 && !m.lastStand && !m.fleeing && !m.st.asleep && isPerson(m) && lastFoe(m)) {
-      m.lastStand = true;
-      const grp = C.units.filter(u => u.side === "m" && u.gid === m.gid).length;
-      if ((m.hp < m.maxHp * 0.6 || grp >= 2) && Math.random() < 0.55) {
-        if (Math.random() < 0.45) {
-          m.fleeing = true;
-          float(m, "FLEE!", "#ffffff");
-          await say(`The last ${m.name} breaks and runs for it!`, 900);
-          return base(m);
-        }
-        float(m, "MERCY!", "#ffffff");
-        const c = await choose(
-          `The ${m.name} is the last one standing. They throw down their weapon and drop to their knees: "Please! Mercy! I'll go, I swear it!"`,
-          [
-            { t: "SPARE THEM", sub: "Let them go: half XP, but they may pay you back" },
-            { t: "FINISH THEM", sub: "No mercy" }
-          ]
-        );
-        $("tBox").hidden = true;
-        if (c === 0) {
-          await spareFoe(m, Math.random() < 0.1);
-          return true;
-        }
-        m.begged = true;
-        await say(`The ${m.name} snarls and snatches up their weapon again.`, 800);
-        return true;
-      }
-    }
-    return base(m);
-  };
-}
-// very rarely, the one you spared comes back for a sneak attack
-{
-  const base = doMove;
-  doMove = async function (dx, dy, act) {
-    const r = await base(dx, dy, act);
-    const T = G && G.treach;
-    if (T && mode === "explore" && !busy && G.steps >= T.at) {
-      G.treach = null;
-      if (T.floor !== G.floor) return r;
-      const rear = G.party.filter(h => !h.dead && !h.down).slice(-1)[0];
-      const p = rear && nearFree(rear.x, rear.y);
-      if (!p) return r;
-      const m = T.m;
-      if (!m.tr) m.tr = MTRAITS[m.key] || MTRAITS.goblin;
-      if (!m.st) m.st = {};
-      m.x = p.x;
-      m.y = p.y;
-      m.dx = p.x * TS;
-      m.dy = p.y * TS;
-      m.hp = Math.max(m.hp, 1);
-      m.peace = false;
-      m.fleeing = false;
-      m.state = "combat";
-      m.lastStand = true;
-      G.mons.push(m);
-      await say(
-        `A shape lunges from the shadows: it's the ${m.name} you spared, back with a knife!`,
-        1400,
-        true
-      );
-      $("tBox").hidden = true;
-      for (const h of G.party) if (!h.dead) h.st.surprised = true;
-      busy = false;
-      startCombat({ extra: [m], by: [m] });
-    }
-    return r;
-  };
-}
 
 // ---------- people running out of a room, sometimes chased ----------
 HUMAN.villager = 1;
@@ -40648,31 +40460,6 @@ async function runFlight() {
   fov();
   hud();
 }
-{
-  const base = doMove;
-  doMove = async function (dx, dy, act) {
-    const F = G && G.flight;
-    if (F && !F.done && mode === "explore" && !busy && !act) {
-      const rm = G.rooms[F.room];
-      const L0 = G.party[0];
-      const L = { x: L0.x + dx, y: L0.y + dy };
-      const grp = G.mons.filter(m => m.gid === F.gid && m.hp > 0);
-      if (!grp.length || grp.some(m => !m.peace && seen(m.x, m.y))) {
-        F.done = true;
-        return base(dx, dy, act);
-      }
-      if (rm && !isWall(L.x, L.y) && roomDist(rm, L) <= 7 && roomDist(rm, L) >= 2) {
-        busy = true;
-        try {
-          await runFlight();
-        } finally {
-          busy = false;
-        }
-      }
-    }
-    return base(dx, dy, act);
-  };
-}
 
 // ---------- goblin and kobold leaders: a tougher one in charge, and when it falls the rest may run ----------
 const LEADER_OF = { goblin: "Goblin Leader", kobold: "Kobold Leader" };
@@ -40733,24 +40520,6 @@ function promoteLeaders() {
     return r;
   };
 }
-// the last beast of a pack sometimes bolts
-{
-  const base = monsterPreTurn;
-  monsterPreTurn = async function (m) {
-    if (C && m.hp > 0 && !m.boss && !m.fleeing && !m.lastBeast && m.tr && m.tr.mind === "beast" && m.gid) {
-      const pack = C.units.filter(u => u !== m && u.side === "m" && u.gid === m.gid);
-      if (pack.length && pack.every(u => u.hp <= 0)) {
-        m.lastBeast = true;
-        if (Math.random() < 0.5) {
-          m.fleeing = true;
-          float(m, "FLEE!", "#ffffff");
-          log(`The last ${esc(m.name)} yelps and bolts for the dark!`, "gold");
-        }
-      }
-    }
-    return base(m);
-  };
-}
 
 // ---------- the lost apprentice can be hurt: monsters go for them in a fight ----------
 {
@@ -40773,17 +40542,6 @@ function promoteLeaders() {
       console.warn(e);
     }
     return r;
-  };
-}
-{
-  const base = monsterPreTurn;
-  monsterPreTurn = async function (m) {
-    if (m && m.escort && C) {
-      float(m, "COWERS", "#c0c0c0");
-      await wait(250);
-      return true;
-    }
-    return base(m);
   };
 }
 {
@@ -40850,6 +40608,98 @@ LOOKS.kobold_lead = LOOKS.kobold;
     if (ART.ready) sprCache[k] = c;
     return c;
   };
+}
+
+// the last person standing may run or beg for mercy (part of monsterPreTurn). Returns true if it used up their turn.
+async function lastStandTurn(m) {
+  if (C && m.hp > 0 && !m.lastStand && !m.fleeing && !m.st.asleep && isPerson(m) && lastFoe(m)) {
+    m.lastStand = true;
+    const grp = C.units.filter(u => u.side === "m" && u.gid === m.gid).length;
+    if ((m.hp < m.maxHp * 0.6 || grp >= 2) && Math.random() < 0.55) {
+      if (Math.random() < 0.45) {
+        m.fleeing = true;
+        float(m, "FLEE!", "#ffffff");
+        await say(`The last ${m.name} breaks and runs for it!`, 900);
+        return false;
+      }
+      float(m, "MERCY!", "#ffffff");
+      const c = await choose(
+        `The ${m.name} is the last one standing. They throw down their weapon and drop to their knees: "Please! Mercy! I'll go, I swear it!"`,
+        [
+          { t: "SPARE THEM", sub: "Let them go: half XP, but they may pay you back" },
+          { t: "FINISH THEM", sub: "No mercy" }
+        ]
+      );
+      $("tBox").hidden = true;
+      if (c === 0) {
+        await spareFoe(m, Math.random() < 0.1);
+        return true;
+      }
+      m.begged = true;
+      await say(`The ${m.name} snarls and snatches up their weapon again.`, 800);
+      return true;
+    }
+  }
+  return false;
+}
+
+// very rarely, a foe you spared comes back for a sneak attack (checked after every step)
+async function sparedFoeReturns() {
+  const T = G && G.treach;
+  if (T && mode === "explore" && !busy && G.steps >= T.at) {
+    G.treach = null;
+    if (T.floor !== G.floor) return;
+    const rear = G.party.filter(h => !h.dead && !h.down).slice(-1)[0];
+    const p = rear && nearFree(rear.x, rear.y);
+    if (!p) return;
+    const m = T.m;
+    if (!m.tr) m.tr = MTRAITS[m.key] || MTRAITS.goblin;
+    if (!m.st) m.st = {};
+    m.x = p.x;
+    m.y = p.y;
+    m.dx = p.x * TS;
+    m.dy = p.y * TS;
+    m.hp = Math.max(m.hp, 1);
+    m.peace = false;
+    m.fleeing = false;
+    m.state = "combat";
+    m.lastStand = true;
+    G.mons.push(m);
+    await say(
+      `A shape lunges from the shadows: it's the ${m.name} you spared, back with a knife!`,
+      1400,
+      true
+    );
+    $("tBox").hidden = true;
+    for (const h of G.party) if (!h.dead) h.st.surprised = true;
+    busy = false;
+    startCombat({ extra: [m], by: [m] });
+  }
+  return;
+}
+
+// people fleeing a room, triggered as the party approaches it (checked before every step)
+async function flightCheck(dx, dy, act) {
+  const F = G && G.flight;
+  if (F && !F.done && mode === "explore" && !busy && !act) {
+    const rm = G.rooms[F.room];
+    const L0 = G.party[0];
+    const L = { x: L0.x + dx, y: L0.y + dy };
+    const grp = G.mons.filter(m => m.gid === F.gid && m.hp > 0);
+    if (!grp.length || grp.some(m => !m.peace && seen(m.x, m.y))) {
+      F.done = true;
+      return;
+    }
+    if (rm && !isWall(L.x, L.y) && roomDist(rm, L) <= 7 && roomDist(rm, L) >= 2) {
+      busy = true;
+      try {
+        await runFlight();
+      } finally {
+        busy = false;
+      }
+    }
+  }
+  return;
 }
 
 // ================= rare events: little things that happen now and then, to make floors feel alive =================
@@ -41452,86 +41302,6 @@ async function rareTick() {
   if (mode === "explore") $("tBox").hidden = true;
   hud();
 }
-{
-  const base = doMove;
-  doMove = async function (dx, dy, act) {
-    const r = await base(dx, dy, act);
-    if (!G || mode !== "explore") return r;
-    const L = G.party[0];
-    try {
-      // followers keep up with the party
-      const rear = G.party.filter(h => !h.dead).slice(-1)[0];
-      for (const m of G.mons)
-        if (m.follow && m.hp > 0 && cheb(m, rear) > 1) {
-          const p = nearFree(rear.x, rear.y);
-          if (p && cheb(p, rear) <= 2) {
-            m.x = p.x;
-            m.y = p.y;
-          }
-        }
-      // the dog finds something
-      if (G.petSniff && G.steps >= G.petSniff && !busy) {
-        const dog = G.mons.find(m => m.pet && m.follow);
-        G.petSniff = null;
-        if (dog) {
-          const t = G.traps.filter(t => !t.found && !t.done).sort((a, b) => cheb(a, L) - cheb(b, L))[0];
-          if (t && cheb(t, L) <= 15) {
-            t.found = true;
-            markSeen(t.x, t.y, 0);
-            await say(
-              `The dog stops dead, growling at the floor ${dirTo(L, t)}. There's a trap there! (Marked on your map.)`,
-              1400,
-              true
-            );
-          } else {
-            const g = ri(5, 15) * G.floor;
-            G.gold += g;
-            await say(
-              `The dog digs furiously in a corner and turns up an old purse: ${g} gold. Good dog!`,
-              1300,
-              true
-            );
-          }
-          $("tBox").hidden = true;
-          hud();
-        }
-      }
-      // the wild magic room announces itself
-      if (G.wild && !G.wild.told && roomOf(L.x, L.y) === G.rooms[G.wild.room]) {
-        G.wild.told = true;
-        await say(
-          "Colours ripple through the air of this room and your hair stands on end. Magic is running wild here: spells cast in this room can do strange extra things.",
-          1700,
-          true
-        );
-        $("tBox").hidden = true;
-      }
-      // the chest that moved
-      for (const o of G.objs) {
-        if (!o.wanders || o.gone || o.opened) continue;
-        if (!o.moved && G.explored[o.y][o.x] && cheb(o, L) > 12) {
-          const rs = G.rooms.filter(q => !inRoom(q, o.x, o.y) && q.role !== "start");
-          const q = rs.length && roomFree(pick(rs))[0];
-          if (q) {
-            o.x = q.x;
-            o.y = q.y;
-            o.moved = true;
-            o.mimic = Math.random() < 0.5;
-            if (!o.mimic && o.loot) o.loot.gold = (o.loot.gold || 0) + ri(10, 25) * G.floor;
-          }
-        } else if (o.moved && !o.noted && seen(o.x, o.y)) {
-          o.noted = true;
-          await say("Hang on... wasn't that chest in a different room before?", 1300, true);
-          $("tBox").hidden = true;
-        }
-      }
-      await rareTick();
-    } catch (e) {
-      console.warn("rare event", e);
-    }
-    return r;
-  };
-}
 
 // ---------- the placed things you can interact with ----------
 Object.assign(ITEMS, {
@@ -41745,19 +41515,6 @@ D2_ACT.sunbeam = async o => {
     return base(type);
   };
 }
-{
-  const base = monsterPreTurn;
-  monsterPreTurn = async function (m) {
-    const sb = G.objs.find(o => o.type === "sunbeam" && !o.gone);
-    if (sb && m.tr && m.tr.undead && cheb(m, sb) <= 2 && m.hp > 0) {
-      const n = roll("2d4").total;
-      await dealDamage(m, n, "radiant", {});
-      log(`The sunlight burns the ${esc(m.name)}! (${n} radiant)`, "magic");
-      if (m.hp <= 0) return true;
-    }
-    return base(m);
-  };
-}
 // wild magic
 effect("wildMagic", "Wild magic room: spells can do strange extra things", {
   onHit: async c => {
@@ -41846,6 +41603,84 @@ Object.assign(D2_DRAW, {
       Math.random = prev;
     }
   };
+}
+
+// followers, the dog, the wild magic room, the wandering chest and rare events (checked after every step)
+async function rareStepChecks() {
+  if (!G || mode !== "explore") return;
+  const L = G.party[0];
+  try {
+    // followers keep up with the party
+    const rear = G.party.filter(h => !h.dead).slice(-1)[0];
+    for (const m of G.mons)
+      if (m.follow && m.hp > 0 && cheb(m, rear) > 1) {
+        const p = nearFree(rear.x, rear.y);
+        if (p && cheb(p, rear) <= 2) {
+          m.x = p.x;
+          m.y = p.y;
+        }
+      }
+    // the dog finds something
+    if (G.petSniff && G.steps >= G.petSniff && !busy) {
+      const dog = G.mons.find(m => m.pet && m.follow);
+      G.petSniff = null;
+      if (dog) {
+        const t = G.traps.filter(t => !t.found && !t.done).sort((a, b) => cheb(a, L) - cheb(b, L))[0];
+        if (t && cheb(t, L) <= 15) {
+          t.found = true;
+          markSeen(t.x, t.y, 0);
+          await say(
+            `The dog stops dead, growling at the floor ${dirTo(L, t)}. There's a trap there! (Marked on your map.)`,
+            1400,
+            true
+          );
+        } else {
+          const g = ri(5, 15) * G.floor;
+          G.gold += g;
+          await say(
+            `The dog digs furiously in a corner and turns up an old purse: ${g} gold. Good dog!`,
+            1300,
+            true
+          );
+        }
+        $("tBox").hidden = true;
+        hud();
+      }
+    }
+    // the wild magic room announces itself
+    if (G.wild && !G.wild.told && roomOf(L.x, L.y) === G.rooms[G.wild.room]) {
+      G.wild.told = true;
+      await say(
+        "Colours ripple through the air of this room and your hair stands on end. Magic is running wild here: spells cast in this room can do strange extra things.",
+        1700,
+        true
+      );
+      $("tBox").hidden = true;
+    }
+    // the chest that moved
+    for (const o of G.objs) {
+      if (!o.wanders || o.gone || o.opened) continue;
+      if (!o.moved && G.explored[o.y][o.x] && cheb(o, L) > 12) {
+        const rs = G.rooms.filter(q => !inRoom(q, o.x, o.y) && q.role !== "start");
+        const q = rs.length && roomFree(pick(rs))[0];
+        if (q) {
+          o.x = q.x;
+          o.y = q.y;
+          o.moved = true;
+          o.mimic = Math.random() < 0.5;
+          if (!o.mimic && o.loot) o.loot.gold = (o.loot.gold || 0) + ri(10, 25) * G.floor;
+        }
+      } else if (o.moved && !o.noted && seen(o.x, o.y)) {
+        o.noted = true;
+        await say("Hang on... wasn't that chest in a different room before?", 1300, true);
+        $("tBox").hidden = true;
+      }
+    }
+    await rareTick();
+  } catch (e) {
+    console.warn("rare event", e);
+  }
+  return;
 }
 
 // ================= the character art: the "Basic Humanoid II" pack, plus sprites drawn to match it =================
