@@ -7068,7 +7068,9 @@ Object.assign(ITEMS,{t_handaxe:{name:"Throwing Axe",kind:"supply",price:5,floor:
   t_dart:{name:"Dart",kind:"supply",price:1,floor:1,w:.25,desc:"For monks. Each throw uses one: it sticks in what it hits (take it back off the body) or lands behind if it misses. Darts sometimes snap."},
   t_javelin:{name:"Javelin",kind:"supply",price:2,floor:1,w:2,desc:"For heroes who throw a javelin. Each throw uses one: it sticks in what it hits (take it back off the body) or lands behind if it misses."}});
 WEIGHT.t_handaxe=1;WEIGHT.t_javelin=1;WEIGHT.t_dart=.1;
-const THROW_KEY={Handaxe:"t_handaxe",Javelin:"t_javelin",Darts:"t_dart"};const THROW_START={t_handaxe:3,t_javelin:1,t_dart:10};
+// barbarians throw handaxes (4 to start); fighters start with 3
+CINFO.barbarian.alt=Object.assign({},CINFO.barbarian.alt,{name:"Handaxe",type:"slashing",range:4});
+const THROW_KEY={Handaxe:"t_handaxe",Javelin:"t_javelin",Darts:"t_dart"};const THROW_START={t_handaxe:3,t_javelin:1,t_dart:10};const START_FOR={barbarian:{t_handaxe:4}};
 // heroes who throw axes or javelins can switch to the other kind if they've got some
 const THROW_SWAP={Handaxe:{name:"Javelin",type:"piercing",range:6},Javelin:{name:"Handaxe",type:"slashing",range:4}};
 {const base=weaponOf;weaponOf=function(u,which){const w=base(u,which);if(u&&u.side==="h"&&!u.wild&&u.throwSwap&&w&&w.thrown&&!w.found&&THROW_SWAP[w.name])return Object.assign({},w,THROW_SWAP[w.name]);return w;};}
@@ -7078,7 +7080,7 @@ function swapThrowBtn(h,inFight){const b=h&&!h.wild&&h.info&&h.info.alt;if(!b||!
 {const base=actionButtons;actionButtons=function(u){const B=base(u);const b=C&&swapThrowBtn(u,true);if(b)B.push(b);return B;};}
 const throwKey=(u,w)=>u&&u.side==="h"&&!u.wild&&w&&w.thrown&&!w.found&&THROW_KEY[w.name]||null;
 // heroes arrive with their own (once each)
-function stockThrown(){if(!G||G.demo)return;for(const h of G.party){if(h.thrownStocked||h.dead||!h.info)continue;h.thrownStocked=true;const w=h.info.alt;const k=w&&w.thrown&&THROW_KEY[w.name];if(k)addItem(k,THROW_START[k]);}}
+function stockThrown(){if(!G||G.demo)return;for(const h of G.party){if(h.thrownStocked||h.dead||!h.info)continue;h.thrownStocked=true;const w=h.info.alt;const k=w&&w.thrown&&THROW_KEY[w.name];if(k)addItem(k,(START_FOR[h.id]&&START_FOR[h.id][k])||THROW_START[k]);}}
 {const base=hud;hud=function(...a){try{stockThrown();}catch(e){}return base(...a);};}
 // can't throw what you haven't got
 {const base=gunReady;gunReady=function(u,w){const k=throwKey(u,w);if(k&&!(G.bag[k]>0)){prompt(`Out of ${ITEMS[k].name.toLowerCase()}s! Pick up the ones you threw, buy more from the trader, or use your other weapon.`);return false;}return base(u,w);};}
@@ -7087,6 +7089,7 @@ function landingSpot(a,t){const dx=Math.sign(t.x-a.x),dy=Math.sign(t.y-a.y);let 
     if(gnd(n.x,n.y)===GROUND.deep||gnd(n.x,n.y)===GROUND.acid)return {lost:gnd(n.x,n.y)===GROUND.acid?"hisses away in the acid":"sinks into the deep water"};if(typeof pitAt==="function"&&pitAt(n.x,n.y))return {lost:"drops into the pit"};}return p;}
 effect("thrownWeapons","Thrown axes and javelins: use one per throw, stuck in the target or landing behind it",{afterAttack:async c=>{const k=throwKey(c.a,c.w);if(!k||!c.t)return;takeItem(k);
   if(k==="t_dart"&&c.hit&&Math.random()<.2){log("The dart snaps.","miss");hud();return;}
+  if(k==="t_handaxe"&&Math.random()<.25){log(pick(["The axe glances off and spins away into the dark. Lost.","The axe head snaps off its haft. Useless now.","The axe skitters into a crack in the floor. Gone."]),"miss");hud();return;}
   if(c.hit&&c.t.side==="m"&&c.t.hp>0){c.t.stuck=c.t.stuck||{};c.t.stuck[k]=(c.t.stuck[k]||0)+1;}
   else if(c.hit&&c.t.side==="m"){dropThrown(c.t,k,1);}
   else{const p=landingSpot(c.a,c.t);if(p.lost)log(`The ${esc(ITEMS[k].name.toLowerCase())} ${p.lost}. Gone.`,"miss");else{G.items.push({x:p.x,y:p.y,item:k});log(`The ${esc(ITEMS[k].name.toLowerCase())} clatters to the floor past the ${esc(c.t.name)}.`,"miss");}}
@@ -7279,12 +7282,17 @@ const isPerson=m=>!!m&&!m.boss&&!m.chief&&!m.named&&(m.rival||m.bandit||HUMANOID
 function lastFoe(m){if(!C)return false;const foes=C.units.filter(u=>u.side==="m"&&u.hp>0&&u.inCombat&&!u.neutral);return foes.length===1&&foes[0]===m;}
 async function spareFoe(m,treach){m.inCombat=false;m.peace=true;const k=G.mons.indexOf(m);if(k>=0)G.mons.splice(k,1);C.xp+=Math.floor(m.xp/2);noteGrudge&&noteGrudge(m);
   if(treach){G.treach={m,at:G.steps+ri(4,9),floor:G.floor};}
-  await say(`The ${m.name} scrambles away into the dark, still babbling thanks.`,1100);}
+  // sparing someone pays off: a tip about the floor, or what's in their pockets
+  const reward=pick(["gold","stairs","traps"]);let msg;
+  if(reward==="stairs"&&G.stairs&&!G.explored[G.stairs.y][G.stairs.x]){for(let y=G.stairs.y-1;y<=G.stairs.y+1;y++)for(let x=G.stairs.x-1;x<=G.stairs.x+1;x++)if(G.explored[y]&&G.explored[y][x]!==undefined)G.explored[y][x]=true;msg=`"The ladder down! I know where it is!" They tell you the way (it's now on your map).`;}
+  else if(reward==="traps"&&G.traps.some(t=>!t.found&&!t.done)){const ts=G.traps.filter(t=>!t.found&&!t.done).sort((a,b)=>cheb(a,G.party[0])-cheb(b,G.party[0])).slice(0,3);for(const t of ts){t.found=true;if(G.explored[t.y])G.explored[t.y][t.x]=true;}msg=`"Watch out for the traps, we set ${ts.length>1?"them":"it"} ourselves!" They point out ${ts.length} trap${ts.length>1?"s":""}.`;}
+  else{const g=ri(3,10)*G.floor;G.gold+=g;msg=`They empty their pockets at your feet as thanks: ${g} gold.`;}
+  hud();await say(`The ${m.name} scrambles away into the dark. ${msg}`,1600);}
 {const base=monsterPreTurn;monsterPreTurn=async function(m){if(C&&m.hp>0&&!m.lastStand&&!m.fleeing&&!m.st.asleep&&isPerson(m)&&lastFoe(m)){m.lastStand=true;const grp=C.units.filter(u=>u.side==="m"&&u.gid===m.gid).length;
     if((m.hp<m.maxHp*.6||grp>=2)&&Math.random()<.55){
       if(Math.random()<.45){m.fleeing=true;float(m,"FLEE!","#ffffff");await say(`The last ${m.name} breaks and runs for it!`,900);return base(m);}
       float(m,"MERCY!","#ffffff");const c=await choose(`The ${m.name} is the last one standing. They throw down their weapon and drop to their knees: "Please! Mercy! I'll go, I swear it!"`,
-        [{t:"SPARE THEM",sub:"Let them go (half XP)"},{t:"FINISH THEM",sub:"No mercy"}]);$("tBox").hidden=true;
+        [{t:"SPARE THEM",sub:"Let them go: half XP, but they may pay you back"},{t:"FINISH THEM",sub:"No mercy"}]);$("tBox").hidden=true;
       if(c===0){await spareFoe(m,Math.random()<.1);return true;}
       m.begged=true;await say(`The ${m.name} snarls and snatches up their weapon again.`,800);return true;}}
   return base(m);};}
