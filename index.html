@@ -18511,6 +18511,10 @@ ITEMS.shield = {
 WEIGHT.shield = 3;
 // goblins, goblin bosses and orcs carry shields
 for (const k of ["goblin", "goblinboss", "orc"]) if (MTRAITS[k]) MTRAITS[k].shield = true;
+// only people (humans, elves, dwarves and the like) are trained to sacrifice a shield to block;
+// goblins and orcs still get the shield's AC but never block with it
+const humanLike = m =>
+  !!(m.rival || m.bandit || /bandit|cultist|thug|guard|human|elf|dwarf|tiefling/.test(m.key || ""));
 effect("shieldBlock", "Shield block: reaction to take no damage from one attack (the shield breaks)", {
   damageIn: async c => {
     const u = c.u;
@@ -18525,7 +18529,7 @@ effect("shieldBlock", "Shield block: reaction to take no damage from one attack 
         ))
       )
         return;
-    } else if (!(lethal && Math.random() < 0.6)) return;
+    } else if (!humanLike(u) || !(lethal && Math.random() < 0.6)) return;
     u.reaction = false;
     c.n = 0;
     fx.push({ type: "ring", u, col: "#d0b080", t: now() });
@@ -21267,6 +21271,7 @@ function hud() {
     const hp = h.wild ? h.wild.hp : h.hp,
       mx = h.wild ? h.wild.max : h.maxHp;
     const p = Math.max(0, hp / mx);
+    // temporary hit points are added on top of the HP number and shown in bright green
     const tag = h.dead
       ? "DEAD"
       : h.down
@@ -21275,13 +21280,12 @@ function hud() {
           : S.rules.deathSaves
             ? `DOWN ${h.ds.s}✓${h.ds.f}✗`
             : "DOWN"
-        : `${hp}/${mx}${h.wild ? " 🐺" : ""}`;
+        : `${h.thp && !h.wild ? `<span style="color:#7dff5a">${hp + h.thp}</span>` : hp}/${mx}${h.wild ? " 🐺" : ""}`;
     const cond = [
       h.insp ? "INSPIRED" : "",
       h.luck ? "LUCK " + h.luck : "",
       h.coat ? h.coat.name.toUpperCase() + " BLADE" : "",
       h.ward ? "WARD " + h.ward : "",
-      h.thp ? "TEMP " + h.thp : "",
       h.st.giant ? "GIANT" : "",
       h.st.raging ? "RAGE" : "",
       h.st.poisoned ? "PSN" : "",
@@ -22460,7 +22464,7 @@ function renderMenu() {
         : "";
       d.insertAdjacentHTML(
         "beforeend",
-        `<div class="sh-h"><b>${h.nick ? esc(h.nick) + ", " : ""}${esc(RACES[h.race || "human"].name)} ${esc(h.name)}${subOf(h) ? " · " + esc(subOf(h).name) : ""}</b>${h.trait ? `<br><span class="sm">${TRAITS[h.trait].name} (likes ${TRAITS[h.trait].likes}; dislikes ${TRAITS[h.trait].dislikes}) · mood: ${(h.appr || 0) >= 5 ? "Loyal (+1 to hit and saves)" : (h.appr || 0) <= -5 ? "Unhappy (might leave!)" : (h.appr || 0) > 0 ? "Content" : (h.appr || 0) < 0 ? "Grumbling" : "Neutral"}</span>` : h.isYou ? '<br><span class="sm">That\'s you.</span>' : ""} Lv ${G.level}${h.exh ? ` <span class="tag">EXHAUSTION ${h.exh}</span>` : ""}${idx === 0 ? ' <span class="tag">LEADER</span>' : ""}<br><span class="sm">HP ${h.hp}/${h.maxHp} · AC ${acOf(h)} · Speed ${speedOf(h)} · Hit Dice ${h.hdLeft}/${h.hdMax} (d${h.def.hd}) · Prof +${prof()}</span></div>
+        `<div class="sh-h"><b>${h.nick ? esc(h.nick) + ", " : ""}${esc(RACES[h.race || "human"].name)} ${esc(h.name)}${subOf(h) ? " · " + esc(subOf(h).name) : ""}</b>${h.trait ? `<br><span class="sm">${TRAITS[h.trait].name} (likes ${TRAITS[h.trait].likes}; dislikes ${TRAITS[h.trait].dislikes}) · mood: ${(h.appr || 0) >= 5 ? "Loyal (+1 to hit and saves)" : (h.appr || 0) <= -5 ? "Unhappy (might leave!)" : (h.appr || 0) > 0 ? "Content" : (h.appr || 0) < 0 ? "Grumbling" : "Neutral"}</span>` : h.isYou ? '<br><span class="sm">That\'s you.</span>' : ""} Lv ${G.level}${h.exh ? ` <span class="tag">EXHAUSTION ${h.exh}</span>` : ""}${idx === 0 ? ' <span class="tag">LEADER</span>' : ""}<br><span class="sm">HP ${h.hp + (h.thp || 0)}/${h.maxHp}${h.thp ? ` (${h.thp} temporary)` : ""} · AC ${acOf(h)} · Speed ${speedOf(h)} · Hit Dice ${h.hdLeft}/${h.hdMax} (d${h.def.hd}) · Prof +${prof()}</span></div>
         <div class="abl">${abl}</div>
         <p class="sm"><b>${esc(w.name)}</b> ${sgn(atkBonus(h, w))} to hit, ${esc(w.dice)}${dmgBonus(h, w) ? sgn(dmgBonus(h, w)) : ""} ${w.type}${w.melee ? "" : ", range " + w.range}${a.save ? "" : ` · <b>${esc(a.name)}</b> ${sgn(atkBonus(h, a))}, ${esc(a.dice)}${dmgBonus(h, a) ? sgn(dmgBonus(h, a)) : ""}`}<br>
         Saves: ${h.info.saves.map(s => ABN[s] + " " + sgn(saveBonus(h, s))).join(", ")} · Passive Perception ${passive(h, "perception")}<br>Skills: ${sk}<br>${res}${res && slots ? "<br>" : ""}${slots}</p>`
@@ -23961,12 +23965,6 @@ function effectsOf(h) {
   }
   if (h.insp)
     E.push({ icon: "star", label: "INSPIRED", desc: "Inspired: you'll reroll your next failed d20." });
-  if (h.thp)
-    E.push({
-      icon: "shield",
-      label: "TEMP " + h.thp,
-      desc: `${h.thp} temporary hit points soak damage first.`
-    });
   if (h.ward)
     E.push({
       icon: "shield",
@@ -24264,7 +24262,7 @@ function portraitTap(i) {
         ? "dead"
         : h.down
           ? "down"
-          : `${h.hp}/${h.maxHp} HP`;
+          : `${h.hp + (h.thp || 0)}/${h.maxHp} HP${h.thp ? ` (${h.thp} temporary)` : ""}`;
     prompt(`${h.nick || h.name} the ${h.name}: ${hp}, AC ${acOf(h)}${fx ? " · " + fx : ""}.`);
   }
 }
@@ -24437,7 +24435,7 @@ function heroCardTop(el, i) {
       ? "Dead"
       : h.down
         ? "Down"
-        : `${h.hp}/${h.maxHp} HP`;
+        : `${h.hp + (h.thp || 0)}/${h.maxHp} HP${h.thp ? ` (${h.thp} temporary)` : ""}`;
   mid.insertAdjacentHTML(
     "beforeend",
     `<div><b>${esc(h.nick || h.name)}</b><br><span class="sm">${esc(RACES[h.race || "human"].name)} ${esc(h.name)}${subOf(h) ? " · " + esc(subOf(h).name) : ""} · ${hp} · AC ${acOf(h)}${i === 0 ? " · LEADER" : ""}${h.perk && PERKS[h.perk] ? `<br>Trait: ${esc(PERKS[h.perk].name)} (${esc(PERKS[h.perk].desc)})` : ""}${h.bg && !h.bgHidden && typeof BACKGROUNDS !== "undefined" && BACKGROUNDS[h.bg] ? `<br>Background: ${esc(BACKGROUNDS[h.bg].name)} (${esc(bgBonusText(h.bg))})` : ""}</span></div>`
