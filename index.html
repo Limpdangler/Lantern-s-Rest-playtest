@@ -6633,7 +6633,7 @@ ITEMS.scroll_sleep.price=Math.max(ITEMS.scroll_sleep.price,160);ITEMS.scroll_ray
 // ---------- prices ----------
 function itemValue(id){const w=parseWeapon(id);if(w){const W=WEAPONS[w.key];if(!w.plus&&!w.special)return W.price;return W.price+(w.plus>=2?1200:w.plus?400:0)+(w.special?(w.plus?500:600):0);}
   const a=parseArmour(id);if(a){const A=ARMOURS[a.key];const b=a.key==="plate"?900:A.price;return b+(a.plus>=2?1200:a.plus?500:0);}return (ITEMS[id]&&ITEMS[id].price)||0;}
-const sellValue=id=>Math.max(1,Math.floor(itemValue(id)*.8));// the trader pays a bit under value
+const sellValue=id=>Math.max(1,Math.floor(itemValue(id)*.5));// the trader pays half what things are worth
 // ---------- stock: common goods stay the same; the special shelf is rerolled every visit ----------
 function ladderStock(){const S0=[];const q=(id,n,price)=>S0.push({id,n,price:price||itemValue(id),sec:"General goods"});
   for(const id of ["torch","potion","oil","poisonvial","firewood","antitoxin","acid"])q(id,ri(1,5));q("ration",8);q("arrows",ri(1,5),10);
