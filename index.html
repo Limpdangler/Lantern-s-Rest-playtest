@@ -2455,7 +2455,7 @@ function chokepoint(x,y){return (isWall(x-1,y)&&isWall(x+1,y))||(isWall(x,y-1)&&
 // walking away clears a "press A" hint
 {const base=doMove;doMove=async function(dx,dy,act){const L=G&&G.party[0];const ox=L&&L.x,oy=L&&L.y;const t=$("tText");const before=t&&!$("tBox").hidden?t.textContent:null;const r=await base(dx,dy,act);
   // walking away clears an old message (but not one that this step just produced)
-  if(L&&(L.x!==ox||L.y!==oy)&&!sayState&&!choosing&&before!==null&&t.textContent===before)$("tBox").hidden=true;return r;};}
+  if(L&&(L.x!==ox||L.y!==oy)&&!sayState&&!choosing&&before!==null&&t.textContent===before&&!(G.msgHold&&G.steps<G.msgHold))$("tBox").hidden=true;return r;};}
 
 // ================= 5e exploration: searching, stealth & surprise, lore, light, exhaustion, camping =================
 // ---------- areas: you get one search per room (corridors are split into 6×6 chunks) ----------
@@ -2523,8 +2523,8 @@ const FUEL_MAX=500;
 function burnFuel(n){if(!G.light||!G.fuel)return;G.fuel=Math.max(0,G.fuel-n);
   if(G.fuel===Math.floor(FUEL_MAX*.15))toast("The lantern is running low on oil.");
   if(G.fuel>0)return;
-  if(G.bag.oil){takeItem("oil");G.fuel=FUEL_MAX;G.lightR=4;toast("The lantern gutters, so you refill it with an oil flask.");log("Refilled the lantern with an oil flask.","miss");}
-  else if(G.bag.torch){takeItem("torch");G.fuel=Math.floor(FUEL_MAX*.4);G.lightR=3;toast("Out of lantern oil. You light a torch instead (smaller light).");log("Lit a torch (no lantern oil left).","miss");}
+  if(G.bag.oil){takeItem("oil");G.fuel=FUEL_MAX;G.lightR=4;G.msgHold=G.steps+4;toast("Your lantern ran dry. You refill your lantern using an oil flask.");if(G.party[0])float(G.party[0],"LANTERN REFILLED","#ffd060");log("Refilled the lantern with an oil flask.","miss");}
+  else if(G.bag.torch){takeItem("torch");G.fuel=Math.floor(FUEL_MAX*.4);G.lightR=3;G.msgHold=G.steps+4;toast("Out of lantern oil. You light a torch instead (smaller light).");if(G.party[0])float(G.party[0],"TORCH LIT","#ffb040");log("Lit a torch (no lantern oil left).","miss");}
   else{G.light=false;toast("The light sputters out! You're in the dark. Find oil or a torch.");log("Your light has gone out.","hurt");}
   computeLight();fov();hud();}
 function toggleLight(){if(!G||G.demo||G.over||mode!=="explore"||busy)return;
