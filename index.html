@@ -1128,14 +1128,44 @@ function blocksObj(x,y){const o=objAt(x,y);return !!(o&&BLOCKERS[o.type]);}
 function genMap(W,H,n,lair){
   for(let attempt=0;attempt<40;attempt++){
     const t=Array.from({length:H},()=>Array(W).fill(1));const rooms=[];
-    for(let k=0;k<600&&rooms.length<n;k++){const sz=Math.random(),boss=lair&&!rooms.length,big=sz<.13&&rooms.length>1,small=sz>.8&&!boss;const w=boss?ri(13,16):big?ri(10,13):small?ri(4,5):ri(5,9),h=boss?ri(9,11):big?ri(7,9):small?3:ri(4,7),x=ri(2,W-w-3),y=ri(3,H-h-3);
+    for(let k=0;k<600&&rooms.length<n;k++){const sz=Math.random(),boss=lair&&!rooms.length,big=sz<.13&&rooms.length>1,small=sz>.8&&sz<=.9&&!boss,hall=sz>.9&&!boss&&rooms.length>1,tiny=sz>.97&&!boss;
+      let w=boss?ri(13,16):big?ri(10,13):small?ri(4,5):ri(5,9),h=boss?ri(9,11):big?ri(7,9):small?3:ri(4,7);
+      if(hall){w=ri(9,13);h=ri(3,4);if(Math.random()<.5)[w,h]=[h,w];}if(tiny){w=3;h=3;}
+      if(w>W-6||h>H-7)continue;const x=ri(2,W-w-3),y=ri(3,H-h-3);
       if(rooms.some(r=>x<=r.x+r.w+2&&x+w+2>=r.x&&y<=r.y+r.h+2&&y+h+2>=r.y))continue;
       rooms.push({x,y,w,h,cx:x+(w>>1),cy:y+(h>>1),lair:boss||undefined});for(let yy=y;yy<y+h;yy++)for(let xx=x;xx<x+w;xx++)t[yy][xx]=0;}
-    if(rooms.length<4||(lair&&!rooms.some(r=>r.lair)))continue;rooms.sort((a,b)=>a.cx-b.cx);
-    for(let i=1;i<rooms.length;i++){const a=rooms[i-1],b=rooms[i];
-      if(Math.random()<.5){hline(t,a.cx,b.cx,a.cy);vline(t,a.cy,b.cy,b.cx);}else{vline(t,a.cy,b.cy,a.cx);hline(t,a.cx,b.cx,b.cy);}}
-    return {t,rooms};}
+    if(rooms.length<4||(lair&&!rooms.some(r=>r.lair)))continue;
+    for(const r of rooms)if(!r.lair)shapeRoom(t,r);
+    rooms.sort((a,b)=>a.cx-b.cx);
+    const link=(a,b)=>{const wide=Math.random()<.1;const H2=(x1,x2,y)=>{hline(t,x1,x2,y);if(wide&&y+1<H-1)hline(t,x1,x2,y+1);},V2=(y1,y2,x)=>{vline(t,y1,y2,x);if(wide&&x+1<W-1)vline(t,y1,y2,x+1);};
+      const r=Math.random();
+      if(r<.3&&Math.abs(a.cx-b.cx)>=4){const mx=ri(Math.min(a.cx,b.cx)+1,Math.max(a.cx,b.cx)-1);H2(a.cx,mx,a.cy);V2(a.cy,b.cy,mx);H2(mx,b.cx,b.cy);}// a corridor with two bends
+      else if(r<.45&&Math.abs(a.cy-b.cy)>=4){const my=ri(Math.min(a.cy,b.cy)+1,Math.max(a.cy,b.cy)-1);V2(a.cy,my,a.cx);H2(a.cx,b.cx,my);V2(my,b.cy,b.cx);}
+      else if(Math.random()<.5){H2(a.cx,b.cx,a.cy);V2(a.cy,b.cy,b.cx);}else{V2(a.cy,b.cy,a.cx);H2(a.cx,b.cx,b.cy);}};
+    for(let i=1;i<rooms.length;i++)link(rooms[i-1],rooms[i]);
+    // now and then an extra passage makes a loop
+    const loops=Math.random()<.5?1:Math.random()<.3?2:0;for(let i=0;i<loops&&rooms.length>3;i++){const a=ri(0,rooms.length-3),b=ri(a+2,rooms.length-1);if(!rooms[a].lair&&!rooms[b].lair)link(rooms[a],rooms[b]);}
+    const closets=carveClosets(t,W,H,rooms,ri(0,2));
+    return {t,rooms,closets};}
   return null;}
+// rooms aren't all boxes: corners cut off, L-shapes, crosses and round chambers (the middle row and column always stay open)
+function shapeRoom(t,r){const {x,y,w,h,cx,cy}=r;if(w<5||h<4)return;const cut=(xx,yy)=>{if(xx===cx||yy===cy)return;t[yy][xx]=1;};const q=Math.random();
+  if(q<.22){const d=w>=8&&h>=7?2:1;r.shape="octagon";for(let i=0;i<d;i++)for(let j=0;j<d-i;j++){cut(x+i,y+j);cut(x+w-1-i,y+j);cut(x+i,y+h-1-j);cut(x+w-1-i,y+h-1-j);}}
+  else if(q<.38&&w>=7&&h>=6){r.shape="L";const qw=(w>>1)-1,qh=(h>>1)-1;const left=Math.random()<.5,top=Math.random()<.5;for(let i=0;i<qw;i++)for(let j=0;j<qh;j++)cut(left?x+i:x+w-1-i,top?y+j:y+h-1-j);}
+  else if(q<.48&&w>=7&&h>=7){r.shape="cross";const d=Math.min(2,(w>>1)-1,(h>>1)-1);for(let i=0;i<d;i++)for(let j=0;j<d;j++){cut(x+i,y+j);cut(x+w-1-i,y+j);cut(x+i,y+h-1-j);cut(x+w-1-i,y+h-1-j);}}
+  else if(q<.58&&w>=7&&h>=7){r.shape="round";const rx=w/2,ry=h/2,ox=x+(w-1)/2,oy=y+(h-1)/2;for(let yy=y;yy<y+h;yy++)for(let xx=x;xx<x+w;xx++){const dx=(xx-ox)/rx,dy=(yy-oy)/ry;if(dx*dx+dy*dy>1.05)cut(xx,yy);}}}
+// little side rooms off a corridor, each behind its own door
+function carveClosets(t,W,H,rooms,n){const out=[];const inAny=(x,y)=>rooms.some(r=>x>=r.x-1&&x<=r.x+r.w&&y>=r.y-1&&y<=r.y+r.h);
+  const cells=[];for(let y=2;y<H-2;y++)for(let x=2;x<W-2;x++)if(t[y][x]===0&&!rooms.some(r=>inRoom(r,x,y)))cells.push([x,y]);
+  for(const [x,y] of shuffle(cells)){if(out.length>=n)break;const horiz=t[y][x-1]===0&&t[y][x+1]===0&&t[y-1][x]===1&&t[y+1][x]===1,vert=t[y-1][x]===0&&t[y+1][x]===0&&t[y][x-1]===1&&t[y][x+1]===1;if(!horiz&&!vert)continue;
+    const s=Math.random()<.5?1:-1;const cw=ri(2,3);// closet: 2 deep, 2-3 wide
+    const D=horiz?{x,y:y+s}:{x:x+s,y};const cellsC=[];for(let a=0;a<2;a++)for(let b=0;b<cw;b++)cellsC.push(horiz?{x:x-1+b,y:y+s*(2+a)}:{x:x+s*(2+a),y:y-1+b});
+    let ok=true;const chk=(px,py)=>{if(px<1||py<1||px>=W-1||py>=H-1||t[py][px]!==1||inAny(px,py))ok=false;};
+    for(const c of cellsC)for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const px=c.x+dx,py=c.y+dy;if(px===D.x&&py===D.y)continue;if(horiz?py===y:px===x)continue;chk(px,py);}
+    chk(D.x,D.y);if(horiz){chk(D.x-1,D.y);chk(D.x+1,D.y);}else{chk(D.x,D.y-1);chk(D.x,D.y+1);}
+    if(!ok||out.some(o=>Math.abs(o.door.x-D.x)+Math.abs(o.door.y-D.y)<6))continue;
+    t[D.y][D.x]=0;for(const c of cellsC)t[c.y][c.x]=0;out.push({door:D,cells:cellsC});}
+  return out;}
 function hline(t,x1,x2,y){for(let x=Math.min(x1,x2);x<=Math.max(x1,x2);x++)t[y][x]=0;}
 function vline(t,y1,y2,x){for(let y=Math.min(y1,y2);y<=Math.max(y1,y2);y++)t[y][x]=0;}
 const inRoom=(r,x,y)=>x>=r.x&&x<r.x+r.w&&y>=r.y&&y<r.y+r.h;
@@ -1160,7 +1190,7 @@ function genFloorInner(){
   const D=S.dungeon;const last=G.floor>=D.floors;let m=null;const deep=Math.max(0,G.floor-1);// deeper floors are bigger, with a boss lair from floor 3
   const FW=D.width+4*deep,FH=D.height+3*deep,FR=D.rooms+2*deep,wantLair=G.floor>=3&&!G.demo;
   while(!m)m=genMap(FW,FH,FR,wantLair);
-  Object.assign(G,{W:FW,H:FH,t:m.t,rooms:m.rooms,objs:[],traps:[],torches:[],dropLights:[],fire:new Map(),items:[],npc:null,mons:[],stairs:null,tseed:undefined,entangle:new Set(),spikes:new Set(),searched:new Set(),corpses:[],searchMsg:{},sneakArea:null,pendingRest:null});
+  Object.assign(G,{W:FW,H:FH,t:m.t,rooms:m.rooms,closets:m.closets||[],objs:[],traps:[],torches:[],dropLights:[],fire:new Map(),items:[],npc:null,mons:[],stairs:null,tseed:undefined,entangle:new Set(),spikes:new Set(),searched:new Set(),corpses:[],searchMsg:{},sneakArea:null,pendingRest:null});
   G.elev=Array.from({length:G.H},()=>Array(G.W).fill(0));G.ground=Array.from({length:G.H},()=>Array(G.W).fill(0));G.ramp=new Set();
   G.explored=Array.from({length:G.H},()=>Array(G.W).fill(false));G.vis=new Set();G.lit=null;
   const rooms=G.rooms;const start=pick(rooms.filter(r=>!r.lair));start.role="start";
@@ -1173,6 +1203,11 @@ function genFloorInner(){
   for(let i=1;i<G.party.length;i++){const p=nearFree(start.cx,start.cy);G.party[i].x=p.x;G.party[i].y=p.y;}
   // doors
   for(const r of rooms)for(const e of entrances(r))if(e.door&&!doorAt(e.x,e.y)&&Math.random()<.3){const iron=G.floor>=2&&Math.random()<.25;G.objs.push({type:"door",x:e.x,y:e.y,open:false,locked:!iron&&Math.random()<.18,iron});}
+  // doors partway along corridors, and the side closets' doors
+  for(const cl of G.closets){if(!doorAt(cl.door.x,cl.door.y))G.objs.push({type:"door",x:cl.door.x,y:cl.door.y,open:false,closet:true});}
+  {const cand=[];for(let y=1;y<G.H-1;y++)for(let x=1;x<G.W-1;x++){if(isWall(x,y)||roomOf(x,y)||G.closets.some(c=>c.cells.some(q=>q.x===x&&q.y===y)))continue;const ns=isWall(x,y-1)&&isWall(x,y+1)&&!isWall(x-1,y)&&!isWall(x+1,y),ew=isWall(x-1,y)&&isWall(x+1,y)&&!isWall(x,y-1)&&!isWall(x,y+1);
+      if((ns||ew)&&!G.objs.some(o=>o.type==="door"&&cheb(o,{x,y})<4)&&!G.rooms.some(r=>x>=r.x-2&&x<=r.x+r.w+1&&y>=r.y-2&&y<=r.y+r.h+1))cand.push({x,y});}
+    const nd=Math.random()<.6?ri(1,2):0;for(const p of shuffle(cand).slice(0,nd))G.objs.push({type:"door",x:p.x,y:p.y,open:false,hall:true});}
   // vault: a room whose every entrance can hold a door
   // ...and only a dead end: locking it must never cut the way to the ladder (or any other room)
   const deadEnd=v=>{const blocked=new Set(entrances(v).map(e=>e.y*G.W+e.x));const W2=G.W;const s0=start.cy*W2+start.cx;const seenT=new Set([s0]);const q=[s0];
@@ -1184,7 +1219,7 @@ function genFloorInner(){
   // features per room
   const hz=D.hazards/2;
   for(const r of rooms){
-    if(r.role!=="start"&&r.w>=7&&r.h>=5&&Math.random()<.35)placeLedge(r);
+    if(r.role!=="start"&&!r.shape&&r.w>=7&&r.h>=5&&Math.random()<.35)placeLedge(r);
     if(r.role==="start")continue;
     if(Math.random()<.3)blob(r,GROUND.water,ri(3,6));
     if(Math.random()<.3)scatter(r,GROUND.rubble,ri(2,4));
@@ -2673,7 +2708,7 @@ const SUBS={
 };
 const subOf=h=>h&&h.sub?(SUBS[h.id]||[]).find(s=>s.id===h.sub):null;
 const featsOf=h=>h.info.feats.concat((subOf(h)||{}).feats||[]);
-const spellsOf=h=>{const s=h.info.spells.concat((subOf(h)||{}).spells||[],h.learned||[]);return s.filter((v,i)=>s.indexOf(v)===i);};
+let spellsOf=h=>{const s=h.info.spells.concat((subOf(h)||{}).spells||[],h.learned||[]);return s.filter((v,i)=>s.indexOf(v)===i);};
 const casterOf=h=>h.info.caster||(subOf(h)||{}).caster||null;
 const SLOTS_THIRD=[[],[],[2],[3],[3],[3],[4,2],[4,2],[4,2]];
 Object.assign(RES,{natrec:{name:"Natural Recovery",rest:"lr",max:()=>1},superiority:{name:"Superiority Dice",rest:"sr",max:()=>4},giantsmight:{name:"Giant's Might",rest:"lr",max:l=>prof()},channel:{name:"Channel Divinity",rest:"sr",max:l=>l>=6?2:1},
@@ -7030,11 +7065,17 @@ function wholenessBtn(h,inFight){if(!isH(h,"monk","openhand",6)||h.wild||h.down)
 // ================= thrown weapons you have to pick up again, torches lost in fire, and the floor reroll =================
 // ---------- throwing axes and javelins are real things you carry ----------
 Object.assign(ITEMS,{t_handaxe:{name:"Throwing Axe",kind:"supply",price:5,floor:1,w:2,desc:"For heroes who throw a handaxe. Each throw uses one: it sticks in what it hits (take it back off the body) or lands behind if it misses."},
+  t_dart:{name:"Dart",kind:"supply",price:1,floor:1,w:.25,desc:"For monks. Each throw uses one: it sticks in what it hits (take it back off the body) or lands behind if it misses. Darts sometimes snap."},
   t_javelin:{name:"Javelin",kind:"supply",price:2,floor:1,w:2,desc:"For heroes who throw a javelin. Each throw uses one: it sticks in what it hits (take it back off the body) or lands behind if it misses."}});
-WEIGHT.t_handaxe=1;WEIGHT.t_javelin=1;
-// barbarians throw axes
-CINFO.barbarian.alt=Object.assign({},CINFO.barbarian.alt,{name:"Handaxe",type:"slashing",range:4});
-const THROW_KEY={Handaxe:"t_handaxe",Javelin:"t_javelin"};const THROW_START={t_handaxe:3,t_javelin:1};
+WEIGHT.t_handaxe=1;WEIGHT.t_javelin=1;WEIGHT.t_dart=.1;
+const THROW_KEY={Handaxe:"t_handaxe",Javelin:"t_javelin",Darts:"t_dart"};const THROW_START={t_handaxe:3,t_javelin:1,t_dart:10};
+// heroes who throw axes or javelins can switch to the other kind if they've got some
+const THROW_SWAP={Handaxe:{name:"Javelin",type:"piercing",range:6},Javelin:{name:"Handaxe",type:"slashing",range:4}};
+{const base=weaponOf;weaponOf=function(u,which){const w=base(u,which);if(u&&u.side==="h"&&!u.wild&&u.throwSwap&&w&&w.thrown&&!w.found&&THROW_SWAP[w.name])return Object.assign({},w,THROW_SWAP[w.name]);return w;};}
+function swapThrowBtn(h,inFight){const b=h&&!h.wild&&h.info&&h.info.alt;if(!b||!b.thrown||!THROW_SWAP[b.name]||h.down||h.dead)return null;const now=h.throwSwap?THROW_SWAP[b.name].name:b.name;const other=h.throwSwap?b.name:THROW_SWAP[b.name].name;const k=THROW_KEY[other];
+  if(!h.throwSwap&&!(G.bag[k]>0))return null;return {t:`THROW ${other.toUpperCase()}S INSTEAD`,sub:`${inFight?"Free · ":""}now throwing ${now.toLowerCase()}s · ${G.bag[k]||0} ${other.toLowerCase()}${(G.bag[k]||0)===1?"":"s"} in the bag`,f:async()=>{h.throwSwap=!h.throwSwap;toast(`The ${h.name} will throw ${other.toLowerCase()}s now.`);hud();if(inFight)buildPanel();}};}
+{const base=classActions;classActions=function(h){const A=base(h);const b=swapThrowBtn(h,false);if(b)A.push(b);return A;};}
+{const base=actionButtons;actionButtons=function(u){const B=base(u);const b=C&&swapThrowBtn(u,true);if(b)B.push(b);return B;};}
 const throwKey=(u,w)=>u&&u.side==="h"&&!u.wild&&w&&w.thrown&&!w.found&&THROW_KEY[w.name]||null;
 // heroes arrive with their own (once each)
 function stockThrown(){if(!G||G.demo)return;for(const h of G.party){if(h.thrownStocked||h.dead||!h.info)continue;h.thrownStocked=true;const w=h.info.alt;const k=w&&w.thrown&&THROW_KEY[w.name];if(k)addItem(k,THROW_START[k]);}}
@@ -7042,22 +7083,25 @@ function stockThrown(){if(!G||G.demo)return;for(const h of G.party){if(h.thrownS
 // can't throw what you haven't got
 {const base=gunReady;gunReady=function(u,w){const k=throwKey(u,w);if(k&&!(G.bag[k]>0)){prompt(`Out of ${ITEMS[k].name.toLowerCase()}s! Pick up the ones you threw, buy more from the trader, or use your other weapon.`);return false;}return base(u,w);};}
 // where a miss lands: carries on past the target until something stops it
-function landingSpot(a,t){const dx=Math.sign(t.x-a.x),dy=Math.sign(t.y-a.y);let p={x:t.x,y:t.y};for(let i=0;i<3;i++){const n={x:p.x+dx,y:p.y+dy};if(isWall(n.x,n.y)||(objAt(n.x,n.y)&&BLOCKERS[objAt(n.x,n.y).type])||(doorAt(n.x,n.y)&&!doorAt(n.x,n.y).open)||gnd(n.x,n.y)===GROUND.deep||(typeof pitAt==="function"&&pitAt(n.x,n.y)))break;p=n;}return p;}
+function landingSpot(a,t){const dx=Math.sign(t.x-a.x),dy=Math.sign(t.y-a.y);let p={x:t.x,y:t.y};const n0=ri(1,3);for(let i=0;i<n0;i++){const n={x:p.x+dx,y:p.y+dy};if(isWall(n.x,n.y)||(objAt(n.x,n.y)&&BLOCKERS[objAt(n.x,n.y).type])||(doorAt(n.x,n.y)&&!doorAt(n.x,n.y).open))break;p=n;
+    if(gnd(n.x,n.y)===GROUND.deep||gnd(n.x,n.y)===GROUND.acid)return {lost:gnd(n.x,n.y)===GROUND.acid?"hisses away in the acid":"sinks into the deep water"};if(typeof pitAt==="function"&&pitAt(n.x,n.y))return {lost:"drops into the pit"};}return p;}
 effect("thrownWeapons","Thrown axes and javelins: use one per throw, stuck in the target or landing behind it",{afterAttack:async c=>{const k=throwKey(c.a,c.w);if(!k||!c.t)return;takeItem(k);
+  if(k==="t_dart"&&c.hit&&Math.random()<.2){log("The dart snaps.","miss");hud();return;}
   if(c.hit&&c.t.side==="m"&&c.t.hp>0){c.t.stuck=c.t.stuck||{};c.t.stuck[k]=(c.t.stuck[k]||0)+1;}
   else if(c.hit&&c.t.side==="m"){dropThrown(c.t,k,1);}
-  else{const p=landingSpot(c.a,c.t);G.items.push({x:p.x,y:p.y,item:k});log(`The ${esc(ITEMS[k].name.toLowerCase())} clatters to the floor past the ${esc(c.t.name)}.`,"miss");}
+  else{const p=landingSpot(c.a,c.t);if(p.lost)log(`The ${esc(ITEMS[k].name.toLowerCase())} ${p.lost}. Gone.`,"miss");else{G.items.push({x:p.x,y:p.y,item:k});log(`The ${esc(ITEMS[k].name.toLowerCase())} clatters to the floor past the ${esc(c.t.name)}.`,"miss");}}
   hud();}});
 function dropThrown(m,k,n){const cp=(G.corpses||[]).slice().reverse().find(c=>c.x===m.x&&c.y===m.y&&!c.searched&&c.kind!=="puddle"&&c.loot);
   if(cp){for(let i=0;i<n;i++)cp.loot.items.push(k);}else G.items.push({x:m.x,y:m.y,item:k,n});}
 {const base=monsterDies;monsterDies=async function(m,o){const st=m&&m.stuck;const r=await base(m,o);if(st){m.stuck=null;for(const [k,n] of Object.entries(st))dropThrown(m,k,n);}return r;};}
 // the trader sells them
-{const base=ladderStock;ladderStock=function(){const s=base();const at=s.findIndex(x=>x.id==="arrows");const add=[{id:"t_handaxe",n:ri(2,4),price:itemValue("t_handaxe"),sec:"General goods"},{id:"t_javelin",n:ri(2,4),price:itemValue("t_javelin"),sec:"General goods"}];
+{const base=ladderStock;ladderStock=function(){const s=base();const at=s.findIndex(x=>x.id==="arrows");const add=[{id:"t_handaxe",n:ri(2,4),price:itemValue("t_handaxe"),sec:"General goods"},{id:"t_javelin",n:ri(2,4),price:itemValue("t_javelin"),sec:"General goods"}];if(Math.random()<.5)add.push({id:"t_dart",n:ri(5,10),price:itemValue("t_dart"),sec:"General goods"});
   if(at<0)s.unshift(...add);else s.splice(at+1,0,...add);return s;};}
 {const base=drawIconTo;drawIconTo=function(canvas,id){const x=canvas.getContext("2d");
   if(id==="t_handaxe"){x.fillStyle="#6a4020";x.fillRect(7,4,2,10);x.fillStyle="#1a1216";x.fillRect(8,2,6,6);x.fillStyle="#a8b0bc";x.fillRect(9,3,4,4);x.fillStyle="#d8e0e8";x.fillRect(12,3,1,4);return;}
+  if(id==="t_dart"){x.fillStyle="#6a4020";x.fillRect(5,9,5,2);x.fillStyle="#c04040";x.fillRect(3,8,3,4);x.fillStyle="#a8b0bc";x.fillRect(10,9,3,2);x.fillRect(13,10,1,1);return;}
   if(id==="t_javelin"){x.fillStyle="#6a4020";for(let i=0;i<10;i++)x.fillRect(3+i,12-i,2,2);x.fillStyle="#a8b0bc";x.fillRect(12,2,2,3);x.fillRect(13,1,1,1);return;}return base(canvas,id);};}
-{const base=drawIcon;drawIcon=function(id,sx,sy){if(id==="t_handaxe"||id==="t_javelin"){const c=document.createElement("canvas");c.width=c.height=16;drawIconTo(c,id);ctx.drawImage(c,Math.round(sx),Math.round(sy));return;}return base(id,sx,sy);};}
+{const base=drawIcon;drawIcon=function(id,sx,sy){if(id==="t_handaxe"||id==="t_javelin"||id==="t_dart"){const c=document.createElement("canvas");c.width=c.height=16;drawIconTo(c,id);ctx.drawImage(c,Math.round(sx),Math.round(sy));return;}return base(id,sx,sy);};}
 
 // ---------- a torch dropped in burning oil is gone ----------
 const burnTorches=()=>{if(!G||!G.dropLights||!G.fire)return;const n=G.dropLights.length;G.dropLights=G.dropLights.filter(l=>!G.fire.has(l.y*G.W+l.x));if(G.dropLights.length!==n)computeLight();};
@@ -7080,6 +7124,199 @@ async function rerollFloor(){let snap=FLOOR_SNAP;if(!snap){try{snap=localStorage
 {const base=renderMenu;renderMenu=function(...a){const r=base(...a);try{if(menuTab==="rest"&&mode==="explore"&&G&&!G.demo){const el=$("menuBody");
     el.insertAdjacentHTML("beforeend",`<p class="help" style="margin-top:2.5em;opacity:.7">Stuck with no way forward?</p>`);
     const b=document.createElement("button");b.type="button";b.id="btnReroll";b.style.cssText="opacity:.75;font-size:.8em";b.innerHTML="SOFTLOCK FLOOR REROLL<br><small>New layout for this floor; loses this floor's progress</small>";b.addEventListener("click",()=>rerollFloor());el.appendChild(b);}}catch(e){}return r;};}
+
+// ================= special rooms: throne room, treasure room, banquet hall, garden, den, master bedroom, fountain, crypt, spider nest =================
+Object.assign(ROOM_THEMES,{
+  throne:{name:"a throne room",desc:"A worn red carpet runs up to a great stone throne. Whoever ruled here is long gone.",min:[7,5]},
+  treasure:{name:"a treasure room",desc:"Coins glitter in heaps on the floor. Someone hoarded a fortune down here.",min:[4,4],chance:.06,from:2},
+  banquet:{name:"a banquet hall",desc:"A long feasting table, still laid with old platters. Some of the food looks almost edible.",min:[7,4]},
+  garden:{name:"an underground garden",desc:"Pale plants and mushrooms grow in neat beds around a little pool. Someone tended this once.",min:[5,4]},
+  den:{name:"a den",desc:"Straw, bones and a terrible smell. Something lives here.",min:[5,4],chance:.6},
+  masterbed:{name:"a master bedroom",desc:"A grand bed with rotten drapes and a tall wardrobe. This was somebody important's room.",min:[5,4]},
+  fountain:{name:"a fountain room",desc:"A stone fountain still trickles in the middle of the room.",min:[5,5]},
+  crypt:{name:"a crypt",desc:"Stone coffins line the walls. The air is cold and very still.",min:[5,4],chance:.7,from:2},
+  spidernest:{name:"a spider nest",desc:"Thick webs choke the room, and clusters of pale eggs hang in the corners.",min:[5,4],chance:.12,from:2}});
+// rarer rooms only turn up sometimes
+{const base=themeRooms;themeRooms=function(){const saved={};for(const [k,T] of Object.entries(ROOM_THEMES)){if((T.from&&G.floor<T.from)||(T.chance&&Math.random()>T.chance)){saved[k]=T.min;T.min=[99,99];}}
+  try{return base();}finally{for(const k in saved)ROOM_THEMES[k].min=saved[k];}};}
+const rfree=r=>{const out=[];for(let y=r.y;y<r.y+r.h;y++)for(let x=r.x;x<r.x+r.w;x++)if(d2free(x,y)&&!nearDoorway(x,y))out.push({x,y});return shuffle(out);};
+function roomMon(r,key,state,extra){const t=monT(key);if(!t)return null;const p=rfree(r)[0];if(!p)return null;const m=mkMon(t,p.x,p.y);m.gid=m.gid||(9800+(G.roomN=(G.roomN||0)+1));m.state=state||"sleep";Object.assign(m,extra||{});G.mons.push(m);return m;}
+Object.assign(FURNISH,{
+  throne(r,add){const top=edgeSpots(r,"top");const t=top.find(p=>p.x===r.cx)||top[Math.floor(top.length/2)];if(t)add("throne",t.x,t.y,{hidden:Math.random()<.4});
+    const rx=t?t.x:r.cx;for(let y=r.y+(t?1:0);y<r.y+r.h;y++)if(d2free(rx,y))add("rug",rx,y,{seen:true});
+    for(const y of [r.y+1,r.y+r.h-2])for(const x of [r.x+1,r.x+r.w-2])if(!nearDoorway(x,y)&&Math.abs(x-rx)>1)add("pillar",x,y);},
+  treasure(r,add){for(let i=0;i<ri(4,7);i++){const p=rfree(r)[0];if(p)G.items.push({x:p.x,y:p.y,gold:ri(8,20)*G.floor});}
+    for(let i=0;i<ri(1,2);i++){const p=interiorFree(r,true)||rfree(r)[0];if(p){const c={type:"chest",x:p.x,y:p.y,loot:rollLoot(true),opened:false,mimic:Math.random()<.2};G.objs.push(c);if(typeof kitChest==="function")kitChest(c);}}
+    const g=roomMon(r,G.floor>=3?"goblinboss":"goblin","idle",{fac:"goblins"});if(g)roomMon(r,"archer","idle",{fac:"goblins",gid:g.gid});},
+  banquet(r,add){longTable(r,add,r.cy);if(r.h>=6)longTable(r,add,r.cy-2);for(const o of G.objs.filter(q=>q.type==="table"&&inRoom(r,q.x,q.y)&&!q.gone))if(Math.random()<.35)o.platter=true;
+    const c=pick(edgeSpots(r,"top").concat(edgeSpots(r,"bottom")));if(c)add("cauldron",c.x,c.y,{food:true});},
+  garden(r,add){for(let i=0;i<ri(3,6);i++){const p=rfree(r)[0];if(p)add(Math.random()<.5?"planter":"fungus",p.x,p.y,{kind:pick(["food","heal","heal","poison","mystery"])});}
+    const q=interiorFree(r,false);if(q){G.ground[q.y][q.x]=GROUND.water;for(const [a,b] of DIRS4)if(d2free(q.x+a,q.y+b)&&Math.random()<.5)G.ground[q.y+b][q.x+a]=GROUND.water;}},
+  den(r,add){const f=G.floor;const opts=[["goblin","goblin","archer"],["kobold","kobold","koboldsling"],["rat","rat","rat"]].concat(f>=2?[["wolf","wolf"]]:[]);const set=pick(opts);
+    for(let i=0;i<ri(2,3);i++){const p=rfree(r)[0];if(p)add("straw",p.x,p.y);}for(let i=0;i<2;i++){const p=rfree(r)[0];if(p)add("animalbones",p.x,p.y);}
+    const fac=set[0]==="goblin"?"goblins":set[0]==="kobold"?"kobolds":"beasts";let gid=null;for(const k of set){const m=roomMon(r,k,Math.random()<.6?"sleep":"idle",Object.assign({fac},gid?{gid}:{}));if(m)gid=m.gid;}
+    if(fac!=="beasts"){const p=interiorFree(r,true);if(p)add("crate",p.x,p.y);}},
+  masterbed(r,add){const top=edgeSpots(r,"top");const b=top.find(p=>p.x===r.cx)||top[0];if(b)add("bed",b.x,b.y,{loot:Math.random()<.7,grand:true});
+    const s=edgeSpots(r,"left").concat(edgeSpots(r,"right"));if(s.length){const p=pick(s);add("wardrobe",p.x,p.y);}const q=rfree(r)[0];if(q)add("rug",q.x,q.y,{seen:true});
+    if(Math.random()<.5){const p=interiorFree(r,true);if(p){const c={type:"chest",x:p.x,y:p.y,loot:rollLoot(Math.random()<.3),opened:false};G.objs.push(c);if(typeof kitChest==="function")kitChest(c);}}},
+  fountain(r,add){if(d2free(r.cx,r.cy))add("fountain",r.cx,r.cy);for(const [a,b] of DIRS8)if(Math.random()<.3&&d2free(r.cx+a,r.cy+b))G.ground[r.cy+b][r.cx+a]=GROUND.water;},
+  crypt(r,add){const f=G.floor;r.crypt=true;for(const p of shuffle(allEdges(r)).slice(0,ri(3,6))){const q=Math.random();const inside=q<.3?"loot":q<.55?"skeleton":q<.62&&f>=3?"vampire":q<.72?"ghost":"empty";add("coffin",p.x,p.y,{inside,crypt:r.cx*1000+r.cy});}},
+  spidernest(r,add){r.nest=true;for(let y=r.y;y<r.y+r.h;y++)for(let x=r.x;x<r.x+r.w;x++)if(d2free(x,y)&&!nearDoorway(x,y)&&Math.random()<.4){add("web",x,y);G.entangle.add(y*G.W+x);}
+    for(let i=0;i<ri(2,3);i++){const p=shuffle(allEdges(r))[0];if(p&&d2free(p.x,p.y))add("eggs",p.x,p.y);}
+    let gid=null;for(let i=0;i<ri(2,3);i++){const m=roomMon(r,"spider",Math.random()<.5?"sleep":"idle",Object.assign({fac:"beasts"},gid?{gid}:{}));if(m)gid=m.gid;}}});
+Object.assign(BLOCKERS,{throne:1,fountain:1,wardrobe:1});Object.assign(COVER,{throne:1,fountain:1,wardrobe:1});Object.assign(WOODEN,{wardrobe:1,planter:1});
+Object.assign(BUMP_NAME,{throne:"A throne",fountain:"A fountain",wardrobe:"A wardrobe"});
+ITEMS.spidereggs={name:"Spider Eggs",kind:"keep",price:25,floor:9,w:.5,desc:"A sticky cluster of giant spider eggs. Alchemists pay well for them. Sell them to the trader."};
+
+// ---------- what you can do with them ----------
+D2_ACT.throne=async o=>{const c=await choose("A great stone throne, its arms carved like snarling beasts.",[{t:"SEARCH IT",sub:o.searched?"Already searched":"Feel around the seat and back",dis:!!o.searched},{t:"SIT ON IT",sub:o.sat?"Nothing more happens":"Why not?",dis:!!o.sat},{t:"LEAVE IT"}]);$("tBox").hidden=true;
+  if(c===0){o.searched=true;if(o.hidden){const g=ri(15,35)*G.floor;G.gold+=g;const it=Math.random()<.5?rollItem(true):null;if(it)addItem(it);hud();await say(`A loose panel in the seat hides a stash: ${g} gold${it?" and "+itemName(it):""}!`,1400,true);}else await say("Dust and a dead beetle.",900,true);}
+  if(c===1){o.sat=true;const L=G.party[0];const q=Math.random();if(q<.35){for(const h of heroesUp())h.st.blessed=Math.max(h.st.blessed||0,1);await say(`The ${L.name} sits. For a moment they feel like a ruler. The whole party stands a little taller (blessed in the next fight).`,1500,true);}
+    else if(q<.55){await dealDamage(L,rnd(6),"lightning",{});await say(`A jolt of old magic throws the ${L.name} off the throne!`,1200,true);}else await say(`The ${L.name} sits. It's very uncomfortable.`,1000,true);}
+  $("tBox").hidden=true;};
+D2_ACT.fountain=async o=>{const c=await choose("Clear water trickles from a stone fountain into a mossy basin. Coins glint at the bottom.",[{t:"DRINK FROM IT",sub:o.drunk?"You've already drunk":"Could be blessed, could be foul",dis:!!o.drunk},{t:"FISH OUT THE COINS",sub:o.fished?"Already taken":"Some think that's bad luck",dis:!!o.fished},{t:"LEAVE IT"}]);$("tBox").hidden=true;
+  if(c===0){o.drunk=true;const q=Math.random();if(q<.45){let t=0;for(const h of heroesUp()){const n=Math.min(rnd(8)+2,h.maxHp-h.hp);h.hp+=n;t+=n;}hud();await say(`Cold and sweet. Everyone feels refreshed (+${t} HP across the party).`,1300,true);}
+    else if(q<.65){for(const h of heroesUp()){const s=saveRoll(h,"con",11);if(!s.ok)h.st.poisoned=Math.max(h.st.poisoned||0,3);}hud();await say("It tastes of rust and rot. Some of the party feel sick.",1300,true);}else await say("Just water. Cold, at least.",900,true);}
+  if(c===1){o.fished=true;const g=ri(3,12)*G.floor;G.gold+=g;hud();await say(`You fish out ${g} gold.`,1000,true);}
+  $("tBox").hidden=true;};
+D2_ACT.wardrobe=async o=>{if(o.searched){toast("An empty wardrobe full of moth holes.");return;}const c=await choose("A tall wardrobe, its doors hanging crooked.",[{t:"SEARCH IT"},{t:"LEAVE IT"}]);$("tBox").hidden=true;if(c!==0)return;o.searched=true;
+  const q=Math.random();if(q<.45){const it=rollItem(Math.random()<.3);if(it){addItem(it);hud();await say(`Behind the rotten robes: ${itemName(it)}.`,1200,true);}else await say("Moth-eaten robes and nothing else.",1000,true);}
+  else if(q<.7){const g=ri(5,15)*G.floor;G.gold+=g;hud();await say(`A purse in a coat pocket: ${g} gold.`,1100,true);}else await say("Moth-eaten robes and nothing else.",1000,true);$("tBox").hidden=true;};
+D2_ACT.planter=async o=>D2_ACT.fungus(o);
+D2_ACT.rug=async o=>{toast("A threadbare old carpet.");};
+D2_ACT.eggs=async o=>{if(o.taken){toast("Torn, empty egg sacs.");return;}const c=await choose("A sticky cluster of pale spider eggs, each the size of a fist.",[{t:"CUT THEM DOWN",sub:"Alchemists pay well for these"},{t:"SMASH THEM",sub:"No more spiders"},{t:"LEAVE THEM"}]);$("tBox").hidden=true;
+  if(c===0){o.taken=true;o.gone=true;if(Math.random()<.2){const p=nearFree(o.x,o.y);const m=p&&mkMon(monByKey("spider"),p.x,p.y);if(m){m.name="Hatchling Spider";m.hp=m.maxHp=6;m.state="combat";G.mons.push(m);await say("One of the eggs splits open. A hatchling skitters out, furious!",1200,true);$("tBox").hidden=true;busy=false;startCombat({extra:[m],bumped:m});return;}}
+    addItem("spidereggs");hud();await say("You cut the egg cluster down and wrap it up. Some alchemist will want this.",1200,true);}
+  if(c===1){o.taken=true;o.gone=true;await say("The eggs burst with a wet pop. Disgusting, but done.",1000,true);}$("tBox").hidden=true;};
+// food on the banquet tables
+{const base=D2_ACT.table;D2_ACT.table=async o=>{if(o.platter&&!o.platterTaken){const c=await choose("Old platters on the table. Some of the bread and dried meat might still be good.",[{t:"TAKE THE FOOD",sub:"Might be spoiled"},{t:"LOOK AT THE TABLE"},{t:"LEAVE IT"}]);$("tBox").hidden=true;
+    if(c===0){o.platterTaken=true;if(Math.random()<.65){const n=ri(1,2);addItem("ration",n);hud();await say(`${n} ration${n>1?"s'":"'s"} worth of food is still good.`,1000,true);}else await say("It crumbles to grey dust in your hands.",1000,true);$("tBox").hidden=true;return;}if(c!==1)return;}
+  return base(o);};}
+// ---------- the crypt: once a fight starts in it, every undead in its coffins wakes up ----------
+async function wakeCrypt(){if(!C||!G)return;const near=C.units.filter(u=>u.hp>0&&!u.dead);const coffins=G.objs.filter(o=>o.type==="coffin"&&o.crypt&&!o.opened&&!o.gone&&["skeleton","ghost","vampire"].includes(o.inside));
+  const hot=new Set(coffins.filter(o=>near.some(u=>cheb(u,o)<=7)).map(o=>o.crypt));// one coffin stirs, the whole crypt wakes
+  const woke=[];for(const o of coffins){if(!hot.has(o.crypt))continue;const p=nearFree(o.x,o.y);const t=monT(o.inside);if(!p||!t)continue;o.opened=true;const m=mkMon(t,p.x,p.y);m.gid=9900;m.state="combat";m.inCombat=true;G.mons.push(m);rollInit(m,abm(m,"dex"));C.units.push(m);woke.push(m);fx.push({type:"flash",u:m,t:now()});}
+  if(woke.length){C.units.sort(initOrder);renderStrip();log(`The crypt wakes! ${woke.length} more undead burst from their coffins.`,"hurt");toast("The other coffins burst open!");}}
+{const base=startCombat;startCombat=async function(o){const r=await base(o);try{if(mode==="combat")await wakeCrypt();}catch(e){console.warn(e);}return r;};}
+
+// ---------- drawing ----------
+Object.assign(D2_DRAW,{
+  throne(f){f("#1a1216",2,-6,12,21);f("#6a6460",3,-5,10,19);f("#8a8478",4,-4,8,6);f("#a02838",4,3,8,6);f("#c03848",5,3,6,2);f("#4a4440",2,8,3,7);f("#4a4440",11,8,3,7);f("#d8b040",6,-3,4,2);},
+  rug(f){f("#6a1820",1,0,14,16);f("#8a2830",2,0,12,16);f("#c8a040",3,0,1,16);f("#c8a040",12,0,1,16);},
+  fountain(f,o,t){f("#1a1216",1,4,14,12);f("#8a8478",2,5,12,10);f("#4a7ab0",3,7,10,6);f("#a8c8f0",4+Math.round(Math.sin(t/300)),8,3,1);f("#6a6460",6,-2,4,8);f("#8a8478",7,-3,2,3);f("#a8d0ff",7,-4+(Math.floor(t/200)%2),2,2);},
+  wardrobe(f){f("#1a1216",2,-6,12,21);f("#5a3a22",3,-5,10,19);f("#7a5030",3,-5,5,19);f("#4a2e1a",8,-5,1,19);f("#c8a040",6,3,1,2);f("#c8a040",10,3,1,2);},
+  planter(f,o){f("#1a1216",2,8,12,7);f("#6a4428",3,9,10,5);f(o.picked?"#5a5040":"#4a8a3a",4,3,8,7);if(!o.picked){f("#6ab04a",5,4,3,3);f("#e8d070",9,5,2,2);}},
+  eggs(f){f("#1a1216",3,4,10,10);f("#e8e0d0",4,5,4,4);f("#d8d0c0",8,6,4,4);f("#f0ece0",5,9,4,4);f("#c8c0b0",9,10,3,3);f("rgba(220,220,220,.5)",2,2,12,2);}});
+
+// ================= spells: more for each class, upcasting, prepared casters (5e counts), known casters choose when they level =================
+// ---------- a few more spells ----------
+Object.assign(SPELLS,{
+  magearmor:{name:"Mage Armour",lvl:1,cost:"action",tgt:"ally",desc:"Touch: someone wearing no armour gets AC 13 + DEX until your next long rest."},
+  inflictwounds:{name:"Inflict Wounds",lvl:1,cost:"action",tgt:"enemy",desc:"Melee spell attack: 3d10 necrotic (+1d10 for each slot level above 1st)."},
+  hailofthorns:{name:"Hail of Thorns",lvl:1,cost:"bonus",tgt:"self",conc:true,desc:"Bonus action, concentration. Your next ranged weapon hit bursts into thorns: the target and everything next to it make a DEX save, 1d10 piercing (half on a save). +1d10 per slot level above 1st."},
+  lesserrestoration:{name:"Lesser Restoration",lvl:2,cost:"action",tgt:"ally",desc:"Touch: ends being poisoned, paralysed, blinded or stunned."},
+  barkskin:{name:"Barkskin",lvl:2,cost:"action",tgt:"ally",conc:true,desc:"Concentration. Touch: their skin turns hard as bark. Their AC can't be lower than 16."}});
+const ALLY_TOUCH=(u,label,fn)=>targetMode({kind:"ally",range:1,label,onPick:async(x,y,t)=>{C.actions--;await fn(t);}});
+Object.assign(SPELL_RUN,{
+  magearmor:u=>ALLY_TOUCH(u,"Mage Armour: tap yourself or an ally next to you.",async t=>{const lvl=useSlot(u,1);t.mageArmor=true;float(t,"MAGE ARMOUR","#a8c8ff");await say(`A shimmering ward settles over the ${t.name}.`,800);hud();}),
+  inflictwounds:u=>targetMode({kind:"enemy",range:1,label:"Inflict Wounds: tap an enemy next to you.",onPick:async(x,y,t)=>{C.actions--;const lvl=useSlot(u,1);delete u.st.hidden;
+    await attack(u,t,{name:"Inflict Wounds",abil:u.info.castAbil,spell:true,dice:`${2+lvl}d10`,type:"necrotic",range:1,melee:true},{});}}),
+  hailofthorns:async u=>{busy=true;C.bonus=false;const lvl=useSlot(u,1);startConc(u,{type:"hail",name:"Hail of Thorns",lvl});float(u,"THORNS READY","#8aff7a");await say(`The ${u.name}'s next arrow will burst into thorns.`,800);afterAction();},
+  lesserrestoration:u=>ALLY_TOUCH(u,"Lesser Restoration: tap yourself or an ally next to you.",async t=>{const lvl=useSlot(u,2);const was=["poisoned","paralysed","paralyzed","blinded","stunned"].filter(k=>t.st[k]);for(const k of was)delete t.st[k];
+    await say(was.length?`The ${t.name} is cured (${was.join(", ")}).`:`A soothing glow, but the ${t.name} had nothing to cure.`,900);hud();}),
+  barkskin:u=>ALLY_TOUCH(u,"Barkskin: tap yourself or an ally next to you.",async t=>{const lvl=useSlot(u,2);startConc(u,{type:"barkskin",name:"Barkskin",target:t});t.st.barkskin=true;float(t,"BARKSKIN","#a08050");await say(`The ${t.name}'s skin hardens like old oak.`,800);hud();})});
+{const base=endConcExtra;endConcExtra=function(u,c){if(c&&c.type==="barkskin"&&c.target)delete c.target.st.barkskin;return base(u,c);};}
+{const base=acOf;acOf=function(u){let a=base(u);if(!u||u.side!=="h"||u.wild)return a;
+  if(u.mageArmor&&(u.armourOff||(!u.armourItem&&(u.id==="wizard"||u.id==="monk"||!u.info.armour||u.info.armour==="none"))))a=Math.max(a,13+abm(u,"dex"));if(u.st.barkskin)a=Math.max(a,16);return a;};}
+{const base=applyLongRest;applyLongRest=async function(camp){for(const h of G.party)h.mageArmor=false;return base(camp);};}
+effect("hailOfThorns","Hail of Thorns bursts on the next ranged hit",{afterHit:async c=>{const a=c.a;if(!a||!a.conc||a.conc.type!=="hail"||c.w.melee||c.w.spell||!c.t)return;const lvl=a.conc.lvl;endConc(a);
+  fx.push({type:"boom",x:c.t.x,y:c.t.y,t:now()});log("The arrow bursts into a hail of thorns!","magic");await areaSave(a,unitsIn(c.t.x,c.t.y,1,true).filter(v=>v!==a),"dex",`${lvl}d10`,"piercing",lvl);}});
+CINFO.wizard.spells.push("magearmor","burninghands","sleep","shatter");
+CINFO.cleric.spells.push("inflictwounds","lesserrestoration");
+CINFO.druid.spells.push("lesserrestoration","barkskin");
+CINFO.paladin.spells.push("lesserrestoration");
+for(const k of Object.keys(CINFO))if(CINFO[k].spells)CINFO[k].spells=CINFO[k].spells.filter((v,i,a)=>a.indexOf(v)===i);
+
+// ---------- prepared casters: clerics, druids and wizards prepare level + modifier; paladins half level + CHA ----------
+if(!PREP_CLASSES.includes("paladin"))PREP_CLASSES.push("paladin");
+prepCount=function(h){const m=abm(h,h.info.castAbil||"wis");return Math.max(1,(h.id==="paladin"?Math.floor(G.level/2):G.level)+m);};
+// a brand new caster starts with their best spells ready (until their first long rest lets them choose)
+function startPrepared(h){if(h.prepared||!PREP_CLASSES.includes(h.id)||h.dead)return;const pool=prepPool(h);h.prepared=pool.slice().sort((a,b)=>SPELLS[b].lvl-SPELLS[a].lvl).slice(0,prepCount(h));}
+
+// ---------- known casters: rangers and arcane tricksters learn set spells as they level, and keep them ----------
+const KNOWN={ranger:{n:[2,2,3,3,4,4,5,5,6,6,7],pool:["huntersmark","curewounds","hailofthorns","spikegrowth","barkskin","lesserrestoration"]},
+  trickster:{n:[0,0,3,4,4,4,5,6,6,7,8],pool:["sleep","magicmissile","shield","burninghands","thunderwave","magearmor","invisibility","mistystep","holdperson","shatter"]}};
+const knownKind=h=>h&&h.side==="h"&&(h.id==="ranger"?"ranger":h.sub==="trickster"?"trickster":null);
+const knownCap=h=>{const k=KNOWN[knownKind(h)];return k?k.n[Math.min(G.level,k.n.length)-1]:0;};
+const knownPool=h=>{const k=KNOWN[knownKind(h)];return k?k.pool.filter(s=>SPELLS[s]&&SPELLS[s].lvl<=Math.max(1,(h.slots||[]).length)):[];};
+{const base=spellsOf;spellsOf=function(h){const kk=knownKind(h);if(!kk)return base(h);if(!h.known){const old=base(h).filter(s=>knownPool(h).includes(s));h.known=old.slice(0,knownCap(h));}return h.known.slice();};}
+// before the new code, everything a ranger had was always ready; known spells are always ready too
+{const base=isPrepared;isPrepared=function(h,s){if(knownKind(h))return true;return base(h,s);};}
+async function learnKnown(h){const cap=knownCap(h);spellsOf(h);const pool=knownPool(h).filter(s=>!h.known.includes(s));
+  while(h.known.length<cap&&pool.length){const c=await choose(`The ${h.name} can learn a new spell (${h.known.length+1} of ${cap}). Known spells can't be swapped later.`,pool.map(s=>({t:SPELLS[s].name.toUpperCase(),sub:`Level ${SPELLS[s].lvl} · ${SPELLS[s].desc}`})));
+    $("tBox").hidden=true;const s=pool[c>=0&&c<pool.length?c:0];h.known.push(s);pool.splice(pool.indexOf(s),1);log(`${esc(h.name)} learns ${SPELLS[s].name}.`,"magic");}}
+async function spellChecks(){if(!G||G.demo||mode!=="explore")return;for(const h of G.party){if(h.dead)continue;startPrepared(h);if(knownKind(h)&&spellsOf(h).length<knownCap(h)&&knownPool(h).some(s=>!h.known.includes(s))){busy=true;try{await learnKnown(h);}finally{busy=false;}}}}
+{const base=loreCheck;loreCheck=async function(){const r=await base();await spellChecks();return r;};}
+
+// ---------- upcasting: pick which slot to spend when you have more than one kind ----------
+const SCALES={};for(const [k,f] of Object.entries(SPELL_RUN)){const src=String(f);const m=/(\w+)=useSlot\(u,\d\)/.exec(src);if(m&&src.split(m[1]).length>3)SCALES[k]=true;}
+for(const k of Object.keys(SPELL_RUN)){const orig=SPELL_RUN[k];SPELL_RUN[k]=async function(u,...rest){u.upcast=null;const sp=SPELLS[k];
+    if(SCALES[k]&&sp&&u&&u.slots&&!rest.length){const lv=[];for(let i=sp.lvl;i<=u.slots.length;i++)if(u.slots[i-1]>0)lv.push(i);
+      if(lv.length>1){const c=await choose(`Cast ${sp.name} with which slot? A higher slot makes it stronger.`,lv.map(L=>({t:`LEVEL ${L}${L>sp.lvl?" (UPCAST)":""}`,sub:`${u.slots[L-1]} slot${u.slots[L-1]>1?"s":""} left`})).concat([{t:"CANCEL"}]));$("tBox").hidden=true;
+        if(c<0||c>=lv.length){if(C)buildPanel();return;}u.upcast=lv[c];}}
+    return orig(u,...rest);};}
+{const base=useSlot;useSlot=function(h,lvl){const up=h&&h.upcast;if(h)h.upcast=null;if(up&&up>=lvl&&h.slots[up-1]>0){h.slots[up-1]--;return up;}return base(h,lvl);};}
+{const base=cancelTarget;cancelTarget=function(){if(C&&C.cur)C.cur.upcast=null;return base();};}
+
+// ================= bag of holding, the last foe begging for mercy, and people fleeing a room =================
+// ---------- Bag of Holding (very rare) ----------
+ITEMS.rare_holding={unk:"Bottomless Sack",name:"Bag of Holding",kind:"keep",veryRare:true,price:2500,floor:99,w:0,desc:"VERY RARE. Bigger on the inside: the party can carry 50 more."};
+WEIGHT.rare_holding=0;if(!RARE_IDS.includes("rare_holding"))RARE_IDS.push("rare_holding");
+{const base=packCap;packCap=function(){return base()+(G&&G.bag&&G.bag.rare_holding>0?50:0);};}
+
+// ---------- the last of them: run, or beg for mercy ----------
+const isPerson=m=>!!m&&!m.boss&&!m.chief&&!m.named&&(m.rival||m.bandit||HUMANOID[m.key]||/orc|bandit|cultist|thug|guard|human|naga/.test(m.key||"")||HUMAN[m.sprite])&&!(m.tr&&m.tr.undead);
+function lastFoe(m){if(!C)return false;const foes=C.units.filter(u=>u.side==="m"&&u.hp>0&&u.inCombat&&!u.neutral);return foes.length===1&&foes[0]===m;}
+async function spareFoe(m,treach){m.inCombat=false;m.peace=true;const k=G.mons.indexOf(m);if(k>=0)G.mons.splice(k,1);C.xp+=Math.floor(m.xp/2);noteGrudge&&noteGrudge(m);
+  if(treach){G.treach={m,at:G.steps+ri(4,9),floor:G.floor};}
+  await say(`The ${m.name} scrambles away into the dark, still babbling thanks.`,1100);}
+{const base=monsterPreTurn;monsterPreTurn=async function(m){if(C&&m.hp>0&&!m.lastStand&&!m.fleeing&&!m.st.asleep&&isPerson(m)&&lastFoe(m)){m.lastStand=true;const grp=C.units.filter(u=>u.side==="m"&&u.gid===m.gid).length;
+    if((m.hp<m.maxHp*.6||grp>=2)&&Math.random()<.55){
+      if(Math.random()<.45){m.fleeing=true;float(m,"FLEE!","#ffffff");await say(`The last ${m.name} breaks and runs for it!`,900);return base(m);}
+      float(m,"MERCY!","#ffffff");const c=await choose(`The ${m.name} is the last one standing. They throw down their weapon and drop to their knees: "Please! Mercy! I'll go, I swear it!"`,
+        [{t:"SPARE THEM",sub:"Let them go (half XP)"},{t:"FINISH THEM",sub:"No mercy"}]);$("tBox").hidden=true;
+      if(c===0){await spareFoe(m,Math.random()<.1);return true;}
+      m.begged=true;await say(`The ${m.name} snarls and snatches up their weapon again.`,800);return true;}}
+  return base(m);};}
+// very rarely, the one you spared comes back for a sneak attack
+{const base=doMove;doMove=async function(dx,dy,act){const r=await base(dx,dy,act);const T=G&&G.treach;if(T&&mode==="explore"&&!busy&&G.steps>=T.at){G.treach=null;if(T.floor!==G.floor)return r;
+    const rear=G.party.filter(h=>!h.dead&&!h.down).slice(-1)[0];const p=rear&&nearFree(rear.x,rear.y);if(!p)return r;const m=T.m;if(!m.tr)m.tr=MTRAITS[m.key]||MTRAITS.goblin;if(!m.st)m.st={};m.x=p.x;m.y=p.y;m.dx=p.x*TS;m.dy=p.y*TS;m.hp=Math.max(m.hp,1);m.peace=false;m.fleeing=false;m.state="combat";m.lastStand=true;G.mons.push(m);
+    await say(`A shape lunges from the shadows: it's the ${m.name} you spared, back with a knife!`,1400,true);$("tBox").hidden=true;for(const h of G.party)if(!h.dead)h.st.surprised=true;busy=false;startCombat({extra:[m],by:[m]});}
+  return r;};}
+
+// ---------- people running out of a room, sometimes chased ----------
+HUMAN.villager=1;HUMAN.peasant=1;if(!LOOKS.villager)LOOKS.villager=Object.assign({},LOOKS.merchant);if(!LOOKS.peasant)LOOKS.peasant=Object.assign({},LOOKS.merchant);
+const NO_CHASE=/^(rat|bat|ooze|swarm|spider|mimic|lurker|tentacle)/;
+function planFlight(){if(!G||G.demo||Math.random()>.18)return;const cands=G.rooms.filter(r=>r.role!=="start"&&r.role!=="secret"&&!r.hidden).map(r=>({r,mons:G.mons.filter(m=>m.hp>0&&!m.peace&&!m.neutral&&inRoom(r,m.x,m.y)&&!NO_CHASE.test(m.key||"")&&m.state!=="sleep")})).filter(c=>c.mons.length);
+  if(!cands.length)return;const c=pick(cands);G.flight={room:G.rooms.indexOf(c.r),gid:c.mons[0].gid,done:false,n:ri(1,2)};}
+{const base=genFloor;genFloor=function(){const r=base();try{planFlight();}catch(e){}return r;};}
+const roomDist=(r,p)=>Math.max(Math.max(r.x-p.x,0,p.x-(r.x+r.w-1)),Math.max(r.y-p.y,0,p.y-(r.y+r.h-1)));
+async function runFlight(){const F=G.flight;F.done=true;const r=G.rooms[F.room];const L=G.party[0];if(!r)return;
+  const ex=entrances(r).sort((a,b)=>cheb(a,L)-cheb(b,L))[0]||{x:r.cx,y:r.cy};const people=[];
+  for(let i=0;i<F.n;i++){const p=nearFree(ex.x,ex.y);if(!p)break;const m=mkMon(monByKey("kobold"),p.x,p.y);Object.assign(m,{name:pick(["Terrified Villager","Fleeing Prisoner","Panicked Pilgrim"]),sprite:pick(["villager","peasant"]),peace:true,neutral:true,fleer:true,state:"idle",xp:0});G.mons.push(m);people.push(m);}
+  if(!people.length)return;fov();
+  const grp=G.mons.filter(m=>m.gid===F.gid&&m.hp>0&&!m.peace);const roll=Math.random();const chasers=roll<.4?[]:roll<.75?grp.slice(0,ri(1,Math.max(1,grp.length-1))):grp;
+  await say(`${people.length>1?`${people.length} people burst`:`Someone bursts`} out of the room ahead, running for ${people.length>1?"their lives":"their life"}! "${pick(["Run! RUN!","They're right behind me!","Don't go in there!"])}"`,1500,true);$("tBox").hidden=true;
+  // they sprint past the party and away
+  const away=G.rooms.find(q=>q.role==="start")||{cx:L.x,cy:L.y};
+  for(let step=0;step<6;step++){for(const m of people){const d=dijkstra(m,30,{ignoreUnits:true});let best=null,bd=1e9;for(const [k,v] of d){const x=k%G.W,y=(k/G.W)|0;if(unitAt(x,y))continue;const sc=v.c*0+Math.abs(x-away.cx)+Math.abs(y-away.cy);if(v.c<=1&&sc<bd){bd=sc;best={x,y};}}if(best){m.x=best.x;m.y=best.y;}}
+    if(step===1)for(const c of chasers){c.state="hunt";c.chasing=true;}await wait(140);}
+  for(const m of people){const k=G.mons.indexOf(m);if(k>=0)G.mons.splice(k,1);}
+  log(`The ${people.length>1?"fleeing people disappear":"fleeing stranger disappears"} into the dark behind you.${chasers.length?" Whatever they were running from is coming...":""}`,"miss");fov();hud();}
+{const base=doMove;doMove=async function(dx,dy,act){const F=G&&G.flight;if(F&&!F.done&&mode==="explore"&&!busy&&!act){const rm=G.rooms[F.room];const L0=G.party[0];const L={x:L0.x+dx,y:L0.y+dy};
+    const grp=G.mons.filter(m=>m.gid===F.gid&&m.hp>0);if(!grp.length||grp.some(m=>!m.peace&&seen(m.x,m.y))){F.done=true;return base(dx,dy,act);}
+    if(rm&&!isWall(L.x,L.y)&&roomDist(rm,L)<=7&&roomDist(rm,L)>=2){busy=true;try{await runFlight();}finally{busy=false;}}}
+  return base(dx,dy,act);};}
 
 // ================= the character art: the "Basic Humanoid II" pack, plus sprites drawn to match it =================
 // The pack is licensed for use in this game only. The atlas is built by tools/art/export.py and embedded at build time.
