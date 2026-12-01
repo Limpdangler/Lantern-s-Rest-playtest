@@ -1811,6 +1811,47 @@ body {
   height: 52px;
   padding-top: 3px;
 }
+/* phones: the combat panel has a fixed height, so everything in it has to fit whatever the text size:
+   the status line and tab labels stay on one line, and the two rows of buttons share what's left */
+.app.port #cPanel {
+  display: flex;
+  flex-direction: column;
+}
+.app.port #cPanel .cstat {
+  flex-wrap: nowrap;
+  overflow: hidden;
+  white-space: nowrap;
+  flex: none;
+}
+.app.port .hotbar {
+  min-height: 0;
+  flex: 1;
+}
+.app.port .hottabs {
+  flex: none;
+}
+.app.port .htab,
+.app.port .hotend {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: clip;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+.app.port .hotend {
+  font-size: 8px;
+}
+.app.port .hotgrid {
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+.app.port .hotgrid .hot {
+  height: auto;
+  min-height: 0;
+  max-height: 56px;
+  overflow: hidden;
+}
 .app.port .hot canvas {
   width: 22px;
   height: 22px;
@@ -11097,7 +11138,7 @@ function newRun(ci, race) {
   G = {
     seed,
     party: [],
-    bag: { potion: 2, torch: 1, oil: 1, ration: 3, rope: 1, firewood: 2, arrows: 20 },
+    bag: { potion: 2, antitoxin: 1, torch: 1, oil: 1, ration: 3, rope: 1, firewood: 2, arrows: 20 },
     gold: 0,
     floor: 1,
     level: 1,
@@ -42483,6 +42524,78 @@ document.addEventListener(
   },
   true
 );
+
+// ================= every trap can be jumped over =================
+// Jumping clears the trap's square and lands one square past it, so whichever side you come from,
+// the square straight across must be clear: no crate, barrel, statue, closed door, water, acid or ledge.
+// After a floor is built, any trap that fails this moves to the nearest spot that passes (or is dropped).
+function trapLandOK(x, y, t) {
+  if (!inB(x, y) || isWall(x, y)) return false;
+  if (
+    G.objs.some(
+      o => o.x === x && o.y === y && !o.gone && (BLOCKERS[o.type] || (o.type === "door" && !o.open))
+    )
+  )
+    return false;
+  const g = gnd(x, y);
+  if (g === GROUND.acid || g === GROUND.deep) return false;
+  if (elevAt(x, y) !== elevAt(t.x, t.y)) return false;
+  if (G.traps.some(q => q !== t && !q.done && q.x === x && q.y === y)) return false;
+  return true;
+}
+// can you come at it from any side (straight on) and land on the other?
+function trapJumpable(t) {
+  let ways = 0;
+  for (const [dx, dy] of DIRS4) {
+    const from = trapLandOK(t.x - dx, t.y - dy, t),
+      to = trapLandOK(t.x + dx, t.y + dy, t);
+    if (from && !to) return false; // you could walk up to it from here but not jump across
+    if (from && to) ways++;
+  }
+  return ways > 0;
+}
+function fixTrapSpots() {
+  if (!G || !G.traps) return 0;
+  let moved = 0;
+  for (const t of G.traps.slice()) {
+    if (t.ours || t.done || trapJumpable(t)) continue;
+    const ox = t.x,
+      oy = t.y;
+    let spot = null;
+    for (let r = 1; r <= 8 && !spot; r++)
+      for (let dy = -r; dy <= r && !spot; dy++)
+        for (let dx = -r; dx <= r && !spot; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const x = ox + dx,
+            y = oy + dy;
+          if (!inB(x, y) || isWall(x, y) || doorAt(x, y) || objAt(x, y) || elevAt(x, y)) continue;
+          if (G.stairs && cheb({ x, y }, G.stairs) <= 1) continue;
+          if (G.traps.some(q => q !== t && cheb(q, { x, y }) < 3)) continue;
+          const g = gnd(x, y);
+          if (g === GROUND.acid || g === GROUND.deep) continue;
+          t.x = x;
+          t.y = y;
+          if (trapJumpable(t) && !(t.type === "pit" && nearDoor(x, y))) spot = { x, y };
+          else {
+            t.x = ox;
+            t.y = oy;
+          }
+        }
+    if (!spot) G.traps.splice(G.traps.indexOf(t), 1);
+    moved++;
+  }
+  return moved;
+}
+{
+  const base = genFloor;
+  genFloor = function (...a) {
+    const r = base(...a);
+    try {
+      fixTrapSpots();
+    } catch (e) {}
+    return r;
+  };
+}
 
 // ================= settings storage, controls, start-up =================
 const KEY = "lantern-crawl-settings-v4";
