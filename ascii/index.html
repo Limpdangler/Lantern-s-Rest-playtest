@@ -216,6 +216,22 @@ canvas#screen {
   image-rendering: pixelated;
   grid-row: span 3;
 }
+.pc {
+  position: relative;
+}
+.pc .bn {
+  position: absolute;
+  top: 3px;
+  left: 5px;
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--gold);
+  pointer-events: none;
+}
+.pc.hasbn .nm {
+  padding-left: 12px;
+}
 .pc .nm {
   font-size: 13px;
   font-weight: 600;
@@ -21399,6 +21415,16 @@ function hud() {
       .join(" ");
     d.addEventListener("click", () => portraitTap(i));
     const ex = h.exh ? ` · EXH ${h.exh}` : "";
+    // a camp-task bonus until the next rest (e.g. +1AC), as a small tag in the card's top-left corner
+    const tt = h.task && !h.dead && TASK_TAG[h.task];
+    if (tt) {
+      d.classList.add("hasbn");
+      const T = Object.values(TASKS).find(q => q.id === h.task);
+      d.insertAdjacentHTML(
+        "beforeend",
+        `<span class="bn" title="${esc(T ? `${T.name}: ${T.fx} until the next rest` : tt)}">${tt}</span>`
+      );
+    }
     d.insertAdjacentHTML(
       "beforeend",
       `<div class="nm"${i === 0 && mode === "explore" ? ' style="color:var(--gold)"' : ""}>${esc(h.name)}</div><div class="hb"><i style="width:${p * 100}%;background:${p > 0.5 ? "var(--good)" : p > 0.25 ? "var(--warn)" : "var(--bad)"}"></i></div><div class="hp">${tag}${ex}${cond ? " · " + cond : ""}</div>`
@@ -21651,6 +21677,15 @@ function drawFog(x0, y0, x1, y1, camX, camY) {
       }
     }
 }
+// short tags for camp-task bonuses on the hero cards
+const TASK_TAG = {
+  kit: "+1AC",
+  hone: "+1DMG",
+  study: "+1SPELL",
+  herbs: "+1DC",
+  pray: "+1SAVE",
+  meditate: "+1KI"
+};
 function drawFire(sx, sy, t, k) {
   const fl = ["#ff4a20", "#ff9a30", "#ffe070"];
   for (let i = 0; i < 4; i++) {
@@ -24065,11 +24100,7 @@ function effectsOf(h) {
       label: h.coat.name.toUpperCase(),
       desc: `Your weapon is coated in ${h.coat.name}: extra damage on the next hit.`
     });
-  if (h.task && Object.values(TASKS).find(T => T.id === h.task)) {
-    const T = Object.values(TASKS).find(T => T.id === h.task);
-    if (T.id !== "fletch" && T.id !== "picks")
-      E.push({ icon: "star", label: T.fx.toUpperCase(), desc: `${T.name}: ${T.fx} until the next rest.` });
-  }
+  // (camp-task bonuses like +1 AC show as a small tag on the hero's card instead: see TASK_TAG)
   if (h.insp)
     E.push({ icon: "star", label: "INSPIRED", desc: "Inspired: you'll reroll your next failed d20." });
   if (h.ward)
