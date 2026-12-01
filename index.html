@@ -40549,7 +40549,8 @@ Object.assign(RARE_PLACED, {
     const r = plainRooms()[0];
     const p = r && roomFree(r)[0];
     if (!p) return false;
-    G.objs.push({ type: "oldcamp", x: p.x, y: p.y, deco: true });
+    // (its own object type: "oldcamp" is also the ordinary campsite scenery you walk onto and search)
+    G.objs.push({ type: "diarycamp", x: p.x, y: p.y, deco: true });
     return true;
   },
   // 18. a shaft of sunlight
@@ -40644,12 +40645,12 @@ Object.assign(ITEMS, {
   }
 });
 WEIGHT.bountyproof = 0.5;
-Object.assign(BLOCKERS, { spirit: 1, fallenhero: 1, notice: 1, oldcamp: 1, carving: 1, oldbones: 1 });
+Object.assign(BLOCKERS, { spirit: 1, fallenhero: 1, notice: 1, diarycamp: 1, carving: 1, oldbones: 1 });
 Object.assign(BUMP_NAME, {
   spirit: "A ghost",
   fallenhero: "A fallen adventurer",
   notice: "A notice",
-  oldcamp: "An old campsite",
+  diarycamp: "An old campsite",
   carving: "A wall carving",
   oldbones: "Old bones"
 });
@@ -40741,7 +40742,7 @@ D2_ACT.oldbones = async o => {
   $("tBox").hidden = true;
   hud();
 };
-D2_ACT.oldcamp = async o => {
+D2_ACT.diarycamp = async o => {
   if (o.read) {
     toast("A cold old campfire.");
     return;
@@ -40889,7 +40890,7 @@ Object.assign(D2_DRAW, {
     f("#d8d0c0", 11, 8, 2, 2);
     f("#5a4a6a", 5, 11, 6, 2);
   },
-  oldcamp(f) {
+  diarycamp(f) {
     f("#2a2a2a", 4, 9, 8, 5);
     f("#5a4a3a", 5, 10, 6, 3);
     f("#3a3028", 3, 8, 2, 2);

@@ -40549,7 +40549,8 @@ Object.assign(RARE_PLACED, {
     const r = plainRooms()[0];
     const p = r && roomFree(r)[0];
     if (!p) return false;
-    G.objs.push({ type: "oldcamp", x: p.x, y: p.y, deco: true });
+    // (its own object type: "oldcamp" is also the ordinary campsite scenery you walk onto and search)
+    G.objs.push({ type: "diarycamp", x: p.x, y: p.y, deco: true });
     return true;
   },
   // 18. a shaft of sunlight
@@ -40644,12 +40645,12 @@ Object.assign(ITEMS, {
   }
 });
 WEIGHT.bountyproof = 0.5;
-Object.assign(BLOCKERS, { spirit: 1, fallenhero: 1, notice: 1, oldcamp: 1, carving: 1, oldbones: 1 });
+Object.assign(BLOCKERS, { spirit: 1, fallenhero: 1, notice: 1, diarycamp: 1, carving: 1, oldbones: 1 });
 Object.assign(BUMP_NAME, {
   spirit: "A ghost",
   fallenhero: "A fallen adventurer",
   notice: "A notice",
-  oldcamp: "An old campsite",
+  diarycamp: "An old campsite",
   carving: "A wall carving",
   oldbones: "Old bones"
 });
@@ -40741,7 +40742,7 @@ D2_ACT.oldbones = async o => {
   $("tBox").hidden = true;
   hud();
 };
-D2_ACT.oldcamp = async o => {
+D2_ACT.diarycamp = async o => {
   if (o.read) {
     toast("A cold old campfire.");
     return;
@@ -40889,7 +40890,7 @@ Object.assign(D2_DRAW, {
     f("#d8d0c0", 11, 8, 2, 2);
     f("#5a4a6a", 5, 11, 6, 2);
   },
-  oldcamp(f) {
+  diarycamp(f) {
     f("#2a2a2a", 4, 9, 8, 5);
     f("#5a4a3a", 5, 10, 6, 3);
     f("#3a3028", 3, 8, 2, 2);
@@ -42237,7 +42238,7 @@ function a3Setup() {
     st.id = "a3style";
     st.textContent = `
       .a3view { position: absolute; pointer-events: none; z-index: 0; }
-      .a3bar { position: absolute; right: 2%; top: 15%; display: flex; gap: 4px; z-index: 0; }
+      .a3bar { position: absolute; right: 2%; bottom: 3%; display: flex; gap: 4px; z-index: 0; }
       .a3bar button {
         font-family: var(--pixel); font-size: min(2.6cqw, 12px); padding: 0.6em 0.8em; border-radius: 999px;
         border: 2px solid #143032; background: rgba(10, 24, 26, 0.75); color: var(--cream); cursor: pointer;
@@ -42256,8 +42257,7 @@ function a3Setup() {
   bar.className = "a3bar";
   bar.innerHTML =
     '<button type="button" data-a="l" aria-label="Turn the view left">⟲</button>' +
-    '<button type="button" data-a="r" aria-label="Turn the view right">⟳</button>' +
-    '<button type="button" data-a="t" aria-label="Change the camera tilt">TILT</button>';
+    '<button type="button" data-a="r" aria-label="Turn the view right">⟳</button>';
   oc.insertAdjacentElement("afterend", bar);
   const tag = document.createElement("div");
   tag.className = "a3tag";
@@ -42366,6 +42366,17 @@ const A3_TEXT_FLOOR = { pit: 1, abyss: 1, hellfloor: 1, office: 1, sunbeam: 1 };
     return base(...a);
   };
 }
+// doors: closed ones stand up as wooden blocks in 3D; open, broken or burning ones lie on the floor as pixel art
+{
+  const base = drawDoor;
+  drawDoor = function (o, sx, sy) {
+    if (A3.flat) {
+      if (o.open || o.burnt || o.burn) A3.people.push({ door: o });
+      return;
+    }
+    return base(o, sx, sy);
+  };
+}
 // corpses and found traps lie on the floor as pixel art
 {
   const base = drawCorpse;
@@ -42385,9 +42396,9 @@ const A3_TEXT_FLOOR = { pit: 1, abyss: 1, hellfloor: 1, office: 1, sunbeam: 1 };
 // ---- drawing one person or thing as a pixel picture (both drawing versions use this) ----
 // It goes into whatever picture ctx points at, with its map square at (X0 + 24, 56).
 const a3Of = p =>
-  p.m || p.h || p.o || p.n || p.it || p.gt || p.corpse || p.trap || p.floorObj || p.tc || p.ladder;
+  p.m || p.h || p.o || p.n || p.it || p.gt || p.corpse || p.trap || p.floorObj || p.door || p.tc || p.ladder;
 // lying flat on the floor, rather than standing up facing the camera
-const a3LiesFlat = p => !!(p.corpse || p.trap || p.floorObj);
+const a3LiesFlat = p => !!(p.corpse || p.trap || p.floorObj || p.door);
 function a3DrawThing(p, X0, t) {
   const bob = Math.floor(t / 300) % 2;
   if (p.m) drawMon(p.m, p.m.dx - 24 - X0, p.m.dy - 56, t);
@@ -42396,6 +42407,7 @@ function a3DrawThing(p, X0, t) {
   else if (p.floorObj) drawObj(p.floorObj, X0 + 24, 56, t);
   else if (p.corpse) drawCorpse(p.corpse, p.corpse.x * TS - 24 - X0, p.corpse.y * TS - 56);
   else if (p.trap) drawTrap(p.trap, X0 + 24, 56, t);
+  else if (p.door) drawDoor(p.door, X0 + 24, 56);
   else if (p.it) {
     // an item on the floor, as in the normal game (it bobs a little)
     const it = p.it;
