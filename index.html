@@ -30753,6 +30753,15 @@ const NEW_MONS = {
   }
 };
 const monT = k => NEW_MONS[k] || monByKey(k);
+// what climbs out of a coffin: no ghosts (too strong), just bones and ghouls, tougher the deeper you go
+const CRYPT_UNDEAD = ["skeleton", "ghoul", "bonearcher", "skelguard"];
+function cryptUndead(f) {
+  if (f <= 1) return "skeleton";
+  if (f === 2) return pick(["skeleton", "skeleton", "ghoul"]);
+  return pick(["skeleton", "ghoul", "bonearcher", "skelguard"]);
+}
+// coffins from older saves that still hold a ghost get something else instead
+const coffinKey = o => (o.inside === "ghost" ? (o.inside = cryptUndead(G.floor)) : o.inside);
 effect("tentacleGrab", "Tentacles grab and hold whoever they hit", {
   onHit: async c => {
     if (c.a && c.a.key === "tentacle" && c.t && c.t.side === "h" && !c.t.st.restrained && !c.t.down) {
@@ -31027,7 +31036,7 @@ function fillHidden(kind, r, tiles, door) {
             : q < 0.65 && f >= 3
               ? "vampire"
               : q < 0.8
-                ? "ghost"
+                ? cryptUndead(f)
                 : "empty";
       deco("coffin", { inside });
     }
@@ -31251,7 +31260,7 @@ D2_ACT.coffin = async o => {
       true
     );
   else {
-    const key = o.inside;
+    const key = coffinKey(o);
     const p = nearFree(o.x, o.y);
     if (!p) {
       await say("Bones, nothing more.", 900, true);
@@ -31270,9 +31279,13 @@ D2_ACT.coffin = async o => {
     await say(
       key === "vampire"
         ? "A pale hand shoots out of the coffin. A VAMPIRE SPAWN rises, eyes burning red and fangs bared!"
-        : key === "ghost"
-          ? "A cold mist pours out of the coffin and gathers into a shrieking GHOST!"
-          : "Bones rattle and a SKELETON sits up, then climbs out!",
+        : key === "ghoul"
+          ? "Claws scrape the inside of the lid. A grey, starving GHOUL drags itself out, jaws snapping!"
+          : key === "bonearcher"
+            ? "Bones rattle and a BONE ARCHER sits up, already nocking an arrow!"
+            : key === "skelguard"
+              ? "A SKELETON GUARD climbs out in rusted armour, sword and shield still in its grip!"
+              : "Bones rattle and a SKELETON sits up, then climbs out!",
       1500,
       true
     );
@@ -39474,7 +39487,7 @@ Object.assign(FURNISH, {
             : q < 0.62 && f >= 3
               ? "vampire"
               : q < 0.72
-                ? "ghost"
+                ? cryptUndead(f)
                 : "empty";
       add("coffin", p.x, p.y, { inside, crypt: r.cx * 1000 + r.cy });
     }
@@ -39717,14 +39730,14 @@ async function wakeCrypt() {
       o.crypt &&
       !o.opened &&
       !o.gone &&
-      ["skeleton", "ghost", "vampire"].includes(o.inside)
+      (CRYPT_UNDEAD.includes(o.inside) || ["ghost", "vampire"].includes(o.inside))
   );
   const hot = new Set(coffins.filter(o => near.some(u => cheb(u, o) <= 7)).map(o => o.crypt)); // one coffin stirs, the whole crypt wakes
   const woke = [];
   for (const o of coffins) {
     if (!hot.has(o.crypt)) continue;
     const p = nearFree(o.x, o.y);
-    const t = monT(o.inside);
+    const t = monT(coffinKey(o));
     if (!p || !t) continue;
     o.opened = true;
     const m = mkMon(t, p.x, p.y);
