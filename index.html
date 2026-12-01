@@ -18567,7 +18567,7 @@ const SHIELD_USERS = ["fighter", "cleric"];
 let hasShield = u =>
   u.side === "h"
     ? SHIELD_USERS.includes(u.id) && !u.wild && !u.shieldBroken && !twoHandedMain(u)
-    : !!(u.tr && u.tr.shield) && !u.shieldBroken;
+    : !!(u.shieldCarried || (u.tr && u.tr.shield)) && !u.shieldBroken;
 ITEMS.shield = {
   name: "Shield",
   kind: "keep",
@@ -18577,8 +18577,28 @@ ITEMS.shield = {
   desc: "A sturdy wooden shield. A fighter or cleric whose shield broke can strap this one on (you can only carry one spare)."
 };
 WEIGHT.shield = 3;
-// orcs carry shields; goblins and kobolds don't use them
+// orcs carry shields
 for (const k of ["orc"]) if (MTRAITS[k]) MTRAITS[k].shield = true;
+// goblins and kobolds only sometimes carry one: [chance, does the listed AC already include a shield?]
+// With a shield they get +2 AC; they never sunder it (only people do, see humanLike).
+const SOMETIMES_SHIELD = { goblin: [0.4, true], goblinboss: [0.5, true], kobold: [0.2, false] };
+{
+  const base = mkMon;
+  mkMon = function (t, x, y, boss) {
+    const m = base(t, x, y, boss);
+    const ss = SOMETIMES_SHIELD[m.key];
+    if (ss) {
+      // decided from the square and the dungeon seed, so it doesn't change the run's other random rolls
+      const v =
+        Math.sin(x * 928.37 + y * 412.11 + (G ? (G.floor || 0) * 77.7 + (G.seed || 0) * 0.013 : 0)) *
+        43758.5453;
+      m.shieldCarried = v - Math.floor(v) < ss[0];
+      if (ss[1] && !m.shieldCarried) m.ac -= 2;
+      if (!ss[1] && m.shieldCarried) m.ac += 2;
+    }
+    return m;
+  };
+}
 // only people (humans, elves, dwarves and the like) are trained to sunder a shield
 const humanLike = m =>
   !!(m.rival || m.bandit || /bandit|cultist|thug|guard|human|elf|dwarf|tiefling/.test(m.key || ""));
@@ -37177,12 +37197,45 @@ function shieldBlock(h, id) {
   if (h.wild) return "not in animal form";
   return null;
 }
+// a weapon that needs both hands: two-handed ones (greatsword, longbow...) and bows and crossbows
+const needsBothHands = w => !!w && (!!w.two || (!w.melee && !w.spell && !w.thrown && !w.save));
 function shieldHandFree(u) {
   if (u.wild) return false;
   if (twoHandedMain(u)) return false;
+  // in a fight, attacking with a two-handed weapon (say, the bow in your other slot) stows the shield
+  // until you attack with a one-handed weapon again
+  if (C && u.shieldAway && u.shieldAway === C.t0) return false;
   const w = weaponOf(u, "main");
   return !(w && (w.two || (!w.melee && !w.spell && !w.thrown)));
 }
+effect(
+  "shieldStow",
+  "Attacking with a two-handed weapon stows your shield; a one-handed one readies it again",
+  {
+    beforeRoll: async c => {
+      const a = c.a,
+        w = c.w;
+      if (!C || !a || a.side !== "h" || !w || !shieldOf(a) || a.wild) return;
+      C.t0 = C.t0 || Date.now();
+      if (needsBothHands(w)) {
+        if (a.shieldAway !== C.t0) {
+          a.shieldAway = C.t0;
+          delete a.st.raised;
+          delete a.st.sunder;
+          float(a, "SHIELD STOWED", "#c0c8d0");
+          log(
+            `${esc(a.name)} slings the shield to use the ${esc(w.name)} with both hands (AC ${acOf(a)}).`,
+            "miss"
+          );
+        }
+      } else if (a.shieldAway === C.t0 && (w.melee || w.thrown)) {
+        a.shieldAway = 0;
+        float(a, "SHIELD READY", "#c0c8d0");
+        log(`${esc(a.name)} takes up the shield again (AC ${acOf(a)}).`, "miss");
+      }
+    }
+  }
+);
 function equipShield(h, id) {
   const why = shieldBlock(h, id);
   if (why) return `Can't: ${why}.`;
@@ -37205,7 +37258,9 @@ function strapShield(h) {
   if (G.bag.shield > 0) equipShield(h, "shield");
 }
 hasShield = u =>
-  u.side === "h" ? !!shieldOf(u) && !u.wild && shieldHandFree(u) : !!(u.tr && u.tr.shield) && !u.shieldBroken;
+  u.side === "h"
+    ? !!shieldOf(u) && !u.wild && shieldHandFree(u)
+    : !!(u.shieldCarried || (u.tr && u.tr.shield)) && !u.shieldBroken;
 // an untrained shield counts like untrained armour
 {
   const base = armourNonProf;

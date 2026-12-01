@@ -18567,7 +18567,7 @@ const SHIELD_USERS = ["fighter", "cleric"];
 let hasShield = u =>
   u.side === "h"
     ? SHIELD_USERS.includes(u.id) && !u.wild && !u.shieldBroken && !twoHandedMain(u)
-    : !!(u.tr && u.tr.shield) && !u.shieldBroken;
+    : !!(u.shieldCarried || (u.tr && u.tr.shield)) && !u.shieldBroken;
 ITEMS.shield = {
   name: "Shield",
   kind: "keep",
@@ -18577,8 +18577,28 @@ ITEMS.shield = {
   desc: "A sturdy wooden shield. A fighter or cleric whose shield broke can strap this one on (you can only carry one spare)."
 };
 WEIGHT.shield = 3;
-// orcs carry shields; goblins and kobolds don't use them
+// orcs carry shields
 for (const k of ["orc"]) if (MTRAITS[k]) MTRAITS[k].shield = true;
+// goblins and kobolds only sometimes carry one: [chance, does the listed AC already include a shield?]
+// With a shield they get +2 AC; they never sunder it (only people do, see humanLike).
+const SOMETIMES_SHIELD = { goblin: [0.4, true], goblinboss: [0.5, true], kobold: [0.2, false] };
+{
+  const base = mkMon;
+  mkMon = function (t, x, y, boss) {
+    const m = base(t, x, y, boss);
+    const ss = SOMETIMES_SHIELD[m.key];
+    if (ss) {
+      // decided from the square and the dungeon seed, so it doesn't change the run's other random rolls
+      const v =
+        Math.sin(x * 928.37 + y * 412.11 + (G ? (G.floor || 0) * 77.7 + (G.seed || 0) * 0.013 : 0)) *
+        43758.5453;
+      m.shieldCarried = v - Math.floor(v) < ss[0];
+      if (ss[1] && !m.shieldCarried) m.ac -= 2;
+      if (!ss[1] && m.shieldCarried) m.ac += 2;
+    }
+    return m;
+  };
+}
 // only people (humans, elves, dwarves and the like) are trained to sunder a shield
 const humanLike = m =>
   !!(m.rival || m.bandit || /bandit|cultist|thug|guard|human|elf|dwarf|tiefling/.test(m.key || ""));
@@ -37177,12 +37197,45 @@ function shieldBlock(h, id) {
   if (h.wild) return "not in animal form";
   return null;
 }
+// a weapon that needs both hands: two-handed ones (greatsword, longbow...) and bows and crossbows
+const needsBothHands = w => !!w && (!!w.two || (!w.melee && !w.spell && !w.thrown && !w.save));
 function shieldHandFree(u) {
   if (u.wild) return false;
   if (twoHandedMain(u)) return false;
+  // in a fight, attacking with a two-handed weapon (say, the bow in your other slot) stows the shield
+  // until you attack with a one-handed weapon again
+  if (C && u.shieldAway && u.shieldAway === C.t0) return false;
   const w = weaponOf(u, "main");
   return !(w && (w.two || (!w.melee && !w.spell && !w.thrown)));
 }
+effect(
+  "shieldStow",
+  "Attacking with a two-handed weapon stows your shield; a one-handed one readies it again",
+  {
+    beforeRoll: async c => {
+      const a = c.a,
+        w = c.w;
+      if (!C || !a || a.side !== "h" || !w || !shieldOf(a) || a.wild) return;
+      C.t0 = C.t0 || Date.now();
+      if (needsBothHands(w)) {
+        if (a.shieldAway !== C.t0) {
+          a.shieldAway = C.t0;
+          delete a.st.raised;
+          delete a.st.sunder;
+          float(a, "SHIELD STOWED", "#c0c8d0");
+          log(
+            `${esc(a.name)} slings the shield to use the ${esc(w.name)} with both hands (AC ${acOf(a)}).`,
+            "miss"
+          );
+        }
+      } else if (a.shieldAway === C.t0 && (w.melee || w.thrown)) {
+        a.shieldAway = 0;
+        float(a, "SHIELD READY", "#c0c8d0");
+        log(`${esc(a.name)} takes up the shield again (AC ${acOf(a)}).`, "miss");
+      }
+    }
+  }
+);
 function equipShield(h, id) {
   const why = shieldBlock(h, id);
   if (why) return `Can't: ${why}.`;
@@ -37205,7 +37258,9 @@ function strapShield(h) {
   if (G.bag.shield > 0) equipShield(h, "shield");
 }
 hasShield = u =>
-  u.side === "h" ? !!shieldOf(u) && !u.wild && shieldHandFree(u) : !!(u.tr && u.tr.shield) && !u.shieldBroken;
+  u.side === "h"
+    ? !!shieldOf(u) && !u.wild && shieldHandFree(u)
+    : !!(u.shieldCarried || (u.tr && u.tr.shield)) && !u.shieldBroken;
 // an untrained shield counts like untrained armour
 {
   const base = armourNonProf;
@@ -42422,6 +42477,26 @@ const a3hash = (x, y) => {
   return s - Math.floor(s);
 };
 const a3fr = v => v - Math.floor(v);
+// effects that stand upright (text, dice...), and the map square each one belongs to
+const A3_UPRIGHT_FX = {
+  float: q => [q.x, q.y],
+  dice: q => [q.x, q.y],
+  pillar: q => [q.x, q.y],
+  heal: q => (q.u ? [q.u.dx / TS, q.u.dy / TS] : null)
+};
+A3.upPool = [];
+A3.upFx = [];
+// draw the upright effects onto a 2D picture: each small picture keeps its pixels square and upright, placed
+// where its map square appears on screen (proj gives screen pixels; P is screen pixels per game pixel)
+function a3DrawUprightFx(o2d, proj, P) {
+  for (const e of A3.upFx) {
+    const [X, Y] = proj(e.x, e.y, 0);
+    o2d.setTransform(P, 0, 0, P, Math.round(X - 64 * P), Math.round(Y - 52 * P));
+    o2d.imageSmoothingEnabled = false;
+    o2d.drawImage(e.c, 0, 0);
+  }
+  o2d.setTransform(1, 0, 0, 1, 0, 0);
+}
 const A3_FLOOR = [".", ".", ",", "'", "`", ":", " ", ";", ".", " ", " ", "."];
 const A3_BRIGHT = ["*", "+", "o", "%"];
 
@@ -42670,15 +42745,44 @@ function a3TileColours() {
       ctx = a3fxctx;
       ctx.imageSmoothingEnabled = false;
       SW = SH = size;
+      const all = fx.slice();
       try {
         if (A3.markArgs) drawCombatMarkers(...A3.markArgs);
-        if (A3.fxArgs) drawFx(...A3.fxArgs);
+        if (A3.fxArgs) {
+          // effects on the ground (rings, blasts, shots...) are laid on the floor; numbers, dice and the like
+          // are each drawn on their own small picture and stand upright, whichever way the camera faces
+          const tt = A3.fxArgs[0];
+          fx.length = 0;
+          fx.push(...all.filter(q => !A3_UPRIGHT_FX[q.type]));
+          drawFx(...A3.fxArgs);
+          A3.upFx = [];
+          let k = 0;
+          for (const q of all) {
+            if (!A3_UPRIGHT_FX[q.type] || tt - q.t > 2200) continue;
+            const an = A3_UPRIGHT_FX[q.type](q);
+            if (!an) continue;
+            const c = A3.upPool[k] || (A3.upPool[k] = document.createElement("canvas"));
+            k++;
+            c.width = 128;
+            c.height = 72;
+            ctx = c.getContext("2d");
+            ctx.imageSmoothingEnabled = false;
+            fx.length = 0;
+            fx.push(q);
+            drawFx(tt, an[0] * TS + 8 - 64, an[1] * TS - 44);
+            A3.upFx.push({ c, x: an[0] + 0.5, y: an[1] + 0.5 });
+          }
+        }
       } finally {
+        // put the effects list back (without the ones that have finished)
+        const now0 = A3.fxArgs ? A3.fxArgs[0] : 0;
+        fx.length = 0;
+        fx.push(...all.filter(q => !A3.fxArgs || now0 - q.t <= 2200));
         ctx = sv.ctx;
         SW = sv.SW;
         SH = sv.SH;
       }
-    }
+    } else A3.upFx = [];
     PT.push(performance.now());
     a3TileColours();
     const tileCol = A3.tileCol;
@@ -43309,6 +43413,7 @@ function a3TileColours() {
       o.drawImage(A3.fxc, 0, 0);
       o.restore();
     }
+    a3DrawUprightFx(o, proj, P);
   };
 }
 
@@ -44112,6 +44217,7 @@ function a3RenderGL(F) {
         fo.setTransform(a, b, c2, d, e, f2);
         fo.imageSmoothingEnabled = false;
         fo.drawImage(A3.fxc, 0, 0);
+        a3DrawUprightFx(fo, proj, P);
       }
     }
     void size;
