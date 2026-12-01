@@ -754,8 +754,11 @@ input.err {
   border-color: #a07a20;
 }
 #menuClose,
-#shopClose {
+#shopParty {
   margin-left: auto;
+}
+#shopParty {
+  margin-right: 6px;
 }
 .sheet {
   background: var(--shell);
@@ -2162,7 +2165,7 @@ button.gtile {
   </div>
 
   <div class="ov" id="ovShop" hidden>
-    <div class="tabs"><h2 style="margin:0;flex:1">Wandering Merchant</h2><button class="chip" id="shopClose" type="button">CLOSE</button></div>
+    <div class="tabs"><h2 style="margin:0;flex:1">Wandering Merchant</h2><button class="chip" id="shopParty" type="button">PARTY</button><button class="chip" id="shopClose" type="button">CLOSE</button></div>
     <div id="shopBody"></div>
   </div>
 
@@ -22655,9 +22658,23 @@ function openMenu(tab, tries, hero) {
   renderMenu();
   show("ovMenu");
 }
+let shopPeek = false; // the menu was opened from a shop's PARTY button
+function backToShop() {
+  shopPeek = false;
+  $("tab-rest").hidden = false;
+  show("ovShop");
+  if (typeof lshop !== "undefined" && lshop) renderLadderShop();
+  else if (shopObj) renderShop();
+}
 function closeMenu() {
+  if (shopPeek) return backToShop();
   show(null);
 }
+// if something used from the menu closes it or asks a question, come back to the shop once it's done
+setInterval(() => {
+  if (!shopPeek || !$("ovMenu").hidden || choosing || !$("tBox").hidden) return;
+  backToShop();
+}, 250);
 function renderMenu() {
   const el = $("menuBody");
   ["party", "bag", "notes", "rest"].forEach(t => $("tab-" + t).classList.toggle("on", menuTab === t));
@@ -36936,6 +36953,38 @@ function renderLadderShop() {
       el.appendChild(box);
     }
   });
+  // appraisal: the trader tells you exactly what an unidentified item is
+  {
+    const unk = [];
+    const addU = id => ITEMS[id] && ITEMS[id].unk && !isKnown(id) && !unk.includes(id) && unk.push(id);
+    for (const id of Object.keys(G.bag)) if (G.bag[id] > 0) addU(id);
+    for (const h of G.party) if (!h.dead) for (const id of h.gear || []) addU(id);
+    P(
+      `<h3>APPRAISAL</h3><p class="help">The trader examines an unidentified item and tells you exactly what it is.</p>`
+    );
+    if (!unk.length) P("<p class='help'>Nothing unidentified to appraise.</p>");
+    const fee = appraiseFee();
+    for (const id of unk) {
+      const worn = G.party.find(h => !h.dead && (h.gear || []).includes(id));
+      row(
+        id,
+        itemName(id) + (worn ? ` (worn by ${worn.nick || worn.name})` : ""),
+        "Unidentified.",
+        "APPRAISE",
+        fee,
+        () => {
+          if (G.gold < fee) return;
+          G.gold -= fee;
+          G.known.add(id);
+          lshop.msg = `The trader turns it over in their hands: "That's ${aN(ITEMS[id].name)}." ${ITEMS[id].desc || ""}`;
+          log(`Appraised: ${esc(ITEMS[id].name)}.`, "magic");
+          renderLadderShop();
+          hud();
+        },
+        G.gold < fee
+      );
+    }
+  }
   P(`<h3>SELL</h3><p class="help">The trader pays a little under what things are worth.</p>`);
   const ids = Object.keys(G.bag).filter(
     id => G.bag[id] > 0 && itemValue(id) > 0 && ITEMS[id].kind !== "quest" && id !== "key"
@@ -36971,6 +37020,7 @@ function renderLadderShop() {
   el.appendChild(lv);
   el.scrollTop = lshop.confirm ? 0 : el.scrollTop;
 }
+const appraiseFee = () => 15 + 5 * G.floor;
 function hireHero(i, out) {
   const o = lshop.hires[i];
   if (G.gold < o.price) return;
@@ -42332,8 +42382,7 @@ function tileFromEvent(e) {
       wy < u.y * TS + TS - e2
     );
   };
-  for (const head of [false, true])
-    for (const u of units) if (box(u, head)) return { x: u.x, y: u.y };
+  for (const head of [false, true]) for (const u of units) if (box(u, head)) return { x: u.x, y: u.y };
   return { x: Math.floor(wx / TS), y: Math.floor(wy / TS) };
 }
 cv.addEventListener("pointerdown", e => {
@@ -42511,6 +42560,16 @@ $("btnSave").addEventListener("click", () => {
   })
 );
 $("menuClose").addEventListener("click", closeMenu);
+// PARTY at a shop: look at the character sheets (and bag) without leaving, then come back
+$("shopParty").addEventListener("click", () => {
+  if (!G) return;
+  shopPeek = true;
+  $("tab-rest").hidden = true;
+  menuTab = menuTab === "bag" ? "bag" : "party";
+  menuHero = null;
+  renderMenu();
+  show("ovMenu");
+});
 $("shopClose").addEventListener("click", () => {
   show(null);
   hud();
