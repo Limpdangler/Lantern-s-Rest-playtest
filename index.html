@@ -21448,9 +21448,7 @@ function draw(t, dt) {
     camX += ri(-2, 2);
     camY += ri(-2, 2);
   }
-  ctx.fillStyle = "#080706";
-  ctx.fillRect(0, 0, SW, SH);
-  ctx.drawImage(G.terr, camX, camY, SW, SH, 0, 0, SW, SH);
+  drawGroundBase(camX, camY);
   const x0 = Math.floor(camX / TS),
     y0 = Math.floor(camY / TS),
     x1 = x0 + Math.ceil(SW / TS) + 1,
@@ -21473,24 +21471,7 @@ function draw(t, dt) {
     if (G.explored[l.y][l.x]) drawGroundTorch(l.x * TS - camX, l.y * TS - camY, t);
   for (const tr of G.traps)
     if (tr.found && !tr.done && G.explored[tr.y][tr.x]) drawTrap(tr, tr.x * TS - camX, tr.y * TS - camY, t);
-  // fog & darkness
-  for (let y = y0; y <= y1; y++)
-    for (let x = x0; x <= x1; x++) {
-      if (!inB(x, y)) continue;
-      const sx = x * TS - camX,
-        sy = y * TS - camY;
-      if (G.demo) continue;
-      if (!G.explored[y][x]) {
-        ctx.fillStyle = "#080706";
-        ctx.fillRect(sx, sy, 16, 16);
-      } else if (!seen(x, y)) {
-        ctx.fillStyle = "rgba(8,7,12,.66)";
-        ctx.fillRect(sx, sy, 16, 16);
-      } else if (!litAt(x, y)) {
-        ctx.fillStyle = "rgba(6,6,14,.4)";
-        ctx.fillRect(sx, sy, 16, 16);
-      }
-    }
+  drawFog(x0, y0, x1, y1, camX, camY);
   drawCombatGround(t, camX, camY);
   if (!G.demo) drawClassOverlays(camX, camY, t);
   // items
@@ -21544,6 +21525,32 @@ function draw(t, dt) {
   }
   drawCombatMarkers(t, camX, camY);
   drawFx(t, camX, camY);
+}
+// the painted map under everything
+function drawGroundBase(camX, camY) {
+  ctx.fillStyle = "#080706";
+  ctx.fillRect(0, 0, SW, SH);
+  ctx.drawImage(G.terr, camX, camY, SW, SH, 0, 0, SW, SH);
+}
+// fog & darkness: unexplored squares are black, remembered ones dim, unlit ones darker
+function drawFog(x0, y0, x1, y1, camX, camY) {
+  for (let y = y0; y <= y1; y++)
+    for (let x = x0; x <= x1; x++) {
+      if (!inB(x, y)) continue;
+      const sx = x * TS - camX,
+        sy = y * TS - camY;
+      if (G.demo) continue;
+      if (!G.explored[y][x]) {
+        ctx.fillStyle = "#080706";
+        ctx.fillRect(sx, sy, 16, 16);
+      } else if (!seen(x, y)) {
+        ctx.fillStyle = "rgba(8,7,12,.66)";
+        ctx.fillRect(sx, sy, 16, 16);
+      } else if (!litAt(x, y)) {
+        ctx.fillStyle = "rgba(6,6,14,.4)";
+        ctx.fillRect(sx, sy, 16, 16);
+      }
+    }
 }
 function drawFire(sx, sy, t, k) {
   const fl = ["#ff4a20", "#ff9a30", "#ffe070"];

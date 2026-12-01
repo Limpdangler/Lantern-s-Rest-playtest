@@ -21448,9 +21448,7 @@ function draw(t, dt) {
     camX += ri(-2, 2);
     camY += ri(-2, 2);
   }
-  ctx.fillStyle = "#080706";
-  ctx.fillRect(0, 0, SW, SH);
-  ctx.drawImage(G.terr, camX, camY, SW, SH, 0, 0, SW, SH);
+  drawGroundBase(camX, camY);
   const x0 = Math.floor(camX / TS),
     y0 = Math.floor(camY / TS),
     x1 = x0 + Math.ceil(SW / TS) + 1,
@@ -21473,24 +21471,7 @@ function draw(t, dt) {
     if (G.explored[l.y][l.x]) drawGroundTorch(l.x * TS - camX, l.y * TS - camY, t);
   for (const tr of G.traps)
     if (tr.found && !tr.done && G.explored[tr.y][tr.x]) drawTrap(tr, tr.x * TS - camX, tr.y * TS - camY, t);
-  // fog & darkness
-  for (let y = y0; y <= y1; y++)
-    for (let x = x0; x <= x1; x++) {
-      if (!inB(x, y)) continue;
-      const sx = x * TS - camX,
-        sy = y * TS - camY;
-      if (G.demo) continue;
-      if (!G.explored[y][x]) {
-        ctx.fillStyle = "#080706";
-        ctx.fillRect(sx, sy, 16, 16);
-      } else if (!seen(x, y)) {
-        ctx.fillStyle = "rgba(8,7,12,.66)";
-        ctx.fillRect(sx, sy, 16, 16);
-      } else if (!litAt(x, y)) {
-        ctx.fillStyle = "rgba(6,6,14,.4)";
-        ctx.fillRect(sx, sy, 16, 16);
-      }
-    }
+  drawFog(x0, y0, x1, y1, camX, camY);
   drawCombatGround(t, camX, camY);
   if (!G.demo) drawClassOverlays(camX, camY, t);
   // items
@@ -21544,6 +21525,32 @@ function draw(t, dt) {
   }
   drawCombatMarkers(t, camX, camY);
   drawFx(t, camX, camY);
+}
+// the painted map under everything
+function drawGroundBase(camX, camY) {
+  ctx.fillStyle = "#080706";
+  ctx.fillRect(0, 0, SW, SH);
+  ctx.drawImage(G.terr, camX, camY, SW, SH, 0, 0, SW, SH);
+}
+// fog & darkness: unexplored squares are black, remembered ones dim, unlit ones darker
+function drawFog(x0, y0, x1, y1, camX, camY) {
+  for (let y = y0; y <= y1; y++)
+    for (let x = x0; x <= x1; x++) {
+      if (!inB(x, y)) continue;
+      const sx = x * TS - camX,
+        sy = y * TS - camY;
+      if (G.demo) continue;
+      if (!G.explored[y][x]) {
+        ctx.fillStyle = "#080706";
+        ctx.fillRect(sx, sy, 16, 16);
+      } else if (!seen(x, y)) {
+        ctx.fillStyle = "rgba(8,7,12,.66)";
+        ctx.fillRect(sx, sy, 16, 16);
+      } else if (!litAt(x, y)) {
+        ctx.fillStyle = "rgba(6,6,14,.4)";
+        ctx.fillRect(sx, sy, 16, 16);
+      }
+    }
 }
 function drawFire(sx, sy, t, k) {
   const fl = ["#ff4a20", "#ff9a30", "#ffe070"];
@@ -42027,14 +42034,18 @@ cv.addEventListener("contextrestored", () => {
 setInterval(healScreen, 2500);
 
 // ---------- 3D ASCII view: ONLY in the "3D ASCII test" build (docs/ascii/), never in the normal game ----------
-// How it works:
-//  1. The normal 2D picture is still drawn every frame, but into a hidden canvas, and without the people in it.
-//  2. Every text cell on screen "looks" into a 3D version of the map: walls and closed doors stand up, raised
-//     ground is raised, and everything takes its colour from the hidden 2D picture. So fog, light, water,
-//     fire, items, combat highlights and so on all carry over without being redrawn by hand.
-//  3. Heroes, monsters, people and standing objects are drawn upright as pixel-art cut-outs, using the normal
-//     drawing code (so health bars, status icons and so on come along too). Walls in front still hide them.
-//  4. Floating numbers and effects are drawn on a see-through layer laid over the floor.
+// How it works, each frame:
+//  1. The small things the normal game draws on the floor (items, fire, corpses, combat highlights, traps, rugs...)
+//     are drawn into a hidden see-through canvas. The painted map and the fog are NOT drawn there: the map's
+//     colours come from a saved copy that is only refreshed when the map is repainted.
+//  2. Every text cell on screen "looks" into a 3D version of the map: walls and closed doors stand up, and
+//     raised ground is raised. Floors and walls get their own stone, brick and water patterns in the map's colours.
+//  3. Real light: the lantern, wall torches, dropped torches and fires light the room, and walls cast shadows.
+//     Remembered places are dim; unexplored places are black.
+//  4. Heroes, monsters, people and standing objects are drawn upright as pixel-art cut-outs with the normal
+//     drawing code (so health bars and status icons come along). Walls in front still hide them.
+//  5. All of it is written into ONE picture and put on screen in one go, which is what keeps it fast.
+//     Floating numbers and effects are then laid over the floor.
 // Taps on the screen are turned back into map squares, and the D-pad turns with the camera.
 
 const A3 = {
@@ -42048,28 +42059,37 @@ const A3 = {
   fc: document.createElement("canvas"),
   fxc: document.createElement("canvas"),
   bc: document.createElement("canvas"),
+  gc: document.createElement("canvas"),
   oc: null,
   ox: null,
-  buf: [],
-  tap: [],
   cols: 0,
   rows: 0,
   cw: 0,
   ch: 0,
   cx: null,
-  cy: null
+  cy: null,
+  terrVer: 0,
+  terrSeen: -1,
+  glyphs: new Map(),
+  flick: [],
+  flickT: 0,
+  q: 1,
+  ms: 0
 };
 const A3_TILTS = [34, 48, 68];
 const A3_WALL = 1.6,
-  A3_DOOR = 1.1,
+  A3_DOOR = 1.2,
   A3_STUB = 0.16,
   A3_LEDGE = 0.22,
   A3_COLS_PER_TILE = 10;
+const A3_FONT =
+  'ui-monospace, "SFMono-Regular", Menlo, Consolas, "Roboto Mono", "Droid Sans Mono", monospace';
 A3.bc.width = 64;
 A3.bc.height = 80;
 const a3fctx = A3.fc.getContext("2d", { willReadFrequently: true }),
   a3fxctx = A3.fxc.getContext("2d"),
-  a3bctx = A3.bc.getContext("2d", { willReadFrequently: true });
+  a3bctx = A3.bc.getContext("2d", { willReadFrequently: true }),
+  a3gctx = A3.gc.getContext("2d", { willReadFrequently: true });
 
 function a3Setup() {
   if (A3.oc && A3.oc.isConnected) return;
@@ -42148,8 +42168,31 @@ function a3Dir(dx, dy) {
     return base(dx, dy, fn);
   };
 }
+// the map's colours are read again only when the map is repainted
+{
+  const base = buildTerrain;
+  buildTerrain = function (...a) {
+    const r = base.apply(this, a);
+    A3.terrVer++;
+    return r;
+  };
+}
 
-// people and standing things are collected (not drawn) while the hidden 2D picture is made
+// while the hidden floor picture is made: no painted map, no fog, and people are collected instead of drawn
+{
+  const base = drawGroundBase;
+  drawGroundBase = function (camX, camY) {
+    if (A3.flat) return;
+    return base(camX, camY);
+  };
+}
+{
+  const base = drawFog;
+  drawFog = function (...a) {
+    if (A3.flat) return;
+    return base(...a);
+  };
+}
 {
   const base = drawMon;
   drawMon = function (m, camX, camY, t) {
@@ -42170,6 +42213,14 @@ const a3Flat = o => o.deco && (!BLOCKERS[o.type] || o.type === "pit" || o.type =
   drawObj = function (o, sx, sy, t) {
     if (A3.flat && !a3Flat(o)) return void A3.people.push({ o });
     return base(o, sx, sy, t);
+  };
+}
+// wall torches get a 3D flame instead (see below)
+{
+  const base = drawSconce;
+  drawSconce = function (...a) {
+    if (A3.flat) return;
+    return base(...a);
   };
 }
 // floating numbers and effects go on their own see-through layer
@@ -42198,10 +42249,10 @@ const a3Flat = o => o.deco && (!BLOCKERS[o.type] || o.type === "pit" || o.type =
       j = Math.floor((e.clientY - r.top) / A3.ch);
     if (i < 0 || j < 0 || i >= A3.cols || j >= A3.rows) return base(e);
     const k = j * A3.cols + i;
-    const p = A3.tap[k];
-    if (p) return { x: p[0], y: p[1] };
-    const c = A3.buf[k];
-    if (c && c.tx !== undefined) return { x: c.tx, y: c.ty };
+    const p = A3.cTap[k];
+    if (p >= 0) return { x: p % G.W, y: (p / G.W) | 0 };
+    const c = A3.cTile[k];
+    if (c >= 0) return { x: c % G.W, y: (c / G.W) | 0 };
     return { x: -1, y: -1 };
   };
 }
@@ -42211,11 +42262,86 @@ const a3hash = (x, y) => {
   return s - Math.floor(s);
 };
 const a3fr = v => v - Math.floor(v);
-const a3c = v => (v < 0 ? 0 : v > 255 ? 255 : v | 0);
-const a3rgb = (r, g, b, k, add) => `rgb(${a3c(r * k + add)},${a3c(g * k + add)},${a3c(b * k + add)})`;
-const A3_FLOOR = [".", ".", ",", "'", "`", ":", " ", ";", ".", " "];
+const A3_FLOOR = [".", ".", ",", "'", "`", ":", " ", ";", ".", " ", " ", "."];
 const A3_BRIGHT = ["*", "+", "o", "%"];
-const A3_VOID = "#080706";
+
+// each text character as a small see-through stamp, made once per cell size
+function a3Glyph(c, cwD, chD) {
+  let m = A3.glyphs.get(c);
+  if (m !== undefined) return m;
+  const g = A3.gc;
+  if (g.width !== cwD || g.height !== chD) {
+    g.width = cwD;
+    g.height = chD;
+  }
+  a3gctx.clearRect(0, 0, cwD, chD);
+  a3gctx.fillStyle = "#fff";
+  a3gctx.font = `bold ${Math.round(chD * 0.92)}px ${A3_FONT}`;
+  a3gctx.textAlign = "center";
+  a3gctx.textBaseline = "middle";
+  a3gctx.fillText(c, cwD / 2, chD / 2 + 0.5);
+  const d = a3gctx.getImageData(0, 0, cwD, chD).data;
+  m = new Uint8Array(cwD * chD);
+  let any = false;
+  for (let i = 0; i < m.length; i++) {
+    m[i] = d[i * 4 + 3];
+    if (m[i]) any = true;
+  }
+  if (!any) m = null;
+  else {
+    // keep just the drawn pixels: where they are in the cell, and how solid
+    const at = [],
+      al = [];
+    for (let y = 0; y < chD; y++)
+      for (let x = 0; x < cwD; x++) {
+        const a = m[y * cwD + x];
+        if (a) {
+          at.push(y * 65536 + x);
+          al.push(a);
+        }
+      }
+    m = { at: Int32Array.from(at), al: Uint8Array.from(al) };
+  }
+  A3.glyphs.set(c, m);
+  return m;
+}
+
+// the average colour of every map square, read from the painted map
+function a3TileColours() {
+  if (
+    A3.terrSeen === A3.terrVer &&
+    A3.terrRef === G.terr &&
+    A3.tileCol &&
+    A3.tileCol.length === G.W * G.H * 3
+  )
+    return;
+  const c = G.terr,
+    w = c.width;
+  const d = c.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, w, c.height).data;
+  const tc = new Float32Array(G.W * G.H * 3);
+  for (let ty = 0; ty < G.H; ty++)
+    for (let tx = 0; tx < G.W; tx++) {
+      let r = 0,
+        g = 0,
+        b = 0,
+        n = 0;
+      for (let y = 1; y < TS; y += 2)
+        for (let x = 1; x < TS; x += 2) {
+          const i = ((ty * TS + y) * w + tx * TS + x) * 4;
+          r += d[i];
+          g += d[i + 1];
+          b += d[i + 2];
+          n++;
+        }
+      const k = (ty * G.W + tx) * 3;
+      tc[k] = r / n;
+      tc[k + 1] = g / n;
+      tc[k + 2] = b / n;
+    }
+  A3.tileCol = tc;
+  A3.terrSeen = A3.terrVer;
+  A3.terrRef = G.terr;
+}
 
 {
   const base = draw;
@@ -42225,30 +42351,50 @@ const A3_VOID = "#080706";
       if (A3.oc) A3.oc.hidden = A3.bar.hidden = A3.tag.hidden = true;
       return base(t, dt);
     }
+    const PT = [performance.now()];
     a3Setup();
     A3.on = true;
     A3.oc.hidden = A3.bar.hidden = A3.tag.hidden = false;
 
-    // ---- sizes: a map square is as wide on screen as in the normal game, and 10 text columns across ----
+    // ---- sizes (in real screen pixels): a map square is as wide as in the normal game, 10 text columns ----
+    // automatic quality: on a phone that can't keep up, draw with fewer real pixels (A3.q drops) until it can
+    const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1) * A3.q);
     const Wc = cv.clientWidth,
       Hc = cv.clientHeight;
-    const tilePx = (Wc * TS) / SW;
-    const cw = tilePx / A3_COLS_PER_TILE,
-      ch = cw * 1.6;
-    const cols = Math.ceil(Wc / cw),
-      rows = Math.ceil(Hc / ch);
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const tileD = ((Wc * TS) / SW) * dpr;
+    const cwD = Math.max(3, Math.round(tileD / A3_COLS_PER_TILE)),
+      chD = Math.round(cwD * 1.6);
+    const cols = Math.ceil((Wc * dpr) / cwD),
+      rows = Math.ceil((Hc * dpr) / chD);
+    const FW = cols * cwD,
+      FH = rows * chD;
     const oc = A3.oc,
       o = A3.ox;
-    if (oc.width !== Math.round(Wc * dpr) || oc.height !== Math.round(Hc * dpr)) {
-      oc.width = Math.round(Wc * dpr);
-      oc.height = Math.round(Hc * dpr);
+    if (oc.width !== FW || oc.height !== FH || !A3.img) {
+      oc.width = FW;
+      oc.height = FH;
+      A3.img = o.createImageData(FW, FH);
+      A3.fb = new Uint32Array(A3.img.data.buffer);
+    }
+    if (A3.gsize !== cwD + "x" + chD) {
+      A3.gsize = cwD + "x" + chD;
+      A3.glyphs = new Map();
     }
     oc.style.left = cv.offsetLeft + "px";
     oc.style.top = cv.offsetTop + "px";
-    oc.style.width = Wc + "px";
-    oc.style.height = Hc + "px";
-    Object.assign(A3, { cols, rows, cw, ch });
+    oc.style.width = FW / dpr + "px";
+    oc.style.height = FH / dpr + "px";
+    const NC = cols * rows;
+    if (!A3.cDepth || A3.cDepth.length !== NC) {
+      A3.cDepth = new Float32Array(NC);
+      A3.cFg = new Uint32Array(NC);
+      A3.cBg = new Uint32Array(NC);
+      A3.cGlyph = new Array(NC);
+      A3.cTile = new Int32Array(NC);
+      A3.cTap = new Int32Array(NC);
+    }
+    Object.assign(A3, { cols, rows, cw: cwD / dpr, ch: chD / dpr });
+    const { cDepth, cFg, cBg, cGlyph, cTile, cTap } = A3;
 
     // ---- camera turning ----
     const k1 = Math.min(1, (dt / 1000) * 8);
@@ -42263,22 +42409,27 @@ const A3_VOID = "#080706";
     const fhx = Math.cos(th),
       fhy = Math.sin(th);
 
-    // ---- 1. the hidden 2D picture, big enough to cover everything the camera can see ----
-    const halfW = Wc / 2 / tilePx,
-      halfH = Hc / 2 / tilePx / Math.sin(ph) + 2;
+    // ---- 1. the hidden floor picture (half size is plenty), big enough for everything the camera can see ----
+    const halfW = FW / 2 / tileD,
+      halfH = FH / 2 / tileD / Math.sin(ph) + 2;
     const R = Math.min(30, Math.ceil(Math.hypot(halfW, halfH)) + 2);
-    const size = (2 * R + 1) * TS;
-    for (const c of [A3.fc, A3.fxc])
-      if (c.width !== size) {
-        c.width = size;
-        c.height = size;
-      }
+    const size = (2 * R + 1) * TS,
+      hs = size / 2;
+    if (A3.fc.width !== hs) {
+      A3.fc.width = A3.fc.height = hs;
+    }
+    if (A3.fxc.width !== size) {
+      A3.fxc.width = A3.fxc.height = size;
+    }
     const sv = { ctx, SW, SH, shake: cam.shake, npc: G.npc };
     A3.people = [];
     A3.fxArgs = A3.markArgs = null;
     if (G.npc && seen(G.npc.x, G.npc.y)) A3.people.push({ n: G.npc });
+    a3fctx.setTransform(1, 0, 0, 1, 0, 0);
+    a3fctx.clearRect(0, 0, hs, hs);
+    a3fctx.setTransform(0.5, 0, 0, 0.5, 0, 0);
+    a3fctx.imageSmoothingEnabled = false;
     ctx = a3fctx;
-    ctx.imageSmoothingEnabled = false;
     SW = SH = size;
     cam.shake = -1e9;
     G.npc = null;
@@ -42292,52 +42443,6 @@ const A3_VOID = "#080706";
       cam.shake = sv.shake;
       G.npc = sv.npc;
       A3.flat = false;
-    }
-    const ox = Math.round(cam.x),
-      oy = Math.round(cam.y);
-    const img = a3fctx.getImageData(0, 0, size, size).data;
-    const sample = (wx, wy) => {
-      const px = Math.floor(wx * TS - ox),
-        py = Math.floor(wy * TS - oy);
-      if (px < 0 || py < 0 || px >= size || py >= size) return null;
-      const i = (py * size + px) * 4;
-      return [img[i], img[i + 1], img[i + 2]];
-    };
-
-    const sampleSoft = (wx, wy) => {
-      let n = 0;
-      const s = [0, 0, 0];
-      for (const [a, b] of [
-        [-0.18, -0.18],
-        [0.18, -0.18],
-        [-0.18, 0.18],
-        [0.18, 0.18],
-        [0, 0]
-      ]) {
-        const c = sample(wx + a, wy + b);
-        if (!c) continue;
-        s[0] += c[0];
-        s[1] += c[1];
-        s[2] += c[2];
-        n++;
-      }
-      return n ? [s[0] / n, s[1] / n, s[2] / n] : null;
-    };
-
-    // effects layer (same place as the hidden picture, see-through)
-    a3fxctx.clearRect(0, 0, size, size);
-    if (A3.fxArgs || A3.markArgs) {
-      ctx = a3fxctx;
-      ctx.imageSmoothingEnabled = false;
-      SW = SH = size;
-      try {
-        if (A3.markArgs) drawCombatMarkers(...A3.markArgs);
-        if (A3.fxArgs) drawFx(...A3.fxArgs);
-      } finally {
-        ctx = sv.ctx;
-        SW = sv.SW;
-        SH = sv.SH;
-      }
     }
 
     // ---- where the camera looks: the same person the normal camera follows ----
@@ -42361,6 +42466,63 @@ const A3_VOID = "#080706";
         A3.cy += (ty - A3.cy) * k2;
       }
     }
+    // nothing moved and nothing is happening? then keep the last picture (it is still repainted a few
+    // times a second, for flickering torches and rippling water)
+    {
+      let sum = 0;
+      for (const h of G.party) sum += h.dx * 3 + h.dy * 7 + (h.hp || 0);
+      for (const m of G.mons) sum += m.dx * 5 + m.dy * 11 + (m.hp || 0);
+      if (G.scout) sum += G.scout.dx + G.scout.dy * 3;
+      const sig = [
+        A3.yaw,
+        A3.pitch,
+        A3.cx,
+        A3.cy,
+        sum,
+        mode,
+        C && C.cur ? C.cur.dx + C.cur.dy : 0,
+        G.steps,
+        G.objs.length,
+        G.items.length,
+        busy,
+        !!choosing,
+        cols,
+        rows,
+        t - sv.shake < 300
+      ].join();
+      if (sig === A3.sig && !fx.length && t - A3.lastR < 90) return;
+      A3.sig = sig;
+      A3.lastR = t;
+    }
+    PT.push(performance.now());
+    const ox = Math.round(cam.x),
+      oy = Math.round(cam.y);
+    const ov = a3fctx.getImageData(0, 0, hs, hs).data;
+    const ovAt = (wx, wy) => {
+      const px = Math.floor((wx * TS - ox) / 2),
+        py = Math.floor((wy * TS - oy) / 2);
+      if (px < 0 || py < 0 || px >= hs || py >= hs) return -1;
+      return (py * hs + px) * 4;
+    };
+
+    // effects layer (same place as the floor picture, full size so numbers stay sharp)
+    a3fxctx.clearRect(0, 0, size, size);
+    if (A3.fxArgs || A3.markArgs) {
+      ctx = a3fxctx;
+      ctx.imageSmoothingEnabled = false;
+      SW = SH = size;
+      try {
+        if (A3.markArgs) drawCombatMarkers(...A3.markArgs);
+        if (A3.fxArgs) drawFx(...A3.fxArgs);
+      } finally {
+        ctx = sv.ctx;
+        SW = sv.SW;
+        SH = sv.SH;
+      }
+    }
+    PT.push(performance.now());
+    a3TileColours();
+    const tileCol = A3.tileCol;
     const Cc = [A3.cx, A3.cy, 0.4];
     if (t - sv.shake < 260) {
       Cc[0] += (Math.random() - 0.5) * 0.15;
@@ -42368,8 +42530,8 @@ const A3_VOID = "#080706";
     }
     // snap to whole text cells, so the room and the people move together, one cell at a time
     {
-      const sa = cw / tilePx,
-        sb = ch / tilePx;
+      const sa = cwD / tileD,
+        sb = chD / tileD;
       const a = Cc[0] * r[0] + Cc[1] * r[1],
         b = Cc[0] * u[0] + Cc[1] * u[1] + Cc[2] * u[2];
       const da = Math.round(a / sa) * sa - a,
@@ -42382,50 +42544,164 @@ const A3_VOID = "#080706";
       GH = G.H;
     if (!A3.hgt || A3.hgt.length !== GW * GH) {
       A3.hgt = new Float32Array(GW * GH);
+      A3.solid = new Float32Array(GW * GH);
       A3.kind = new Uint8Array(GW * GH);
     }
     const hgt = A3.hgt,
+      solid = A3.solid,
       kind = A3.kind;
-    for (let y = 0; y < GH; y++)
+    for (let y = 0; y < GH; y++) {
+      const rowT = G.t[y],
+        rowE = G.explored[y],
+        rowL = G.elev ? G.elev[y] : null;
       for (let x = 0; x < GW; x++) {
         const i = y * GW + x;
-        let h = 0,
-          kd = 0;
-        if (G.explored[y][x]) {
-          if (G.t[y][x] === 1) {
-            h = A3_WALL;
-            kd = 1;
-          } else h = (G.elev ? G.elev[y][x] : 0) * A3_LEDGE;
+        if (rowT[x] === 1) {
+          solid[i] = A3_WALL;
+          kind[i] = 1;
+        } else {
+          solid[i] = rowL ? rowL[x] * A3_LEDGE : 0;
+          kind[i] = 0;
         }
-        hgt[i] = h;
-        kind[i] = kd;
+        hgt[i] = rowE[x] ? solid[i] : 0;
       }
+    }
     for (const d of G.objs)
-      if (d.type === "door" && !d.gone && !d.open && !d.burnt && G.explored[d.y][d.x]) {
-        hgt[d.y * GW + d.x] = A3_DOOR;
-        kind[d.y * GW + d.x] = 2;
+      if (d.type === "door" && !d.gone && !d.open && !d.burnt) {
+        const i = d.y * GW + d.x;
+        solid[i] = A3_DOOR;
+        kind[i] = 2;
+        hgt[i] = G.explored[d.y][d.x] ? A3_DOOR : 0;
       }
     for (let y = 0; y < GH; y++)
       for (let x = 0; x < GW; x++) {
         const i = y * GW + x;
-        if (kind[i] && (x + 0.5 - A3.cx) * fhx + (y + 0.5 - A3.cy) * fhy < -0.7) hgt[i] = A3_STUB;
+        if (kind[i] && hgt[i] > 0 && (x + 0.5 - A3.cx) * fhx + (y + 0.5 - A3.cy) * fhy < -0.7)
+          hgt[i] = A3_STUB;
       }
     const HMAX = A3_WALL + 0.01;
 
+    // ---- the lights ----
+    if (t - A3.flickT > 110) {
+      A3.flickT = t;
+      for (let i = 0; i < 64; i++) A3.flick[i] = 0.86 + Math.random() * 0.24;
+    }
+    const lights = [];
+    const darkRule = S.rules.darkness;
+    const addL = (x, y, z, rad, c, i, fl) => {
+      if (Math.hypot(x - A3.cx, y - A3.cy) > R + rad) return;
+      lights.push({ x, y, z, rad, r2: rad * rad, c, i: i * (fl === undefined ? 1 : A3.flick[fl % 64]) });
+    };
+    if (darkRule) {
+      G.torches.forEach((tc, n) => {
+        if (tc.out || tc.taken) return;
+        const dx = tc.lx - tc.x,
+          dy = tc.ly - tc.y;
+        addL(tc.x + 0.5 + dx * 0.62, tc.y + 0.5 + dy * 0.62, 1.1, 7.5, [1.35, 0.78, 0.38], 1.25, n);
+      });
+      G.dropLights.forEach((l, n) => addL(l.x + 0.5, l.y + 0.5, 0.6, 5, [1.3, 0.85, 0.45], 1.1, n + 20));
+      let nf = 0;
+      for (const k of G.fire.keys()) {
+        if (nf++ > 16) break;
+        addL((k % GW) + 0.5, ((k / GW) | 0) + 0.5, 0.45, 4.5, [1.5, 0.7, 0.28], 1.1, k);
+      }
+      const L = G.party.find(h => !h.dead);
+      const on = G.light === undefined || (G.light && G.fuel > 0);
+      if (L && on)
+        addL(L.dx / TS + 0.5, L.dy / TS + 0.5, 1.0, (G.lightR || 4) + 4.5, [1.3, 1.02, 0.68], 1.5, 40);
+      if (on)
+        for (const h of G.party)
+          if (!h.dead && !h.down && h.id === "druid" && !h.wild)
+            addL(h.dx / TS + 0.5, h.dy / TS + 0.5, 0.8, 4, [0.85, 1.15, 0.8], 0.8);
+    }
+    // is there a wall between this point and the light?
+    const blocked = (px, py, pz, lx, ly, lz) => {
+      const dx = lx - px,
+        dy = ly - py;
+      let ix = Math.floor(px),
+        iy = Math.floor(py);
+      const ex = Math.floor(lx),
+        ey = Math.floor(ly);
+      const stx = dx > 0 ? 1 : -1,
+        sty = dy > 0 ? 1 : -1;
+      let tmx = dx !== 0 ? ((dx > 0 ? ix + 1 : ix) - px) / dx : Infinity,
+        tmy = dy !== 0 ? ((dy > 0 ? iy + 1 : iy) - py) / dy : Infinity;
+      const tdx = dx !== 0 ? Math.abs(1 / dx) : Infinity,
+        tdy = dy !== 0 ? Math.abs(1 / dy) : Infinity;
+      for (let n = 0; n < 40; n++) {
+        if (ix === ex && iy === ey) return false;
+        let tt;
+        if (tmx < tmy) {
+          tt = tmx;
+          ix += stx;
+          tmx += tdx;
+        } else {
+          tt = tmy;
+          iy += sty;
+          tmy += tdy;
+        }
+        if (tt >= 1) return false;
+        if (ix < 0 || iy < 0 || ix >= GW || iy >= GH) return true;
+        const h = solid[iy * GW + ix];
+        if (h > 0 && pz + (lz - pz) * tt < h) return true;
+      }
+      return false;
+    };
+    const LT = [0, 0, 0];
+    const lightAt = (px, py, pz, nx, ny, nz, amb) => {
+      let lr = amb,
+        lg = amb,
+        lb = amb * 1.25;
+      for (const s of lights) {
+        const dx = s.x - px,
+          dy = s.y - py,
+          dz = s.z - pz;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 > s.r2) continue;
+        const d = Math.sqrt(d2) || 1e-3;
+        const ndl = nx === 2 ? 1 : (nx * dx + ny * dy + nz * dz) / d;
+        if (ndl <= 0) continue;
+        const k = 1 - d / s.rad,
+          att = k * k * s.i * (nx === 2 ? 1 : 0.35 + 0.65 * ndl);
+        if (blocked(px + (nx === 2 ? 0 : nx * 0.03), py + (nx === 2 ? 0 : ny * 0.03), pz, s.x, s.y, s.z))
+          continue;
+        lr += s.c[0] * att;
+        lg += s.c[1] * att;
+        lb += s.c[2] * att;
+      }
+      LT[0] = Math.min(1.7, lr);
+      LT[1] = Math.min(1.7, lg);
+      LT[2] = Math.min(1.7, lb);
+      return LT;
+    };
+    const pack = (r0, g0, b0) =>
+      (0xff000000 |
+        ((b0 < 0 ? 0 : b0 > 255 ? 255 : b0) << 16) |
+        ((g0 < 0 ? 0 : g0 > 255 ? 255 : g0) << 8) |
+        (r0 < 0 ? 0 : r0 > 255 ? 255 : r0)) >>>
+      0;
+    const VOID = pack(8, 7, 6);
+    const W_WATER = GROUND.water,
+      W_DEEP = GROUND.deep;
+    const tsec = t / 1000;
+
+    PT.push(performance.now());
     // ---- 2. every text cell looks into the 3D map ----
-    const buf = A3.buf,
-      tap = A3.tap;
-    buf.length = tap.length = cols * rows;
     const fz = f[2];
     for (let j = 0; j < rows; j++) {
-      const sy = ((rows / 2 - (j + 0.5)) * ch) / tilePx;
+      const sy = ((rows / 2 - (j + 0.5)) * chD) / tileD;
       for (let i = 0; i < cols; i++) {
         const idx = j * cols + i;
-        tap[idx] = null;
-        const sx = ((i + 0.5 - cols / 2) * cw) / tilePx;
+        cTap[idx] = -1;
+        cTile[idx] = -1;
+        cGlyph[idx] = " ";
+        cBg[idx] = VOID;
+        cFg[idx] = VOID;
+        cDepth[idx] = Infinity;
+        const sx = ((i + 0.5 - cols / 2) * cwD) / tileD;
         const oxw = Cc[0] + r[0] * sx + u[0] * sy - f[0] * 40,
           oyw = Cc[1] + r[1] * sx + u[1] * sy - f[1] * 40,
-          ozw = Cc[2] + r[2] * sx + u[2] * sy - f[2] * 40;
+          ozw = Cc[2] + u[2] * sy - f[2] * 40;
         let tIn = (ozw - HMAX) / -fz;
         const tEnd = ozw / -fz + 1e-6;
         let ix = Math.floor(oxw + f[0] * tIn),
@@ -42438,18 +42714,19 @@ const A3_VOID = "#080706";
           ddy = Math.abs(1 / f[1]);
         let nx = 0,
           ny = 0,
-          hit = null;
+          hitT = -1,
+          side = false;
         for (let n = 0; n < 200; n++) {
           const inside = ix >= 0 && iy >= 0 && ix < GW && iy < GH;
           const h = inside ? hgt[iy * GW + ix] : 0;
-          const tOut = Math.min(tmx, tmy, tEnd);
-          const zIn = ozw + fz * tIn;
-          if (h > 0 && zIn <= h && (nx || ny)) {
-            hit = { t: tIn, side: true };
+          const tOut = tmx < tmy ? (tmx < tEnd ? tmx : tEnd) : tmy < tEnd ? tmy : tEnd;
+          if (h > 0 && ozw + fz * tIn <= h && (nx || ny)) {
+            hitT = tIn;
+            side = true;
             break;
           }
           if (ozw + fz * tOut <= h + 1e-6) {
-            hit = { t: Math.max(tIn, (ozw - h) / -fz), side: false };
+            hitT = Math.max(tIn, (ozw - h) / -fz);
             break;
           }
           if (tOut >= tEnd) break;
@@ -42467,102 +42744,232 @@ const A3_VOID = "#080706";
             ny = -sty;
           }
         }
-        if (!hit || ix < 0 || iy < 0 || ix >= GW || iy >= GH) {
-          buf[idx] = { g: " ", fg: "", bg: A3_VOID, d: Infinity };
-          continue;
-        }
-        const px = oxw + f[0] * hit.t,
-          py = oyw + f[1] * hit.t,
-          pz = ozw + fz * hit.t;
-        const kd = kind[iy * GW + ix];
-        const cell = { g: " ", fg: "", bg: A3_VOID, d: px * f[0] + py * f[1] + pz * f[2], tx: ix, ty: iy };
-        buf[idx] = cell;
+        if (hitT < 0 || ix < 0 || iy < 0 || ix >= GW || iy >= GH) continue;
+        const ti = iy * GW + ix;
+        cTile[idx] = ti;
+        const px = oxw + f[0] * hitT,
+          py = oyw + f[1] * hitT,
+          pz = ozw + fz * hitT;
+        cDepth[idx] = px * f[0] + py * f[1] + pz * f[2];
         if (!G.explored[iy][ix]) continue;
-        if (hit.side) {
-          // a wall or door face: colour from the 2D picture of that square, pattern from the 3D position
-          const col = sample(ix + 0.5 + nx * 0.35, iy + 0.5 + ny * 0.35) || [40, 34, 52];
+        const kd = kind[ti];
+        const vis = seen(ix, iy);
+        // the light here
+        let L;
+        if (!vis) L = [0.24, 0.24, 0.3];
+        else if (!darkRule) L = [1, 1, 1];
+        else
+          L = lightAt(
+            px + (side ? nx * 0.02 : 0),
+            py + (side ? ny * 0.02 : 0),
+            pz + (side ? 0 : 0.02),
+            side ? nx : 0,
+            side ? ny : 0,
+            side ? 0 : 1,
+            litAt(ix, iy) ? 0.13 : 0.18
+          );
+        let g,
+          br,
+          bgK = 0.5,
+          fgK = 1.6;
+        const tc = ti * 3;
+        let cr = tileCol[tc],
+          cg = tileCol[tc + 1],
+          cb = tileCol[tc + 2];
+        if (side) {
           const along = nx ? py : px;
-          const shade = 0.62 + 0.38 * Math.max(0, -(nx * fhx + ny * fhy));
-          let g, k;
           if (kd === 2) {
-            g = a3fr(along * 4) < 0.18 ? "|" : a3fr(pz * 3) < 0.2 ? "=" : "#";
-            k = shade;
+            // a closed door: wooden planks
+            cr = 142;
+            cg = 94;
+            cb = 50;
+            g = a3fr(along * 4) < 0.16 ? "|" : a3fr(pz * 3) < 0.18 ? "=" : "#";
+            br = 1;
           } else {
+            // a wall: bricks in the wall's colour
             const row = Math.floor(pz * 4),
               off = row & 1 ? 0.5 : 0;
-            if (a3fr(pz * 4) < 0.16) {
+            if (a3fr(pz * 4) < 0.15) {
               g = "_";
-              k = shade * 0.6;
-            } else if (a3fr(along * 2 + off) < 0.08) {
+              br = 0.6;
+            } else if (a3fr(along * 2 + off) < 0.07) {
               g = "|";
-              k = shade * 0.6;
+              br = 0.6;
             } else {
               const hh = a3hash(Math.floor(along * 10), Math.floor(pz * 12));
-              g = hh < 0.35 ? "▓" : hh < 0.65 ? "▒" : hh < 0.85 ? "%" : "#";
-              k = shade * (0.9 + a3hash(Math.floor(along * 2 + off), row) * 0.2);
+              g = hh < 0.3 ? "▓" : hh < 0.6 ? "▒" : hh < 0.8 ? "%" : "#";
+              br = 0.85 + a3hash(Math.floor(along * 2 + off), row) * 0.25;
             }
           }
-          // stone (or wood) in the colours of the 2D picture, as bright as that square is lit there
-          const lum = (col[0] + col[1] + col[2]) / 765;
-          if (lum < 0.02) continue;
-          const lit = Math.min(1.4, lum / 0.32);
-          const base = kd === 2 ? [150, 100, 55] : [104, 88, 130];
-          const mix = (a, b) => a * 0.55 + b * lit * 0.45;
-          const cc = [mix(base[0] * lit, col[0]), mix(base[1] * lit, col[1]), mix(base[2] * lit, col[2])];
-          cell.g = g;
-          cell.fg = a3rgb(cc[0], cc[1], cc[2], 1.5 * k, 8 * k);
-          cell.bg = a3rgb(cc[0], cc[1], cc[2], 0.55 * k, 0);
+        } else if (kd && pz > A3_STUB + 0.01) {
+          // the top of a wall or door
+          g = a3hash(Math.floor(px * 5), Math.floor(py * 5)) < 0.5 ? "#" : "=";
+          br = 0.75;
         } else {
-          // the floor (or a wall top): colour from the 2D picture; the text character from how bright it is
-          // (averaged over a small patch, so the 2D tiles' own shading doesn't turn into stripes)
-          const col = sampleSoft(px, py);
-          if (!col) continue;
-          const lum = (0.3 * col[0] + 0.59 * col[1] + 0.11 * col[2]) / 255;
-          if (lum < 0.03) continue;
-          const top = kd && pz > A3_STUB + 0.01;
-          const hh = a3hash(Math.floor(px * 7), Math.floor(py * 7));
-          let g;
-          if (top) g = hh < 0.5 ? "#" : "=";
-          else if (lum > 0.5) g = A3_BRIGHT[(hh * A3_BRIGHT.length) | 0];
-          else g = A3_FLOOR[(hh * A3_FLOOR.length) | 0];
-          cell.g = g;
-          cell.fg = a3rgb(col[0], col[1], col[2], 1.55, 18);
-          cell.bg = a3rgb(col[0], col[1], col[2], 0.6, 0);
+          // the floor: flagstones, or water
+          const gt = G.ground[iy][ix];
+          if (gt === W_WATER || (W_DEEP !== undefined && gt === W_DEEP)) {
+            const w = Math.sin(px * 3.2 + py * 1.8 + tsec * 2.2) + Math.sin(py * 4.1 - tsec * 1.4) * 0.5;
+            g = w > 0.75 ? "≈" : w > -0.3 ? "~" : "-";
+            br = w > 0.95 ? 1.35 : 1;
+          } else {
+            const fx = a3fr(px),
+              fy = a3fr(py);
+            if (fx < 0.05 || fy < 0.05) {
+              g = fx < 0.05 && fy < 0.05 ? "+" : "·";
+              br = 0.62;
+            } else {
+              const hh = a3hash(Math.floor(px * 11), Math.floor(py * 11));
+              g = A3_FLOOR[(hh * A3_FLOOR.length) | 0];
+              br = 0.92 + a3hash(ix, iy) * 0.16 - hh * 0.1;
+            }
+          }
+          // things drawn on the floor (items, fire, corpses, highlights...)
+          const q = vis || kd ? ovAt(px, py) : -1;
+          if (q >= 0 && ov[q + 3] > 0) {
+            const a = ov[q + 3] / 255;
+            if (a > 0.85) {
+              cr = ov[q];
+              cg = ov[q + 1];
+              cb = ov[q + 2];
+              g = A3_BRIGHT[(a3hash(Math.floor(px * 9), Math.floor(py * 9)) * 4) | 0];
+              br = 1;
+              L = [Math.max(L[0], 0.7), Math.max(L[1], 0.7), Math.max(L[2], 0.7)];
+            } else {
+              // see-through marks (movement squares, targets): tint, and keep them readable in the dark
+              const lk = Math.max(0.75, (L[0] + L[1] + L[2]) / 3);
+              const tr = (cr * L[0] * (1 - a) + ov[q] * lk * a) / Math.max(0.01, L[0]),
+                tg = (cg * L[1] * (1 - a) + ov[q + 1] * lk * a) / Math.max(0.01, L[1]),
+                tb = (cb * L[2] * (1 - a) + ov[q + 2] * lk * a) / Math.max(0.01, L[2]);
+              cr = tr;
+              cg = tg;
+              cb = tb;
+            }
+          }
         }
+        cGlyph[idx] = g;
+        if (!vis) {
+          // remembered, not seen: dim and grey
+          const m = (cr + cg + cb) / 3;
+          cr = cr * 0.4 + m * 0.6;
+          cg = cg * 0.4 + m * 0.6;
+          cb = cb * 0.4 + m * 0.6;
+        }
+        cFg[idx] = pack(
+          (cr * br * fgK * L[0] + 6) | 0,
+          (cg * br * fgK * L[1] + 6) | 0,
+          (cb * br * fgK * L[2] + 6) | 0
+        );
+        cBg[idx] = pack((cr * br * bgK * L[0]) | 0, (cg * br * bgK * L[1]) | 0, (cb * br * bgK * L[2]) | 0);
       }
     }
 
-    // ---- paint the text ----
-    o.setTransform(dpr, 0, 0, dpr, 0, 0);
-    o.fillStyle = A3_VOID;
-    o.fillRect(0, 0, Wc, Hc);
-    o.font = `bold ${(ch * 0.95).toFixed(2)}px ui-monospace, "SFMono-Regular", Menlo, Consolas, "Roboto Mono", "Droid Sans Mono", monospace`;
-    o.textAlign = "center";
-    o.textBaseline = "middle";
-    for (let j = 0; j < rows; j++)
-      for (let i = 0; i < cols; i++) {
-        const c = buf[j * cols + i];
-        if (c.bg !== A3_VOID) {
-          o.fillStyle = c.bg;
-          o.fillRect(i * cw, j * ch, cw + 0.6, ch + 0.6);
-        }
-        if (c.g !== " " && c.fg) {
-          o.fillStyle = c.fg;
-          o.fillText(c.g, i * cw + cw / 2, j * ch + ch / 2 + 0.4);
-        }
-      }
-
-    // ---- 3. people and standing things, upright, far ones first ----
+    PT.push(performance.now());
+    // ---- projecting a 3D point onto the screen (real pixels) ----
     const proj = (wx, wy, wz) => {
       const rx = wx - Cc[0],
         ry = wy - Cc[1],
         rz = wz - Cc[2];
       return [
-        (rx * r[0] + ry * r[1] + rz * r[2]) * tilePx + (cols * cw) / 2,
-        -(rx * u[0] + ry * u[1] + rz * u[2]) * tilePx + (rows * ch) / 2
+        (rx * r[0] + ry * r[1] + rz * r[2]) * tileD + FW / 2,
+        -(rx * u[0] + ry * u[1] + rz * u[2]) * tileD + FH / 2
       ];
     };
-    const P = tilePx / TS;
+    // small upright text pictures: torch flames on the walls, and the ladder out
+    const putText = (wx, wy, wz, lines, cols0, glow) => {
+      const [X, Y] = proj(wx, wy, wz);
+      const d = wx * f[0] + wy * f[1] + wz * f[2];
+      const c0 = Math.round(X / cwD - lines[0].length / 2),
+        rB = Math.floor(Y / chD);
+      for (let a = 0; a < lines.length; a++) {
+        const row = rB - (lines.length - 1 - a);
+        if (row < 0 || row >= rows) continue;
+        for (let b = 0; b < lines[a].length; b++) {
+          const c = lines[a][b];
+          if (c === " ") continue;
+          const col = c0 + b;
+          if (col < 0 || col >= cols) continue;
+          const k = row * cols + col;
+          if (d > cDepth[k] + 0.5) continue;
+          cGlyph[k] = c;
+          const cc = cols0[a];
+          cFg[k] = pack(cc[0] * glow, cc[1] * glow, cc[2] * glow);
+          cDepth[k] = d;
+        }
+      }
+    };
+    G.torches.forEach((tc, n) => {
+      if (tc.taken || !(G.explored[tc.ly] && G.explored[tc.ly][tc.lx])) return;
+      const dx = tc.lx - tc.x,
+        dy = tc.ly - tc.y;
+      const fl = A3.flick[n % 64];
+      putText(
+        tc.x + 0.5 + dx * 0.56,
+        tc.y + 0.5 + dy * 0.56,
+        0.85,
+        tc.out ? [" ", "|"] : [fl > 1 ? "*" : "^", "|"],
+        tc.out
+          ? [
+              [0, 0, 0],
+              [90, 70, 50]
+            ]
+          : [
+              [255, 190, 80],
+              [150, 105, 60]
+            ],
+        tc.out ? 1 : fl
+      );
+    });
+    if (G.stairs && G.explored[G.stairs.y][G.stairs.x]) {
+      const sL = seen(G.stairs.x, G.stairs.y) ? 1 : 0.45;
+      putText(
+        G.stairs.x + 0.5,
+        G.stairs.y + 0.5,
+        0,
+        ["|=|", "|=|", "|=|", "|=|"],
+        Array(4).fill([200, 150, 90]),
+        sL
+      );
+    }
+
+    // ---- paint all the text into the one picture ----
+    const fb = A3.fb;
+    for (let j = 0; j < rows; j++)
+      for (let i = 0; i < cols; i++) {
+        const idx = j * cols + i;
+        const bg = cBg[idx],
+          fg = cFg[idx];
+        const gch = cGlyph[idx];
+        const m = gch === " " ? null : a3Glyph(gch, cwD, chD);
+        const p0 = j * chD * FW + i * cwD;
+        for (let y = 0, p = p0; y < chD; y++, p += FW) for (let x = 0; x < cwD; x++) fb[p + x] = bg;
+        if (!m) continue;
+        const br0 = bg & 255,
+          bg0 = (bg >> 8) & 255,
+          bb0 = (bg >> 16) & 255;
+        const fr0 = fg & 255,
+          fg0 = (fg >> 8) & 255,
+          fb0 = (fg >> 16) & 255;
+        const at = m.at,
+          al = m.al;
+        for (let n = 0; n < at.length; n++) {
+          const v = at[n],
+            a = al[n];
+          const q = p0 + (v >> 16) * FW + (v & 65535);
+          fb[q] =
+            a === 255
+              ? fg
+              : (0xff000000 |
+                  ((bb0 + (((fb0 - bb0) * a) >> 8)) << 16) |
+                  ((bg0 + (((fg0 - bg0) * a) >> 8)) << 8) |
+                  (br0 + (((fr0 - br0) * a) >> 8))) >>>
+                0;
+        }
+      }
+
+    PT.push(performance.now());
+    // ---- 3. people and standing things, upright and lit by the room's light, far ones first ----
+    const P = tileD / TS;
     // seen from the far side, left and right swap, so the pictures are mirrored
     const mirror = Math.cos(th + Math.PI / 2) < -0.01;
     const items = A3.people.map(p => {
@@ -42572,7 +42979,7 @@ const A3_VOID = "#080706";
       const gx = Math.max(0, Math.min(GW - 1, Math.floor(wx))),
         gy = Math.max(0, Math.min(GH - 1, Math.floor(wy)));
       const wz = kind[gy * GW + gx] ? 0 : hgt[gy * GW + gx];
-      return { p, s, wx, wy, wz, d: wx * f[0] + wy * f[1] + (wz + 0.5) * f[2] };
+      return { p, s, wx, wy, wz, gx, gy, d: wx * f[0] + wy * f[1] + (wz + 0.5) * f[2] };
     });
     items.sort((a, b) => b.d - a.d);
     for (const it of items) {
@@ -42594,42 +43001,77 @@ const A3_VOID = "#080706";
         ctx = sv.ctx;
       }
       const pix = a3bctx.getImageData(0, 0, 64, 80).data;
+      let Lr = 1,
+        Lg = 1,
+        Lb = 1;
+      if (darkRule) {
+        const l = lightAt(it.wx, it.wy, it.wz + 0.7, 2, 0, 0, 0.16);
+        // keep people readable even in the dark
+        Lr = Math.max(0.5, Math.min(1.35, l[0] * 1.15));
+        Lg = Math.max(0.5, Math.min(1.35, l[1] * 1.15));
+        Lb = Math.max(0.55, Math.min(1.35, l[2] * 1.15));
+      }
       const [ax, ay] = proj(it.wx, it.wy, it.wz);
-      const tile = [s.x, s.y];
-      for (let py = 0; py < 80; py++)
+      const tapTile = it.gy * GW + it.gx;
+      const person = p.m || p.h || p.n;
+      const tileOfS = person ? s.y * GW + s.x : -1;
+      for (let py = 0; py < 80; py++) {
+        const Y = Math.round(ay - (70 - py) * P),
+          Y1 = Math.round(ay - (69 - py) * P);
+        if (Y1 <= 0 || Y >= FH) continue;
         for (let pxl = 0; pxl < 64; pxl++) {
           const q = (py * 64 + (mirror ? 63 - pxl : pxl)) * 4;
-          if (pix[q + 3] < 100) continue;
+          const a = pix[q + 3];
+          if (a < 100) continue;
           const X = Math.round(ax + (pxl - 32) * P),
-            Y = Math.round(ay - (70 - py) * P);
-          const X1 = Math.round(ax + (pxl - 31) * P),
-            Y1 = Math.round(ay - (69 - py) * P);
-          const ci = Math.floor((X + X1) / 2 / cw),
-            cj = Math.floor((Y + Y1) / 2 / ch);
+            X1 = Math.round(ax + (pxl - 31) * P);
+          if (X1 <= 0 || X >= FW) continue;
+          const ci = Math.floor((X + X1) / 2 / cwD),
+            cj = Math.floor((Y + Y1) / 2 / chD);
           if (ci < 0 || cj < 0 || ci >= cols || cj >= rows) continue;
-          const cell = buf[cj * cols + ci];
-          if (it.d > cell.d + 0.9) continue;
-          o.fillStyle = `rgba(${pix[q]},${pix[q + 1]},${pix[q + 2]},${pix[q + 3] / 255})`;
-          o.fillRect(X, Y, Math.max(1, X1 - X), Math.max(1, Y1 - Y));
-          if (p.m || p.h || p.n) tap[cj * cols + ci] = tile;
+          const ck = cj * cols + ci;
+          if (it.d > cDepth[ck] + 0.9) continue;
+          const col = pack((pix[q] * Lr) | 0, (pix[q + 1] * Lg) | 0, (pix[q + 2] * Lb) | 0);
+          const x0 = Math.max(0, X),
+            x1 = Math.min(FW, Math.max(X + 1, X1)),
+            y0 = Math.max(0, Y),
+            y1 = Math.min(FH, Math.max(Y + 1, Y1));
+          for (let yy = y0; yy < y1; yy++) {
+            const row = yy * FW;
+            for (let xx = x0; xx < x1; xx++) fb[row + xx] = col;
+          }
+          if (person) cTap[ck] = tileOfS;
         }
+      }
+      void tapTile;
+    }
+    PT.push(performance.now());
+    o.setTransform(1, 0, 0, 1, 0, 0);
+    o.putImageData(A3.img, 0, 0);
+    PT.push(performance.now());
+    // timings of each step (for checking speed), and the automatic quality
+    A3.prof = PT.map((v, i) => (i ? v - PT[i - 1] : 0));
+    A3.ms = A3.ms * 0.9 + (PT[PT.length - 1] - PT[0]) * 0.1;
+    if (A3.ms > 9 && A3.q > 0.6 && t - (A3.qT || 0) > 1500) {
+      A3.q = Math.max(0.6, A3.q - 0.15);
+      A3.qT = t;
+    } else if (A3.ms < 3.5 && A3.q < 1 && t - (A3.qT || 0) > 4000) {
+      A3.q = Math.min(1, A3.q + 0.15);
+      A3.qT = t;
     }
 
     // ---- 4. floating numbers and effects, laid over the floor ----
     if (A3.fxArgs || A3.markArgs) {
       const z0 = 0.3;
-      const a = (tilePx * r[0]) / TS,
-        c2 = (tilePx * r[1]) / TS,
-        b = (-tilePx * u[0]) / TS,
-        d = (-tilePx * u[1]) / TS;
-      const e =
-        tilePx * (r[0] * (ox / TS - Cc[0]) + r[1] * (oy / TS - Cc[1]) + r[2] * (z0 - Cc[2])) +
-        (cols * cw) / 2;
+      const a = (tileD * r[0]) / TS,
+        c2 = (tileD * r[1]) / TS,
+        b = (-tileD * u[0]) / TS,
+        d = (-tileD * u[1]) / TS;
+      const e = tileD * (r[0] * (ox / TS - Cc[0]) + r[1] * (oy / TS - Cc[1])) + FW / 2;
       const f2 =
-        -tilePx * (u[0] * (ox / TS - Cc[0]) + u[1] * (oy / TS - Cc[1]) + u[2] * (z0 - Cc[2])) +
-        (rows * ch) / 2;
+        -tileD * (u[0] * (ox / TS - Cc[0]) + u[1] * (oy / TS - Cc[1]) + u[2] * (z0 - Cc[2])) + FH / 2;
       o.save();
-      o.setTransform(dpr * a, dpr * b, dpr * c2, dpr * d, dpr * e, dpr * f2);
+      o.setTransform(a, b, c2, d, e, f2);
       o.imageSmoothingEnabled = false;
       o.drawImage(A3.fxc, 0, 0);
       o.restore();
