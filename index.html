@@ -41453,17 +41453,21 @@ function tileFromEvent(e) {
     sy = ((e.clientY - r.top) / r.height) * SH;
   const wx = sx + cam.x,
     wy = sy + cam.y;
-  for (const u of G.party.concat(G.mons)) {
-    if (u.dead) continue;
+  // People are drawn taller than their square (a head pokes into the square above), so a tap there can mean them.
+  // But whoever actually stands on the tapped square comes first: otherwise a hero or goblin standing just
+  // below an enemy would "steal" taps on the lower part of the enemy's square.
+  const units = G.party.concat(G.mons).filter(u => !u.dead);
+  const box = (u, head) => {
     const e2 = elevAt(u.x, u.y) * 3;
-    if (
+    return (
       wx >= u.x * TS &&
       wx < u.x * TS + TS &&
-      wy >= u.y * TS - (u.side === "h" || HUMAN[u.sprite] ? 12 : 0) - e2 &&
+      wy >= u.y * TS - (head && (u.side === "h" || HUMAN[u.sprite]) ? 12 : 0) - e2 &&
       wy < u.y * TS + TS - e2
-    )
-      return { x: u.x, y: u.y };
-  }
+    );
+  };
+  for (const head of [false, true])
+    for (const u of units) if (box(u, head)) return { x: u.x, y: u.y };
   return { x: Math.floor(wx / TS), y: Math.floor(wy / TS) };
 }
 cv.addEventListener("pointerdown", e => {
