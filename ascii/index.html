@@ -42074,7 +42074,9 @@ const A3 = {
   flick: [],
   flickT: 0,
   q: 1,
-  ms: 0
+  ms: 0,
+  // the graphics card is used unless the address ends in ?cpu (for comparing), or it isn't available
+  gl: !/[?&]cpu\b/.test(location.search)
 };
 const A3_TILTS = [34, 48, 68];
 const A3_WALL = 1.6,
@@ -42244,6 +42246,7 @@ const a3Flat = o => o.deco && (!BLOCKERS[o.type] || o.type === "pit" || o.type =
   const base = tileFromEvent;
   tileFromEvent = function (e) {
     if (!A3.on || !A3.cw) return base(e);
+    if (A3.glOn) return a3TapGL(e) || base(e);
     const r = cv.getBoundingClientRect();
     const i = Math.floor((e.clientX - r.left) / A3.cw),
       j = Math.floor((e.clientY - r.top) / A3.ch);
@@ -42349,6 +42352,7 @@ function a3TileColours() {
     if (G.demo || !cv.clientWidth) {
       A3.on = false;
       if (A3.oc) A3.oc.hidden = A3.bar.hidden = A3.tag.hidden = true;
+      if (A3GL.c) A3GL.c.style.display = A3GL.fxo.style.display = "none";
       return base(t, dt);
     }
     const PT = [performance.now()];
@@ -42497,13 +42501,6 @@ function a3TileColours() {
     PT.push(performance.now());
     const ox = Math.round(cam.x),
       oy = Math.round(cam.y);
-    const ov = a3fctx.getImageData(0, 0, hs, hs).data;
-    const ovAt = (wx, wy) => {
-      const px = Math.floor((wx * TS - ox) / 2),
-        py = Math.floor((wy * TS - oy) / 2);
-      if (px < 0 || py < 0 || px >= hs || py >= hs) return -1;
-      return (py * hs + px) * 4;
-    };
 
     // effects layer (same place as the floor picture, full size so numbers stay sharp)
     a3fxctx.clearRect(0, 0, size, size);
@@ -42686,6 +42683,52 @@ function a3TileColours() {
     const tsec = t / 1000;
 
     PT.push(performance.now());
+    // ---- the graphics card does the rest, when it can (src/ui/ascii3d-gl.js); otherwise carry on here ----
+    if (A3.gl !== false) {
+      const done = a3RenderGL({
+        t,
+        cols,
+        rows,
+        cwD,
+        chD,
+        FW,
+        FH,
+        dpr,
+        tileD,
+        f,
+        r,
+        u,
+        Cc,
+        th,
+        GW,
+        GH,
+        hgt,
+        solid,
+        kind,
+        ox,
+        oy,
+        hs,
+        size,
+        lights,
+        lightAt,
+        darkRule,
+        HMAX
+      });
+      if (done) {
+        PT.push(performance.now());
+        A3.prof = PT.map((v, i) => (i ? v - PT[i - 1] : 0));
+        return;
+      }
+    }
+    a3ShowCPU();
+    const ov = a3fctx.getImageData(0, 0, hs, hs).data;
+    const ovAt = (wx, wy) => {
+      const px = Math.floor((wx * TS - ox) / 2),
+        py = Math.floor((wy * TS - oy) / 2);
+      if (px < 0 || py < 0 || px >= hs || py >= hs) return -1;
+      return (py * hs + px) * 4;
+    };
+
     // ---- 2. every text cell looks into the 3D map ----
     const fz = f[2];
     for (let j = 0; j < rows; j++) {
@@ -43077,6 +43120,806 @@ function a3TileColours() {
       o.restore();
     }
   };
+}
+
+// ---------- 3D ASCII view, graphics-card version (WebGL2): ONLY in the "3D ASCII test" build ----------
+// The same picture as the backup version in ascii3d.js, but the graphics card works out every text cell at once:
+//  pass 1 ("cells"): one tiny dot per text cell. For each, the graphics card follows a line from the camera into
+//         the 3D map, finds the wall, door or floor it hits, picks the character and its colours, and lights it
+//         (lantern, torches, fires, with shadows from walls). Results go into three small pictures:
+//         character + text colour, background colour, and how far away the cell is.
+//  pass 2 ("letters"): every screen pixel looks up its cell and stamps that cell's character from a sheet of
+//         pre-drawn letters.
+//  pass 3 ("people"): the pixel-art people and standing things, each a flat picture facing the camera; a pixel is
+//         only drawn if nothing in that cell is in front of it.
+// The computer's main processor only prepares small summaries each frame (the map's heights and colours,
+// the lights, the people's pictures), which is why this is fast.
+// If anything here fails (an old phone, a lost graphics context), a3RenderGL returns false and ascii3d.js
+// draws the frame the old way instead.
+
+const A3_GL_GLYPHS = [
+  " ",
+  ".",
+  ",",
+  "'",
+  "`",
+  ":",
+  ";",
+  "+",
+  "·",
+  "~",
+  "≈",
+  "-",
+  "_",
+  "|",
+  "▓",
+  "▒",
+  "%",
+  "#",
+  "=",
+  "*",
+  "o"
+];
+const A3GL = { ready: false, failed: false };
+
+const A3_GL_QUAD_VS = `#version 300 es
+in vec2 aPos;
+void main() { gl_Position = vec4(aPos, 0.0, 1.0); }`;
+
+// pass 1: one fragment per text cell
+const A3_GL_CELL_FS = `#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D uMap, uCol, uOv;
+uniform vec2 uGrid, uCell;
+uniform float uTileD, uTime, uStub, uHMax;
+uniform vec3 uF, uR, uU, uC;
+uniform ivec2 uG;
+uniform vec3 uOvO;
+uniform int uDark, uDeep, uLN;
+uniform vec4 uLP[16], uLC[16];
+layout(location = 0) out vec4 o0;
+layout(location = 1) out vec4 o1;
+layout(location = 2) out vec4 o2;
+
+bool inMap(ivec2 p) { return p.x >= 0 && p.y >= 0 && p.x < uG.x && p.y < uG.y; }
+vec4 mapAt(ivec2 p) { return inMap(p) ? texelFetch(uMap, p, 0) : vec4(0.0); }
+float solidAt(ivec2 p) { return inMap(p) ? texelFetch(uMap, p, 0).g * 2.0 : 9.0; }
+float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+
+// is there a wall between this point and the light?
+bool blocked(vec3 p, vec3 l) {
+  vec2 d = l.xy - p.xy;
+  ivec2 c = ivec2(floor(p.xy)), e = ivec2(floor(l.xy));
+  ivec2 st = ivec2(d.x > 0.0 ? 1 : -1, d.y > 0.0 ? 1 : -1);
+  float tmx = d.x != 0.0 ? ((d.x > 0.0 ? float(c.x + 1) : float(c.x)) - p.x) / d.x : 1e9;
+  float tmy = d.y != 0.0 ? ((d.y > 0.0 ? float(c.y + 1) : float(c.y)) - p.y) / d.y : 1e9;
+  float tdx = d.x != 0.0 ? abs(1.0 / d.x) : 1e9, tdy = d.y != 0.0 ? abs(1.0 / d.y) : 1e9;
+  for (int n = 0; n < 40; n++) {
+    if (c == e) return false;
+    float tt;
+    if (tmx < tmy) { tt = tmx; c.x += st.x; tmx += tdx; } else { tt = tmy; c.y += st.y; tmy += tdy; }
+    if (tt >= 1.0) return false;
+    float h = solidAt(c);
+    if (h > 0.0 && p.z + (l.z - p.z) * tt < h) return true;
+  }
+  return false;
+}
+vec3 lightAt(vec3 p, vec3 n, float amb) {
+  vec3 L = vec3(amb, amb, amb * 1.25);
+  for (int k = 0; k < 16; k++) {
+    if (k >= uLN) break;
+    vec3 lp = uLP[k].xyz;
+    float rad = uLP[k].w;
+    vec3 d = lp - p;
+    float d2 = dot(d, d);
+    if (d2 > rad * rad) continue;
+    float dl = sqrt(d2) + 1e-3;
+    float ndl = dot(n, d) / dl;
+    if (ndl <= 0.0) continue;
+    float kk = 1.0 - dl / rad;
+    float att = kk * kk * (0.35 + 0.65 * ndl);
+    if (blocked(p + vec3(n.xy * 0.03, 0.0), lp)) continue;
+    L += uLC[k].rgb * att;
+  }
+  return min(L, vec3(1.7));
+}
+const int FL[12] = int[12](1, 1, 2, 3, 4, 5, 0, 6, 1, 0, 0, 1);
+const int BR[4] = int[4](19, 7, 20, 16);
+
+void main() {
+  float ci = gl_FragCoord.x - 0.5, cj = uGrid.y - 1.0 - (gl_FragCoord.y - 0.5);
+  float sx = (ci + 0.5 - uGrid.x * 0.5) * uCell.x / uTileD;
+  float sy = (uGrid.y * 0.5 - (cj + 0.5)) * uCell.y / uTileD;
+  vec3 f = uF;
+  vec3 o = uC + uR * sx + uU * sy - f * 40.0;
+  // defaults: nothing there
+  o0 = vec4(0.03, 0.027, 0.024, 0.0);
+  o1 = vec4(8.0 / 255.0, 7.0 / 255.0, 6.0 / 255.0, 1.0);
+  o2 = vec4(1.0, 1.0, 0.0, 1.0);
+  // follow the line from the camera through the map's squares until it hits something
+  float tIn = (o.z - uHMax) / -f.z, tEnd = o.z / -f.z + 1e-4;
+  ivec2 c = ivec2(floor(o.xy + f.xy * tIn));
+  ivec2 st = ivec2(f.x > 0.0 ? 1 : -1, f.y > 0.0 ? 1 : -1);
+  float tmx = f.x != 0.0 ? ((f.x > 0.0 ? float(c.x + 1) : float(c.x)) - o.x) / f.x : 1e9;
+  float tmy = f.y != 0.0 ? ((f.y > 0.0 ? float(c.y + 1) : float(c.y)) - o.y) / f.y : 1e9;
+  float ddx = f.x != 0.0 ? abs(1.0 / f.x) : 1e9, ddy = f.y != 0.0 ? abs(1.0 / f.y) : 1e9;
+  vec2 n = vec2(0.0);
+  float hitT = -1.0;
+  bool side = false;
+  for (int k = 0; k < 200; k++) {
+    float h = mapAt(c).r * 2.0;
+    float tOut = min(min(tmx, tmy), tEnd);
+    if (h > 0.0 && o.z + f.z * tIn <= h && (n.x != 0.0 || n.y != 0.0)) { hitT = tIn; side = true; break; }
+    if (o.z + f.z * tOut <= h + 1e-5) { hitT = max(tIn, (o.z - h) / -f.z); break; }
+    if (tOut >= tEnd) break;
+    if (tmx < tmy) { tIn = tmx; c.x += st.x; tmx += ddx; n = vec2(-float(st.x), 0.0); }
+    else { tIn = tmy; c.y += st.y; tmy += ddy; n = vec2(0.0, -float(st.y)); }
+  }
+  if (hitT < 0.0 || !inMap(c)) return;
+  vec3 P = o + f * hitT;
+  // how far away (for hiding people behind walls), packed into two bytes
+  float e = clamp((dot(P - uC, f) + 64.0) / 128.0, 0.0, 1.0);
+  float hi = floor(e * 255.0) / 255.0;
+  o2 = vec4(hi, fract(e * 255.0), 0.0, 1.0);
+  vec4 m = texelFetch(uMap, c, 0);
+  int flags = int(m.a * 255.0 + 0.5);
+  if ((flags & 1) == 0) return;
+  bool vis = (flags & 2) != 0, lit = (flags & 4) != 0;
+  int kb = int(m.b * 255.0 + 0.5), kd = kb / 16, gt = kb - kd * 16;
+  vec3 L;
+  if (!vis) L = vec3(0.24, 0.24, 0.3);
+  else if (uDark == 0) L = vec3(1.0);
+  else if (side) L = lightAt(P + vec3(n * 0.02, 0.0), vec3(n, 0.0), lit ? 0.13 : 0.18);
+  else L = lightAt(P + vec3(0.0, 0.0, 0.02), vec3(0.0, 0.0, 1.0), lit ? 0.13 : 0.18);
+  vec3 col = texelFetch(uCol, c, 0).rgb * 255.0;
+  int g;
+  float br;
+  if (side) {
+    float along = n.x != 0.0 ? P.y : P.x;
+    if (kd == 2) {
+      // a closed door: wooden planks
+      col = vec3(142.0, 94.0, 50.0);
+      g = fract(along * 4.0) < 0.16 ? 13 : fract(P.z * 3.0) < 0.18 ? 18 : 17;
+      br = 1.0;
+    } else {
+      // a wall: bricks in the wall's colour
+      float row = floor(P.z * 4.0), off = mod(row, 2.0) == 1.0 ? 0.5 : 0.0;
+      if (fract(P.z * 4.0) < 0.15) { g = 12; br = 0.6; }
+      else if (fract(along * 2.0 + off) < 0.07) { g = 13; br = 0.6; }
+      else {
+        float hh = hash(vec2(floor(along * 10.0), floor(P.z * 12.0)));
+        g = hh < 0.3 ? 14 : hh < 0.6 ? 15 : hh < 0.8 ? 16 : 17;
+        br = 0.85 + hash(vec2(floor(along * 2.0 + off), row)) * 0.25;
+      }
+    }
+  } else if (kd > 0 && P.z > uStub + 0.01) {
+    // the top of a wall or door
+    g = hash(floor(P.xy * 5.0)) < 0.5 ? 17 : 18;
+    br = 0.75;
+  } else {
+    if (gt == 1 || gt == uDeep) {
+      // water
+      float w = sin(P.x * 3.2 + P.y * 1.8 + uTime * 2.2) + sin(P.y * 4.1 - uTime * 1.4) * 0.5;
+      g = w > 0.75 ? 10 : w > -0.3 ? 9 : 11;
+      br = w > 0.95 ? 1.35 : 1.0;
+    } else {
+      // flagstones with speckles
+      vec2 fq = fract(P.xy);
+      if (fq.x < 0.05 || fq.y < 0.05) { g = (fq.x < 0.05 && fq.y < 0.05) ? 7 : 8; br = 0.62; }
+      else {
+        float hh = hash(floor(P.xy * 11.0));
+        g = FL[int(hh * 12.0)];
+        br = 0.92 + hash(vec2(c)) * 0.16 - hh * 0.1;
+      }
+    }
+    // things drawn on the floor (items, fire, corpses, highlights...)
+    if (vis || kd > 0) {
+      ivec2 op = ivec2(floor((P.xy * 16.0 - uOvO.xy) / 2.0));
+      if (op.x >= 0 && op.y >= 0 && float(op.x) < uOvO.z && float(op.y) < uOvO.z) {
+        vec4 ov = texelFetch(uOv, op, 0);
+        if (ov.a > 0.0) {
+          if (ov.a > 0.85) {
+            col = ov.rgb * 255.0;
+            g = BR[int(hash(floor(P.xy * 9.0)) * 4.0)];
+            br = 1.0;
+            L = max(L, vec3(0.7));
+          } else {
+            // see-through marks (movement squares, targets): tint, and keep them readable in the dark
+            float lk = max(0.75, (L.r + L.g + L.b) / 3.0);
+            col = (col * L * (1.0 - ov.a) + ov.rgb * 255.0 * lk * ov.a) / max(L, vec3(0.01));
+          }
+        }
+      }
+    }
+  }
+  if (!vis) {
+    // remembered, not seen: dim and grey
+    float mm = (col.r + col.g + col.b) / 3.0;
+    col = col * 0.4 + mm * 0.6;
+  }
+  vec3 fg = clamp((col * br * 1.6 * L + 6.0) / 255.0, 0.0, 1.0);
+  vec3 bg = clamp(col * br * 0.5 * L / 255.0, 0.0, 1.0);
+  o0 = vec4(fg, float(g) / 255.0);
+  o1 = vec4(bg, 1.0);
+}`;
+
+// pass 2: every screen pixel stamps its cell's character
+const A3_GL_GLYPH_FS = `#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D uC0, uC1, uFont;
+uniform ivec2 uCell;
+uniform int uRows;
+uniform float uFH;
+out vec4 outC;
+void main() {
+  int px = int(gl_FragCoord.x), py = int(uFH - gl_FragCoord.y);
+  ivec2 cell = ivec2(px / uCell.x, py / uCell.y);
+  ivec2 lc = ivec2(px - cell.x * uCell.x, py - cell.y * uCell.y);
+  ivec2 tc = ivec2(cell.x, uRows - 1 - cell.y);
+  vec4 a = texelFetch(uC0, tc, 0), b = texelFetch(uC1, tc, 0);
+  int g = int(a.a * 255.0 + 0.5);
+  float al = g == 0 ? 0.0 : texelFetch(uFont, ivec2(g * uCell.x + lc.x, lc.y), 0).a;
+  outC = vec4(mix(b.rgb, a.rgb, al), 1.0);
+}`;
+
+// pass 3: people and standing things
+const A3_GL_SPR_VS = `#version 300 es
+in vec2 aPos;
+in vec2 aUV;
+in float aD;
+in vec3 aL;
+out vec2 vUV;
+out float vD;
+out vec3 vL;
+void main() { vUV = aUV; vD = aD; vL = aL; gl_Position = vec4(aPos, 0.0, 1.0); }`;
+const A3_GL_SPR_FS = `#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D uSpr, uC2;
+uniform ivec2 uCell;
+uniform int uRows;
+uniform float uFH;
+in vec2 vUV;
+in float vD;
+in vec3 vL;
+out vec4 outC;
+void main() {
+  vec4 c = texelFetch(uSpr, ivec2(floor(vUV)), 0);
+  if (c.a < 0.4) discard;
+  int px = int(gl_FragCoord.x), py = int(uFH - gl_FragCoord.y);
+  ivec2 cell = ivec2(px / uCell.x, py / uCell.y);
+  vec4 dd = texelFetch(uC2, ivec2(cell.x, uRows - 1 - cell.y), 0);
+  float cd = (dd.r + dd.g / 255.0) * 128.0 - 64.0;
+  if (vD > cd + 0.9) discard;
+  outC = vec4(c.rgb * vL, 1.0);
+}`;
+
+function a3GlInit() {
+  if (A3GL.ready || A3GL.failed) return A3GL.ready;
+  try {
+    const c = document.createElement("canvas");
+    c.className = "a3view";
+    A3.oc.insertAdjacentElement("afterend", c);
+    const gl = c.getContext("webgl2", {
+      antialias: false,
+      alpha: false,
+      depth: false,
+      premultipliedAlpha: false
+    });
+    if (!gl) throw new Error("no WebGL2");
+    const fxo = document.createElement("canvas");
+    fxo.className = "a3view";
+    c.insertAdjacentElement("afterend", fxo);
+    const prog = (vs, fs, attrs) => {
+      const p = gl.createProgram();
+      for (const [type, src] of [
+        [gl.VERTEX_SHADER, vs],
+        [gl.FRAGMENT_SHADER, fs]
+      ]) {
+        const sh = gl.createShader(type);
+        gl.shaderSource(sh, src);
+        gl.compileShader(sh);
+        if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+        gl.attachShader(p, sh);
+      }
+      attrs.forEach((a, i) => gl.bindAttribLocation(p, i, a));
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      const U = {};
+      const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+      for (let i = 0; i < n; i++) {
+        const name = gl.getActiveUniform(p, i).name.replace(/\[0\]$/, "");
+        U[name] = gl.getUniformLocation(p, name);
+      }
+      return { p, U };
+    };
+    const tex = () => {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return t;
+    };
+    Object.assign(A3GL, {
+      c,
+      gl,
+      fxo,
+      fx: fxo.getContext("2d"),
+      cell: prog(A3_GL_QUAD_VS, A3_GL_CELL_FS, ["aPos"]),
+      glyph: prog(A3_GL_QUAD_VS, A3_GL_GLYPH_FS, ["aPos"]),
+      spr: prog(A3_GL_SPR_VS, A3_GL_SPR_FS, ["aPos", "aUV", "aD", "aL"]),
+      tMap: tex(),
+      tCol: tex(),
+      tOv: tex(),
+      tFont: tex(),
+      tSpr: tex(),
+      tC: [tex(), tex(), tex()],
+      fbo: gl.createFramebuffer(),
+      quad: gl.createBuffer(),
+      sprBuf: gl.createBuffer(),
+      sprCanvas: document.createElement("canvas"),
+      mapData: null,
+      colVer: -1,
+      fontKey: "",
+      cellKey: ""
+    });
+    A3GL.sprCtx = A3GL.sprCanvas.getContext("2d");
+    gl.bindBuffer(gl.ARRAY_BUFFER, A3GL.quad);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    c.addEventListener("webglcontextlost", e => {
+      e.preventDefault();
+      A3GL.ready = false;
+      A3GL.failed = true;
+    });
+    A3GL.ready = true;
+  } catch (e) {
+    console.warn("3D view: graphics card not available, using the backup drawing", e);
+    A3GL.failed = true;
+    if (A3GL.c) A3GL.c.remove();
+    if (A3GL.fxo) A3GL.fxo.remove();
+  }
+  return A3GL.ready;
+}
+
+// which picture is on show: the graphics card's, or the backup's
+function a3ShowCPU() {
+  A3.glOn = false;
+  A3.oc.style.visibility = "";
+  if (A3GL.c) A3GL.c.style.display = A3GL.fxo.style.display = "none";
+}
+function a3ShowGL(css) {
+  A3.glOn = true;
+  A3.oc.style.visibility = "hidden";
+  for (const el of [A3GL.c, A3GL.fxo]) {
+    el.style.display = "";
+    Object.assign(el.style, css);
+  }
+}
+
+// the sheet of pre-drawn letters, one cell wide each
+function a3GlFont(cwD, chD) {
+  const key = cwD + "x" + chD;
+  if (A3GL.fontKey === key) return;
+  A3GL.fontKey = key;
+  const c = document.createElement("canvas");
+  c.width = cwD * A3_GL_GLYPHS.length;
+  c.height = chD;
+  const x = c.getContext("2d");
+  x.fillStyle = "#fff";
+  x.font = `bold ${Math.round(chD * 0.92)}px ${A3_FONT}`;
+  x.textAlign = "center";
+  x.textBaseline = "middle";
+  A3_GL_GLYPHS.forEach((g, i) => {
+    if (g !== " ") x.fillText(g, i * cwD + cwD / 2, chD / 2 + 0.5);
+  });
+  const gl = A3GL.gl;
+  gl.bindTexture(gl.TEXTURE_2D, A3GL.tFont);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+}
+
+// a tap while the graphics card is drawing: a person under the finger, or else the square that cell shows
+function a3TapGL(e) {
+  const F = A3.lastF;
+  if (!F) return null;
+  const r = cv.getBoundingClientRect();
+  const X = (e.clientX - r.left) * F.dpr,
+    Y = (e.clientY - r.top) * F.dpr;
+  // the nearest person whose picture actually has a pixel under the finger
+  const near = (A3.glPeople || [])
+    .filter(p => X >= p.x0 && X < p.x1 && Y >= p.y0 && Y < p.y1)
+    .sort((a, b) => a.d - b.d);
+  for (const p of near) {
+    let px = Math.floor((X - p.ax) / p.P + 32);
+    const py = Math.floor((Y - p.ay) / p.P + 70);
+    if (p.mirror) px = 63 - px;
+    if (px < 0 || px > 63 || py < 0 || py > 79) continue;
+    if (A3GL.sprCtx.getImageData(p.X0 + px, py, 1, 1).data[3] >= 100)
+      return { x: p.tile % G.W, y: (p.tile / G.W) | 0 };
+  }
+  const i = Math.floor(X / F.cwD),
+    j = Math.floor(Y / F.chD);
+  if (i < 0 || j < 0 || i >= F.cols || j >= F.rows) return null;
+  // the same line-following as the graphics card, for this one cell
+  const { f, r: rr, u, Cc, tileD, hgt, GW, GH, HMAX } = F;
+  const sx = ((i + 0.5 - F.cols / 2) * F.cwD) / tileD,
+    sy = ((F.rows / 2 - (j + 0.5)) * F.chD) / tileD;
+  const ox = Cc[0] + rr[0] * sx + u[0] * sy - f[0] * 40,
+    oy = Cc[1] + rr[1] * sx + u[1] * sy - f[1] * 40,
+    oz = Cc[2] + u[2] * sy - f[2] * 40;
+  let tIn = (oz - HMAX) / -f[2];
+  const tEnd = oz / -f[2] + 1e-6;
+  let ix = Math.floor(ox + f[0] * tIn),
+    iy = Math.floor(oy + f[1] * tIn);
+  const stx = f[0] > 0 ? 1 : -1,
+    sty = f[1] > 0 ? 1 : -1;
+  let tmx = f[0] !== 0 ? ((f[0] > 0 ? ix + 1 : ix) - ox) / f[0] : Infinity;
+  let tmy = f[1] !== 0 ? ((f[1] > 0 ? iy + 1 : iy) - oy) / f[1] : Infinity;
+  const ddx = Math.abs(1 / f[0]),
+    ddy = Math.abs(1 / f[1]);
+  let moved = false;
+  for (let n = 0; n < 200; n++) {
+    const inside = ix >= 0 && iy >= 0 && ix < GW && iy < GH;
+    const h = inside ? hgt[iy * GW + ix] : 0;
+    const tOut = Math.min(tmx, tmy, tEnd);
+    if (h > 0 && oz + f[2] * tIn <= h && moved) break;
+    if (oz + f[2] * tOut <= h + 1e-6) break;
+    if (tOut >= tEnd) break;
+    moved = true;
+    if (tmx < tmy) {
+      tIn = tmx;
+      ix += stx;
+      tmx += ddx;
+    } else {
+      tIn = tmy;
+      iy += sty;
+      tmy += ddy;
+    }
+  }
+  return ix >= 0 && iy >= 0 && ix < GW && iy < GH ? { x: ix, y: iy } : { x: -1, y: -1 };
+}
+
+function a3RenderGL(F) {
+  if (A3.gl === false || !a3GlInit()) return false;
+  const gl = A3GL.gl;
+  if (gl.isContextLost()) return false;
+  try {
+    const {
+      t,
+      cols,
+      rows,
+      cwD,
+      chD,
+      FW,
+      FH,
+      dpr,
+      tileD,
+      f,
+      r,
+      u,
+      Cc,
+      th,
+      GW,
+      GH,
+      hgt,
+      solid,
+      kind,
+      ox,
+      oy,
+      hs,
+      size
+    } = F;
+    A3.lastF = F;
+    // ---- the canvases sit exactly where the backup picture would ----
+    const c = A3GL.c;
+    if (c.width !== FW || c.height !== FH) {
+      c.width = A3GL.fxo.width = FW;
+      c.height = A3GL.fxo.height = FH;
+    }
+    a3ShowGL({
+      left: cv.offsetLeft + "px",
+      top: cv.offsetTop + "px",
+      width: FW / dpr + "px",
+      height: FH / dpr + "px"
+    });
+    a3GlFont(cwD, chD);
+
+    // ---- small summaries for the graphics card ----
+    // the map: heights (seen and for shadows), what kind of square, ground, and explored/seen/lit
+    const n = GW * GH;
+    if (!A3GL.mapData || A3GL.mapData.length !== n * 4) A3GL.mapData = new Uint8Array(n * 4);
+    const md = A3GL.mapData;
+    for (let y = 0; y < GH; y++) {
+      const rowE = G.explored[y],
+        rowG = G.ground[y];
+      for (let x = 0; x < GW; x++) {
+        const i = y * GW + x,
+          q = i * 4;
+        md[q] = Math.min(255, Math.round((hgt[i] / 2) * 255));
+        md[q + 1] = Math.min(255, Math.round((solid[i] / 2) * 255));
+        md[q + 2] = kind[i] * 16 + (rowG[x] & 15);
+        md[q + 3] = (rowE[x] ? 1 : 0) | (seen(x, y) ? 2 : 0) | (litAt(x, y) ? 4 : 0);
+      }
+    }
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, A3GL.tMap);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, GW, GH, 0, gl.RGBA, gl.UNSIGNED_BYTE, md);
+    // the map's colours, only when the map was repainted
+    if (A3GL.colVer !== A3.terrSeen || A3GL.colRef !== A3.tileCol) {
+      A3GL.colVer = A3.terrSeen;
+      A3GL.colRef = A3.tileCol;
+      const cd = new Uint8Array(n * 4),
+        tc = A3.tileCol;
+      for (let i = 0; i < n; i++) {
+        cd[i * 4] = tc[i * 3];
+        cd[i * 4 + 1] = tc[i * 3 + 1];
+        cd[i * 4 + 2] = tc[i * 3 + 2];
+        cd[i * 4 + 3] = 255;
+      }
+      gl.bindTexture(gl.TEXTURE_2D, A3GL.tCol);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, GW, GH, 0, gl.RGBA, gl.UNSIGNED_BYTE, cd);
+    }
+    // things on the floor: the hidden half-size picture, handed over as it is
+    gl.bindTexture(gl.TEXTURE_2D, A3GL.tOv);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, A3.fc);
+
+    // ---- the three small cell pictures ----
+    const key = cols + "x" + rows;
+    if (A3GL.cellKey !== key) {
+      A3GL.cellKey = key;
+      for (const tx of A3GL.tC) {
+        gl.bindTexture(gl.TEXTURE_2D, tx);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, cols, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, A3GL.fbo);
+      A3GL.tC.forEach((tx, i) =>
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, tx, 0)
+      );
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2]);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
+        throw new Error("cell pictures");
+    }
+
+    // ---- pass 1: cells ----
+    gl.bindFramebuffer(gl.FRAMEBUFFER, A3GL.fbo);
+    gl.viewport(0, 0, cols, rows);
+    gl.disable(gl.BLEND);
+    const P1 = A3GL.cell,
+      U = P1.U;
+    gl.useProgram(P1.p);
+    gl.bindBuffer(gl.ARRAY_BUFFER, A3GL.quad);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    for (let k = 1; k < 4; k++) gl.disableVertexAttribArray(k);
+    const bind = (unit, tx, loc) => {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, tx);
+      gl.uniform1i(loc, unit);
+    };
+    bind(0, A3GL.tMap, U.uMap);
+    bind(1, A3GL.tCol, U.uCol);
+    bind(2, A3GL.tOv, U.uOv);
+    gl.uniform2f(U.uGrid, cols, rows);
+    gl.uniform2f(U.uCell, cwD, chD);
+    gl.uniform1f(U.uTileD, tileD);
+    gl.uniform1f(U.uTime, t / 1000);
+    gl.uniform1f(U.uStub, A3_STUB);
+    gl.uniform1f(U.uHMax, F.HMAX);
+    gl.uniform3fv(U.uF, f);
+    gl.uniform3fv(U.uR, r);
+    gl.uniform3fv(U.uU, u);
+    gl.uniform3fv(U.uC, Cc);
+    gl.uniform2i(U.uG, GW, GH);
+    gl.uniform3f(U.uOvO, ox, oy, hs);
+    gl.uniform1i(U.uDark, F.darkRule ? 1 : 0);
+    gl.uniform1i(U.uDeep, GROUND.deep === undefined ? -99 : GROUND.deep);
+    // the lights nearest the camera (up to 16)
+    const Ls = F.lights
+      .slice()
+      .sort((a, b) => Math.hypot(a.x - A3.cx, a.y - A3.cy) - Math.hypot(b.x - A3.cx, b.y - A3.cy))
+      .slice(0, 16);
+    const lp = new Float32Array(64),
+      lc = new Float32Array(64);
+    Ls.forEach((s, i) => {
+      lp.set([s.x, s.y, s.z, s.rad], i * 4);
+      lc.set([s.c[0] * s.i, s.c[1] * s.i, s.c[2] * s.i, 0], i * 4);
+    });
+    gl.uniform1i(U.uLN, Ls.length);
+    gl.uniform4fv(U.uLP, lp);
+    gl.uniform4fv(U.uLC, lc);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    // ---- pass 2: letters on the screen ----
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, FW, FH);
+    const P2 = A3GL.glyph;
+    gl.useProgram(P2.p);
+    bind(0, A3GL.tC[0], P2.U.uC0);
+    bind(1, A3GL.tC[1], P2.U.uC1);
+    bind(2, A3GL.tFont, P2.U.uFont);
+    gl.uniform2i(P2.U.uCell, cwD, chD);
+    gl.uniform1i(P2.U.uRows, rows);
+    gl.uniform1f(P2.U.uFH, FH);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    // ---- pass 3: people and standing things ----
+    const P = tileD / TS;
+    const mirror = Math.cos(th + Math.PI / 2) < -0.01;
+    const proj = (wx, wy, wz) => {
+      const rx = wx - Cc[0],
+        ry = wy - Cc[1],
+        rz = wz - Cc[2];
+      return [
+        (rx * r[0] + ry * r[1] + rz * r[2]) * tileD + FW / 2,
+        -(rx * u[0] + ry * u[1] + rz * u[2]) * tileD + FH / 2
+      ];
+    };
+    const list = A3.people.map(p => {
+      const s = p.m || p.h || p.o || p.n;
+      const wx = p.m || p.h ? s.dx / TS + 0.5 : s.x + 0.5,
+        wy = p.m || p.h ? s.dy / TS + 0.5 : s.y + 0.5;
+      const gx = Math.max(0, Math.min(GW - 1, Math.floor(wx))),
+        gy = Math.max(0, Math.min(GH - 1, Math.floor(wy)));
+      return { p, s, wx, wy, wz: kind[gy * GW + gx] ? 0 : hgt[gy * GW + gx] };
+    });
+    // wall torches and the ladder out stand up too
+    G.torches.forEach(tc => {
+      if (tc.taken || !(G.explored[tc.ly] && G.explored[tc.ly][tc.lx])) return;
+      list.push({
+        p: { tc },
+        s: tc,
+        wx: tc.x + 0.5 + (tc.lx - tc.x) * 0.56,
+        wy: tc.y + 0.5 + (tc.ly - tc.y) * 0.56,
+        wz: 0.45
+      });
+    });
+    if (G.stairs && G.explored[G.stairs.y][G.stairs.x])
+      list.push({ p: { ladder: 1 }, s: G.stairs, wx: G.stairs.x + 0.5, wy: G.stairs.y + 0.5, wz: 0 });
+    for (const it of list)
+      it.d =
+        it.wx * f[0] + it.wy * f[1] + (it.wz + 0.5) * f[2] - (Cc[0] * f[0] + Cc[1] * f[1] + Cc[2] * f[2]);
+    list.sort((a, b) => b.d - a.d);
+    const NS = list.length;
+    const sc = A3GL.sprCanvas,
+      sx = A3GL.sprCtx;
+    if (sc.width < Math.max(64, NS * 64) || sc.height !== 80) {
+      sc.width = Math.max(64, Math.ceil(NS / 8) * 8 * 64);
+      sc.height = 80;
+    }
+    sx.clearRect(0, 0, sc.width, 80);
+    const sv = ctx;
+    const verts = new Float32Array(NS * 6 * 8);
+    const people = [];
+    let nv = 0;
+    list.forEach((it, k) => {
+      const { p, s } = it;
+      const X0 = k * 64;
+      ctx = sx;
+      sx.save();
+      sx.beginPath();
+      sx.rect(X0, 0, 64, 80);
+      sx.clip();
+      sx.imageSmoothingEnabled = false;
+      try {
+        if (p.m) drawMon(s, s.dx - 24 - X0, s.dy - 56, t);
+        else if (p.h) drawHero(s, s.dx - 24 - X0, s.dy - 56, t);
+        else if (p.o) drawObj(s, X0 + 24, 56, t);
+        else if (p.tc) drawSconce(X0 + 24, 56, t, s.out, s.taken);
+        else if (p.ladder) {
+          // the ladder out, as in the painted map
+          sx.fillStyle = "#6e4626";
+          sx.fillRect(X0 + 28, 52, 2, 19);
+          sx.fillRect(X0 + 34, 52, 2, 19);
+          sx.fillStyle = "#b07a44";
+          sx.fillRect(X0 + 28, 52, 1, 18);
+          sx.fillRect(X0 + 34, 52, 1, 18);
+          for (let q = 0; q < 6; q++) {
+            sx.fillStyle = "#c8905a";
+            sx.fillRect(X0 + 29, 54 + q * 3, 6, 1);
+          }
+        } else {
+          shadow(X0 + 24, 56);
+          drawImg(heroSpr(s.def.id, "f", 0, s.race), X0 + 24, 44 - (Math.floor(t / 300) % 2));
+        }
+      } catch (e) {
+        console.warn(e);
+      } finally {
+        sx.restore();
+        ctx = sv;
+      }
+      // lit by the room's light, but never so dark that people can't be made out
+      let L = [1, 1, 1];
+      if (F.darkRule && !p.tc) {
+        const l = F.lightAt(it.wx, it.wy, it.wz + 0.7, 2, 0, 0, 0.16);
+        L = [
+          Math.max(0.5, Math.min(1.35, l[0] * 1.15)),
+          Math.max(0.5, Math.min(1.35, l[1] * 1.15)),
+          Math.max(0.55, Math.min(1.35, l[2] * 1.15))
+        ];
+      }
+      const [ax, ay] = proj(it.wx, it.wy, it.wz);
+      const x0 = ax - 32 * P,
+        x1 = ax + 32 * P,
+        y0 = ay - 70 * P,
+        y1 = ay + 10 * P;
+      const u0 = mirror ? X0 + 64 : X0,
+        u1 = mirror ? X0 : X0 + 64;
+      const cx0 = (x0 / FW) * 2 - 1,
+        cx1 = (x1 / FW) * 2 - 1,
+        cy0 = 1 - (y0 / FH) * 2,
+        cy1 = 1 - (y1 / FH) * 2;
+      const V = (x, y, uu, vv) => {
+        verts.set([x, y, uu, vv, it.d, L[0], L[1], L[2]], nv * 8);
+        nv++;
+      };
+      V(cx0, cy0, u0, 0);
+      V(cx1, cy0, u1, 0);
+      V(cx0, cy1, u0, 80);
+      V(cx1, cy0, u1, 0);
+      V(cx1, cy1, u1, 80);
+      V(cx0, cy1, u0, 80);
+      if (p.m || p.h || p.n)
+        people.push({ x0, x1, y0, y1, ax, ay, P, X0, mirror, d: it.d, tile: s.y * GW + s.x });
+    });
+    A3.glPeople = people;
+    if (NS) {
+      gl.bindTexture(gl.TEXTURE_2D, A3GL.tSpr);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sc);
+      const P3 = A3GL.spr;
+      gl.useProgram(P3.p);
+      bind(0, A3GL.tSpr, P3.U.uSpr);
+      bind(1, A3GL.tC[2], P3.U.uC2);
+      gl.uniform2i(P3.U.uCell, cwD, chD);
+      gl.uniform1i(P3.U.uRows, rows);
+      gl.uniform1f(P3.U.uFH, FH);
+      gl.bindBuffer(gl.ARRAY_BUFFER, A3GL.sprBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+      const st = 32;
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, st, 0);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 2, gl.FLOAT, false, st, 8);
+      gl.enableVertexAttribArray(2);
+      gl.vertexAttribPointer(2, 1, gl.FLOAT, false, st, 16);
+      gl.enableVertexAttribArray(3);
+      gl.vertexAttribPointer(3, 3, gl.FLOAT, false, st, 20);
+      gl.drawArrays(gl.TRIANGLES, 0, nv);
+    }
+
+    // ---- floating numbers and effects, laid over the floor (an ordinary see-through canvas on top) ----
+    const fo = A3GL.fx;
+    if (A3.fxArgs || A3.markArgs || A3GL.fxShown) {
+      fo.setTransform(1, 0, 0, 1, 0, 0);
+      fo.clearRect(0, 0, FW, FH);
+      A3GL.fxShown = !!(A3.fxArgs || A3.markArgs);
+      if (A3GL.fxShown) {
+        const z0 = 0.3;
+        const a = (tileD * r[0]) / TS,
+          c2 = (tileD * r[1]) / TS,
+          b = (-tileD * u[0]) / TS,
+          d = (-tileD * u[1]) / TS;
+        const e = tileD * (r[0] * (ox / TS - Cc[0]) + r[1] * (oy / TS - Cc[1])) + FW / 2;
+        const f2 =
+          -tileD * (u[0] * (ox / TS - Cc[0]) + u[1] * (oy / TS - Cc[1]) + u[2] * (z0 - Cc[2])) + FH / 2;
+        fo.setTransform(a, b, c2, d, e, f2);
+        fo.imageSmoothingEnabled = false;
+        fo.drawImage(A3.fxc, 0, 0);
+      }
+    }
+    void size;
+    return true;
+  } catch (e) {
+    console.warn("3D view: graphics card drawing failed, using the backup drawing", e);
+    A3GL.failed = true;
+    A3GL.ready = false;
+    if (A3GL.c) A3GL.c.style.display = "none";
+    if (A3GL.fxo) A3GL.fxo.style.display = "none";
+    return false;
+  }
 }
 
 })();
