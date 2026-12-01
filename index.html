@@ -10460,12 +10460,21 @@ function itemButtons(u) {
     B.push({ t: "BAG IS EMPTY", sub: "Find potions, oil and scrolls in chests and shops", dis: true });
   return B;
 }
+// XP for traps: 10 for the first trap disarmed on each floor, and 10 for the first one re-armed,
+// so a trap can't be disarmed and re-armed over and over for XP
+function trapXp(kind) {
+  if (!G.trapXp || G.trapXp.floor !== G.floor) G.trapXp = { floor: G.floor };
+  if (G.trapXp[kind]) return 0;
+  G.trapXp[kind] = true;
+  return 10;
+}
 async function disarm(u, t) {
   const c = await check(u, "thieves", t.dc, { adv: !!t.easy });
   if (c.ok) {
     t.done = true;
     t.disarmed = true;
-    await say(`Disarmed! (${c.txt}) +10 XP.`, 900);
+    const xp = trapXp("disarm");
+    await say(`Disarmed! (${c.txt})${xp ? ` +${xp} XP.` : ""}`, 900);
     if (t.type === "darts" && !t.drained) {
       t.drained = true;
       const n = anyPerk("scavenger") ? 2 : 1;
@@ -10475,8 +10484,10 @@ async function disarm(u, t) {
         1100
       );
     }
-    if (C) C.xp += 10;
-    else for (const m of gainXpNow(10)) await say(m, 1200);
+    if (xp) {
+      if (C) C.xp += xp;
+      else for (const m of gainXpNow(xp)) await say(m, 1200);
+    }
     return true;
   }
   if (c.total <= t.dc - 5) {
@@ -11338,8 +11349,9 @@ async function stepBasics(dx, dy, act) {
       t.done = true;
       if (r.ok) {
         t.disarmed = true;
-        await say(`A spectral hand dismantles the trap. (${r.txt}) +10 XP.`, 1100, true);
-        for (const m of gainXpNow(10)) await say(m, 1200, true);
+        const xp = trapXp("disarm");
+        await say(`A spectral hand dismantles the trap. (${r.txt})${xp ? ` +${xp} XP.` : ""}`, 1100, true);
+        for (const m of gainXpNow(xp)) await say(m, 1200, true);
       } else
         await say(`The spectral hand sets it off: it fires harmlessly into the air. (${r.txt})`, 1200, true);
       $("tBox").hidden = true;
@@ -16640,11 +16652,13 @@ async function rearmTrap(rg, t) {
     t.disarmed = false;
     t.ours = true;
     t.found = true;
+    const xp = trapXp("arm");
     await say(
-      `The ${rg.name} resets the ${TRAPS[t.type].name}. The next monster to step here gets a nasty surprise. (${r.txt})`,
+      `The ${rg.name} resets the ${TRAPS[t.type].name}. The next monster to step here gets a nasty surprise. (${r.txt})${xp ? ` +${xp} XP.` : ""}`,
       1600,
       true
     );
+    for (const m of gainXpNow(xp)) await say(m, 1200, true);
   } else {
     t.rearmFail = true;
     await say(`It won't reset. (${r.txt})`, 1000, true);
