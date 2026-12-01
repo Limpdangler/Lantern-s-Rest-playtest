@@ -42210,13 +42210,88 @@ function a3Dir(dx, dy) {
   };
 }
 const a3Flat = o => o.deco && (!BLOCKERS[o.type] || o.type === "pit" || o.type === "abyss");
+// plain floor decoration stays as text; every other object is drawn as pixel art
+const A3_TEXT_FLOOR = { pit: 1, abyss: 1, hellfloor: 1, office: 1, sunbeam: 1 };
 {
   const base = drawObj;
   drawObj = function (o, sx, sy, t) {
     if (A3.flat && !a3Flat(o)) return void A3.people.push({ o });
+    if (A3.flat && !A3_TEXT_FLOOR[o.type]) return void A3.people.push({ floorObj: o });
     return base(o, sx, sy, t);
   };
 }
+// torches dropped on the floor stand up as pixel art (collected below, with the items)
+{
+  const base = drawGroundTorch;
+  drawGroundTorch = function (...a) {
+    if (A3.flat) return;
+    return base(...a);
+  };
+}
+// corpses and found traps lie on the floor as pixel art
+{
+  const base = drawCorpse;
+  drawCorpse = function (c, camX, camY) {
+    if (A3.flat) return void A3.people.push({ corpse: c });
+    return base(c, camX, camY);
+  };
+}
+{
+  const base = drawTrap;
+  drawTrap = function (tr, sx, sy, t) {
+    if (A3.flat) return void A3.people.push({ trap: tr });
+    return base(tr, sx, sy, t);
+  };
+}
+
+// ---- drawing one person or thing as a pixel picture (both drawing versions use this) ----
+// It goes into whatever picture ctx points at, with its map square at (X0 + 24, 56).
+const a3Of = p =>
+  p.m || p.h || p.o || p.n || p.it || p.gt || p.corpse || p.trap || p.floorObj || p.tc || p.ladder;
+// lying flat on the floor, rather than standing up facing the camera
+const a3LiesFlat = p => !!(p.corpse || p.trap || p.floorObj);
+function a3DrawThing(p, X0, t) {
+  const bob = Math.floor(t / 300) % 2;
+  if (p.m) drawMon(p.m, p.m.dx - 24 - X0, p.m.dy - 56, t);
+  else if (p.h) drawHero(p.h, p.h.dx - 24 - X0, p.h.dy - 56, t);
+  else if (p.o) drawObj(p.o, X0 + 24, 56, t);
+  else if (p.floorObj) drawObj(p.floorObj, X0 + 24, 56, t);
+  else if (p.corpse) drawCorpse(p.corpse, p.corpse.x * TS - 24 - X0, p.corpse.y * TS - 56);
+  else if (p.trap) drawTrap(p.trap, X0 + 24, 56, t);
+  else if (p.it) {
+    // an item on the floor, as in the normal game (it bobs a little)
+    const it = p.it;
+    const img = it.gold
+      ? monSpr("gold")
+      : it.item === "potion" || it.item === "gpotion"
+        ? monSpr("potion")
+        : null;
+    if (img) drawImg(img, X0 + 24, 56 - (bob && !it.gold ? 1 : 0));
+    else drawIcon(it.item, X0 + 24, 56 - bob);
+  } else if (p.gt) drawGroundTorch(X0 + 24, 56, t);
+  else if (p.tc) drawSconce(X0 + 24, 56, t, p.tc.out, p.tc.taken);
+  else if (p.ladder) {
+    // the ladder out, as in the painted map
+    ctx.fillStyle = "#6e4626";
+    ctx.fillRect(X0 + 28, 52, 2, 19);
+    ctx.fillRect(X0 + 34, 52, 2, 19);
+    ctx.fillStyle = "#b07a44";
+    ctx.fillRect(X0 + 28, 52, 1, 18);
+    ctx.fillRect(X0 + 34, 52, 1, 18);
+    for (let q = 0; q < 6; q++) {
+      ctx.fillStyle = "#c8905a";
+      ctx.fillRect(X0 + 29, 54 + q * 3, 6, 1);
+    }
+  } else if (p.n) {
+    shadow(X0 + 24, 56);
+    drawImg(heroSpr(p.n.def.id, "f", 0, p.n.race), X0 + 24, 44 - bob);
+  }
+}
+// where a thing stands: people move smoothly between squares, everything else sits on its square
+const a3Where = p => {
+  const s = a3Of(p);
+  return p.m || p.h ? [s.dx / TS + 0.5, s.dy / TS + 0.5] : [s.x + 0.5, s.y + 0.5];
+};
 // wall torches get a 3D flame instead (see below)
 {
   const base = drawSconce;
@@ -42429,6 +42504,10 @@ function a3TileColours() {
     A3.people = [];
     A3.fxArgs = A3.markArgs = null;
     if (G.npc && seen(G.npc.x, G.npc.y)) A3.people.push({ n: G.npc });
+    for (const it of G.items) if (seen(it.x, it.y)) A3.people.push({ it });
+    for (const l of G.dropLights) if (G.explored[l.y][l.x]) A3.people.push({ gt: l });
+    sv.items = G.items;
+    G.items = [];
     a3fctx.setTransform(1, 0, 0, 1, 0, 0);
     a3fctx.clearRect(0, 0, hs, hs);
     a3fctx.setTransform(0.5, 0, 0, 0.5, 0, 0);
@@ -42446,6 +42525,7 @@ function a3TileColours() {
       SH = sv.SH;
       cam.shake = sv.shake;
       G.npc = sv.npc;
+      G.items = sv.items;
       A3.flat = false;
     }
 
@@ -43015,35 +43095,63 @@ function a3TileColours() {
     const P = tileD / TS;
     // seen from the far side, left and right swap, so the pictures are mirrored
     const mirror = Math.cos(th + Math.PI / 2) < -0.01;
-    const items = A3.people.map(p => {
-      const s = p.m || p.h || p.o || p.n;
-      const wx = p.m || p.h ? s.dx / TS + 0.5 : s.x + 0.5,
-        wy = p.m || p.h ? s.dy / TS + 0.5 : s.y + 0.5;
+    const all = A3.people.map(p => {
+      const s = a3Of(p);
+      const [wx, wy] = a3Where(p);
       const gx = Math.max(0, Math.min(GW - 1, Math.floor(wx))),
         gy = Math.max(0, Math.min(GH - 1, Math.floor(wy)));
       const wz = kind[gy * GW + gx] ? 0 : hgt[gy * GW + gx];
       return { p, s, wx, wy, wz, gx, gy, d: wx * f[0] + wy * f[1] + (wz + 0.5) * f[2] };
     });
-    items.sort((a, b) => b.d - a.d);
-    for (const it of items) {
-      const { p, s } = it;
+    const drawInto = it => {
       ctx = a3bctx;
       ctx.imageSmoothingEnabled = false;
       ctx.clearRect(0, 0, 64, 80);
       try {
-        if (p.m) drawMon(s, s.dx - 24, s.dy - 56, t);
-        else if (p.h) drawHero(s, s.dx - 24, s.dy - 56, t);
-        else if (p.o) drawObj(s, 24, 56, t);
-        else {
-          shadow(24, 56);
-          drawImg(heroSpr(s.def.id, "f", 0, s.race), 24, 44 - (Math.floor(t / 300) % 2));
-        }
+        a3DrawThing(it.p, 0, t);
       } catch (e) {
         console.warn(e);
       } finally {
         ctx = sv.ctx;
       }
-      const pix = a3bctx.getImageData(0, 0, 64, 80).data;
+      return a3bctx.getImageData(0, 0, 64, 80).data;
+    };
+    // things lying on the floor first: each pixel is placed on the floor where it belongs
+    for (const it of all.filter(it => a3LiesFlat(it.p))) {
+      const pix = drawInto(it);
+      const vis = seen(it.s.x, it.s.y);
+      let L = [0.35, 0.35, 0.4];
+      if (vis)
+        L = darkRule
+          ? lightAt(it.wx, it.wy, it.wz + 0.03, 0, 0, 1, 0.16).map(v => Math.max(0.3, v))
+          : [1, 1, 1];
+      const sz = Math.ceil(P) + 1;
+      for (let py = 0; py < 80; py++)
+        for (let pxl = 0; pxl < 64; pxl++) {
+          const q = (py * 64 + pxl) * 4;
+          if (pix[q + 3] < 100) continue;
+          const wx = it.s.x + (pxl + 0.5 - 24) / TS,
+            wy = it.s.y + (py + 0.5 - 56) / TS;
+          const [X, Y] = proj(wx, wy, it.wz + 0.01);
+          const ci = Math.floor(X / cwD),
+            cj = Math.floor(Y / chD);
+          if (ci < 0 || cj < 0 || ci >= cols || cj >= rows) continue;
+          const d = wx * f[0] + wy * f[1] + (it.wz + 0.01) * f[2];
+          if (d > cDepth[cj * cols + ci] + 0.15) continue;
+          const col = pack((pix[q] * L[0]) | 0, (pix[q + 1] * L[1]) | 0, (pix[q + 2] * L[2]) | 0);
+          const x0 = Math.max(0, Math.round(X - sz / 2)),
+            x1 = Math.min(FW, x0 + sz),
+            y0 = Math.max(0, Math.round(Y - sz / 2)),
+            y1 = Math.min(FH, y0 + sz);
+          for (let yy = y0; yy < y1; yy++) fb.fill(col, yy * FW + x0, yy * FW + x1);
+        }
+    }
+    // then everything standing up, far ones first
+    const items = all.filter(it => !a3LiesFlat(it.p));
+    items.sort((a, b) => b.d - a.d);
+    for (const it of items) {
+      const { p, s } = it;
+      const pix = drawInto(it);
       let Lr = 1,
         Lg = 1,
         Lb = 1;
@@ -43056,7 +43164,7 @@ function a3TileColours() {
       }
       const [ax, ay] = proj(it.wx, it.wy, it.wz);
       const tapTile = it.gy * GW + it.gx;
-      const person = p.m || p.h || p.n;
+      const person = p.m || p.h || p.n || p.it;
       const tileOfS = person ? s.y * GW + s.x : -1;
       for (let py = 0; py < 80; py++) {
         const Y = Math.round(ay - (70 - py) * P),
@@ -43378,6 +43486,7 @@ const A3_GL_SPR_FS = `#version 300 es
 precision highp float;
 precision highp int;
 uniform sampler2D uSpr, uC2;
+uniform float uMargin;
 uniform ivec2 uCell;
 uniform int uRows;
 uniform float uFH;
@@ -43392,7 +43501,7 @@ void main() {
   ivec2 cell = ivec2(px / uCell.x, py / uCell.y);
   vec4 dd = texelFetch(uC2, ivec2(cell.x, uRows - 1 - cell.y), 0);
   float cd = (dd.r + dd.g / 255.0) * 128.0 - 64.0;
-  if (vD > cd + 0.9) discard;
+  if (vD > cd + uMargin) discard;
   outC = vec4(c.rgb * vL, 1.0);
 }`;
 
@@ -43759,9 +43868,8 @@ function a3RenderGL(F) {
       ];
     };
     const list = A3.people.map(p => {
-      const s = p.m || p.h || p.o || p.n;
-      const wx = p.m || p.h ? s.dx / TS + 0.5 : s.x + 0.5,
-        wy = p.m || p.h ? s.dy / TS + 0.5 : s.y + 0.5;
+      const s = a3Of(p);
+      const [wx, wy] = a3Where(p);
       const gx = Math.max(0, Math.min(GW - 1, Math.floor(wx))),
         gy = Math.max(0, Math.min(GH - 1, Math.floor(wy)));
       return { p, s, wx, wy, wz: kind[gy * GW + gx] ? 0 : hgt[gy * GW + gx] };
@@ -43778,11 +43886,13 @@ function a3RenderGL(F) {
       });
     });
     if (G.stairs && G.explored[G.stairs.y][G.stairs.x])
-      list.push({ p: { ladder: 1 }, s: G.stairs, wx: G.stairs.x + 0.5, wy: G.stairs.y + 0.5, wz: 0 });
+      list.push({ p: { ladder: G.stairs }, s: G.stairs, wx: G.stairs.x + 0.5, wy: G.stairs.y + 0.5, wz: 0 });
     for (const it of list)
       it.d =
         it.wx * f[0] + it.wy * f[1] + (it.wz + 0.5) * f[2] - (Cc[0] * f[0] + Cc[1] * f[1] + Cc[2] * f[2]);
-    list.sort((a, b) => b.d - a.d);
+    // things lying on the floor first, then everything standing up, far ones first
+    list.sort((a, b) => a3LiesFlat(b.p) - a3LiesFlat(a.p) || b.d - a.d);
+    const nFlat = list.filter(it => a3LiesFlat(it.p)).length;
     const NS = list.length;
     const sc = A3GL.sprCanvas,
       sx = A3GL.sprCtx;
@@ -43805,26 +43915,7 @@ function a3RenderGL(F) {
       sx.clip();
       sx.imageSmoothingEnabled = false;
       try {
-        if (p.m) drawMon(s, s.dx - 24 - X0, s.dy - 56, t);
-        else if (p.h) drawHero(s, s.dx - 24 - X0, s.dy - 56, t);
-        else if (p.o) drawObj(s, X0 + 24, 56, t);
-        else if (p.tc) drawSconce(X0 + 24, 56, t, s.out, s.taken);
-        else if (p.ladder) {
-          // the ladder out, as in the painted map
-          sx.fillStyle = "#6e4626";
-          sx.fillRect(X0 + 28, 52, 2, 19);
-          sx.fillRect(X0 + 34, 52, 2, 19);
-          sx.fillStyle = "#b07a44";
-          sx.fillRect(X0 + 28, 52, 1, 18);
-          sx.fillRect(X0 + 34, 52, 1, 18);
-          for (let q = 0; q < 6; q++) {
-            sx.fillStyle = "#c8905a";
-            sx.fillRect(X0 + 29, 54 + q * 3, 6, 1);
-          }
-        } else {
-          shadow(X0 + 24, 56);
-          drawImg(heroSpr(s.def.id, "f", 0, s.race), X0 + 24, 44 - (Math.floor(t / 300) % 2));
-        }
+        a3DrawThing(p, X0, t);
       } catch (e) {
         console.warn(e);
       } finally {
@@ -43832,14 +43923,41 @@ function a3RenderGL(F) {
         ctx = sv;
       }
       // lit by the room's light, but never so dark that people can't be made out
+      const flat = a3LiesFlat(p);
       let L = [1, 1, 1];
-      if (F.darkRule && !p.tc) {
+      if (flat) {
+        // lying on the floor: lit like the floor there, and dim if only remembered
+        if (!seen(s.x, s.y)) L = [0.35, 0.35, 0.4];
+        else if (F.darkRule)
+          L = F.lightAt(it.wx, it.wy, it.wz + 0.03, 0, 0, 1, 0.16).map(v => Math.max(0.3, v));
+      } else if (F.darkRule && !p.tc) {
         const l = F.lightAt(it.wx, it.wy, it.wz + 0.7, 2, 0, 0, 0.16);
         L = [
           Math.max(0.5, Math.min(1.35, l[0] * 1.15)),
           Math.max(0.5, Math.min(1.35, l[1] * 1.15)),
           Math.max(0.55, Math.min(1.35, l[2] * 1.15))
         ];
+      }
+      const V = (x, y, uu, vv, dd) => {
+        verts.set([(x / FW) * 2 - 1, 1 - (y / FH) * 2, uu, vv, dd, L[0], L[1], L[2]], nv * 8);
+        nv++;
+      };
+      if (flat) {
+        // the whole 64 x 80 picture laid on the floor, its square at (24, 56)
+        const z = it.wz + 0.01,
+          c0 = Cc[0] * f[0] + Cc[1] * f[1] + Cc[2] * f[2];
+        const corner = (px, py) => {
+          const wx = s.x + (px - 24) / TS,
+            wy = s.y + (py - 56) / TS;
+          const [X, Y] = proj(wx, wy, z);
+          return [X, Y, X0 + px, py, wx * f[0] + wy * f[1] + z * f[2] - c0];
+        };
+        const A = corner(0, 0),
+          B = corner(64, 0),
+          Cn = corner(0, 80),
+          D = corner(64, 80);
+        for (const q of [A, B, Cn, B, D, Cn]) V(...q);
+        return;
       }
       const [ax, ay] = proj(it.wx, it.wy, it.wz);
       const x0 = ax - 32 * P,
@@ -43852,17 +43970,17 @@ function a3RenderGL(F) {
         cx1 = (x1 / FW) * 2 - 1,
         cy0 = 1 - (y0 / FH) * 2,
         cy1 = 1 - (y1 / FH) * 2;
-      const V = (x, y, uu, vv) => {
+      const W = (x, y, uu, vv) => {
         verts.set([x, y, uu, vv, it.d, L[0], L[1], L[2]], nv * 8);
         nv++;
       };
-      V(cx0, cy0, u0, 0);
-      V(cx1, cy0, u1, 0);
-      V(cx0, cy1, u0, 80);
-      V(cx1, cy0, u1, 0);
-      V(cx1, cy1, u1, 80);
-      V(cx0, cy1, u0, 80);
-      if (p.m || p.h || p.n)
+      W(cx0, cy0, u0, 0);
+      W(cx1, cy0, u1, 0);
+      W(cx0, cy1, u0, 80);
+      W(cx1, cy0, u1, 0);
+      W(cx1, cy1, u1, 80);
+      W(cx0, cy1, u0, 80);
+      if (p.m || p.h || p.n || p.it)
         people.push({ x0, x1, y0, y1, ax, ay, P, X0, mirror, d: it.d, tile: s.y * GW + s.x });
     });
     A3.glPeople = people;
@@ -43887,7 +44005,11 @@ function a3RenderGL(F) {
       gl.vertexAttribPointer(2, 1, gl.FLOAT, false, st, 16);
       gl.enableVertexAttribArray(3);
       gl.vertexAttribPointer(3, 3, gl.FLOAT, false, st, 20);
-      gl.drawArrays(gl.TRIANGLES, 0, nv);
+      // lying-flat things must sit right on the surface; standing ones may be a little behind it
+      gl.uniform1f(P3.U.uMargin, 0.15);
+      if (nFlat) gl.drawArrays(gl.TRIANGLES, 0, nFlat * 6);
+      gl.uniform1f(P3.U.uMargin, 0.9);
+      if (nv > nFlat * 6) gl.drawArrays(gl.TRIANGLES, nFlat * 6, nv - nFlat * 6);
     }
 
     // ---- floating numbers and effects, laid over the floor (an ordinary see-through canvas on top) ----
