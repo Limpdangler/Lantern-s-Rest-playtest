@@ -2127,6 +2127,25 @@ button.gtile {
 #spellTip span {
   display: block;
 }
+/* the attack bonus in the corner of attack and spell-attack buttons */
+.hot u.hb {
+  position: absolute;
+  bottom: 2px;
+  right: 2px;
+  font-family: var(--pixel);
+  font-size: 8px;
+  font-style: normal;
+  text-decoration: none;
+  color: var(--gold);
+  background: #30303c;
+  border-radius: 3px;
+  padding: 2px 3px 1px;
+  line-height: 1;
+}
+.app.wide .hot u.hb {
+  right: auto;
+  left: 3px;
+}
 
 </style>
 
@@ -9589,6 +9608,7 @@ function featButtons(u) {
     if (hideWhy) dis = true;
     B.push({
       t: F.name.toUpperCase(),
+      hitW: f === "volley" ? weaponOf(u, "main") : undefined,
       sub:
         hideWhy ||
         `${F.cost === "free" ? "free" : F.cost === "bonus" ? "bonus action" : "action"}${left !== null ? ` · ${left} left` : ""}`,
@@ -16956,6 +16976,7 @@ function classCombatButtons(u) {
     const left = u.pins === undefined ? 2 : u.pins;
     B.push({
       t: "PINNING SHOT",
+      hitW: weaponOf(u, "main"),
       sub: `Action · on a hit the target can't move until its next turn ends (${left} left this rest)`,
       dis: !act || left <= 0,
       f: () => {
@@ -17041,6 +17062,7 @@ function classCombatButtons(u) {
   if (rw && (G.bag.oil || 0) > 0)
     B.push({
       t: "FLAMING ARROW",
+      hitW: rw,
       sub: `Action · uses an oil flask · ${rw.name}: +1d6 fire and sets the spot alight (webs, oil, wood)`,
       dis: !act,
       f: () =>
@@ -17785,6 +17807,15 @@ function rules2Buttons(u) {
   if (tw)
     B.push({
       t: "OFF-HAND ATTACK",
+      hitW: {
+        name: tw.name,
+        abil: "dex",
+        dice: tw.dice,
+        type: "piercing",
+        range: 1,
+        melee: true,
+        finesse: true
+      },
       sub: `Bonus action after a melee attack · ${tw.dice} (no ability bonus to damage)`,
       dis: !C.bonus || !C.meleeAttacked,
       f: () =>
@@ -24401,6 +24432,43 @@ function renderFxRow() {
 }
 
 // ---------- the combat hotbar ----------
+// the "+X" in the corner of attack and spell-attack buttons: the full bonus to the d20 roll
+function attackWeaponFor(o, u) {
+  if (o.weapon) return o.weapon;
+  if (o.hitW) return o.hitW;
+  if (!u || u.side !== "h") return null;
+  const k = spellKeyOf(o.t);
+  const sp = k && SPELLS[k];
+  if (!sp || !/spell attack/i.test(sp.desc || "")) return null;
+  return {
+    name: sp.name,
+    spell: true,
+    abil: (u.info && u.info.castAbil) || "int",
+    melee: /melee spell attack/i.test(sp.desc),
+    range: sp.range || 24,
+    dice: "1d6",
+    type: "force"
+  };
+}
+function hitBonusFor(u, w) {
+  let b = atkBonus(u, w);
+  try {
+    // include steady bonuses from traits and features (worked out against the nearest enemy)
+    const foes = G.mons.filter(m => m.hp > 0 && m.inCombat && !m.peace);
+    if (foes.length) {
+      const t = foes.reduce((a, m) => (cheb(u, m) < cheb(u, a) ? m : a));
+      b = attackMods(u, t, w, {}).bonus;
+    }
+  } catch (e) {}
+  return b;
+}
+function hitBadgeHTML(o, u) {
+  if (!C || !u || u.side !== "h") return "";
+  const w = attackWeaponFor(o, u);
+  if (!w || w.save || w.auto) return "";
+  const b = hitBonusFor(u, w);
+  return `<u class="hb">${b >= 0 ? "+" : ""}${b}</u>`;
+}
 let holdT = 0,
   held2 = false;
 function hotTile(o, u, enabled) {
@@ -24419,7 +24487,7 @@ function hotTile(o, u, enabled) {
   b.appendChild(ic);
   b.insertAdjacentHTML(
     "beforeend",
-    `<i></i><span>${esc(shortLabel(o.t))}</span>${o.badge ? `<em>${esc(o.badge)}</em>` : ""}`
+    `<i></i><span>${esc(shortLabel(o.t))}</span>${o.badge ? `<em>${esc(o.badge)}</em>` : ""}${hitBadgeHTML(o, u)}`
   );
   const info = () =>
     prompt(`${shortLabel(o.t)}: ${o.sub || ""}${o.dis ? " (Not available right now.)" : ""}`);
@@ -30076,6 +30144,16 @@ function puddleFrom(x, y) {
     const ready = hasAction() && C.attacksLeft === 0;
     B.push({
       t: "SHOCKING GRASP",
+      hitW: {
+        name: "Shocking Grasp",
+        abil: "int",
+        spell: true,
+        cantrip: true,
+        range: 1,
+        melee: true,
+        dice: "1d8",
+        type: "lightning"
+      },
       sub: `Action · cantrip · touch, 1d8 lightning${G.level >= 5 ? " (2d8)" : ""} · arcs through any puddle the target stands in or next to`,
       cost: "action",
       dis: !ready,
