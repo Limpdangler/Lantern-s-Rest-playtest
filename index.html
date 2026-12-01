@@ -229,6 +229,27 @@ canvas#screen {
   color: var(--gold);
   pointer-events: none;
 }
+.pc .bn.bad {
+  color: #ff8a6a;
+}
+.fxlist {
+  font-size: 12px;
+  margin: 6px 0;
+  line-height: 1.35;
+}
+.fxlist > b {
+  display: block;
+  margin-bottom: 2px;
+}
+.fxlist .good b {
+  color: var(--gold);
+}
+.fxlist .bad b {
+  color: #ff8a6a;
+}
+.fxlist .none {
+  opacity: 0.7;
+}
 .pc.hasbn .nm {
   padding-left: 12px;
 }
@@ -21396,38 +21417,19 @@ function hud() {
             ? `DOWN ${h.ds.s}✓${h.ds.f}✗`
             : "DOWN"
         : `${h.thp && !h.wild ? `<span style="color:#7dff5a">${hp + h.thp}</span>` : hp}/${mx}${h.wild ? " 🐺" : ""}`;
-    const cond = [
-      h.insp ? "INSPIRED" : "",
-      h.luck ? "LUCK " + h.luck : "",
-      h.coat ? h.coat.name.toUpperCase() + " BLADE" : "",
-      h.ward ? "WARD " + h.ward : "",
-      h.st.giant ? "GIANT" : "",
-      h.st.raging ? "RAGE" : "",
-      h.st.poisoned ? "PSN" : "",
-      h.st.restrained ? "STUCK" : "",
-      h.st.prone ? "PRONE" : "",
-      h.st.blessed ? "BLESS" : "",
-      h.st.frightened ? "FEAR" : "",
-      h.st.hidden ? "HID" : "",
-      h.conc ? "CONC" : ""
-    ]
-      .filter(Boolean)
-      .join(" ");
     d.addEventListener("click", () => portraitTap(i));
-    const ex = h.exh ? ` · EXH ${h.exh}` : "";
-    // a camp-task bonus until the next rest (e.g. +1AC), as a small tag in the card's top-left corner
-    const tt = h.task && !h.dead && TASK_TAG[h.task];
-    if (tt) {
+    // the newest bonus or problem, as a small tag in the card's top-left corner (all of them are on the sheet)
+    const ne = newestEffect(h);
+    if (ne) {
       d.classList.add("hasbn");
-      const T = Object.values(TASKS).find(q => q.id === h.task);
       d.insertAdjacentHTML(
         "beforeend",
-        `<span class="bn" title="${esc(T ? `${T.name}: ${T.fx} until the next rest` : tt)}">${tt}</span>`
+        `<span class="bn${ne.good ? "" : " bad"}" title="${esc(ne.name + ": " + ne.desc)}">${esc(ne.tag)}</span>`
       );
     }
     d.insertAdjacentHTML(
       "beforeend",
-      `<div class="nm"${i === 0 && mode === "explore" ? ' style="color:var(--gold)"' : ""}>${esc(h.name)}</div><div class="hb"><i style="width:${p * 100}%;background:${p > 0.5 ? "var(--good)" : p > 0.25 ? "var(--warn)" : "var(--bad)"}"></i></div><div class="hp">${tag}${ex}${cond ? " · " + cond : ""}</div>`
+      `<div class="nm"${i === 0 && mode === "explore" ? ' style="color:var(--gold)"' : ""}>${esc(h.name)}</div><div class="hb"><i style="width:${p * 100}%;background:${p > 0.5 ? "var(--good)" : p > 0.25 ? "var(--warn)" : "var(--bad)"}"></i></div><div class="hp">${tag}</div>`
     );
     box.appendChild(d);
   }
@@ -22336,14 +22338,28 @@ function drawFx(t, camX, camY) {
     if (f.type === "float" && p < 1000) {
       ctx.font = "600 9px 'Pixelify Sans', sans-serif";
       ctx.textAlign = "center";
-      outlined(f.text, f.x * TS - camX + 8, f.y * TS - camY - 10 - p / 45, f.col);
+      // kept inside the screen, even for someone standing at its very edge
+      const hw = ctx.measureText(f.text).width / 2 + 2;
+      const fx0 = Math.max(hw, Math.min(SW - hw, f.x * TS - camX + 8)),
+        fy0 = Math.max(9, Math.min(SH - 3, f.y * TS - camY - 10 - p / 45));
+      outlined(f.text, fx0, fy0, f.col);
     }
     if (f.type === "dice" && p < 1100) {
       const rolling = p < 420;
       const vals = f.pair || [f.final];
+      // the dice show above the roller, or below them if that would be off the top of the screen,
+      // and never past the screen's sides
+      const bounce = rolling ? Math.abs(Math.sin(p / 60)) * 4 : 0;
+      let dy = f.y * TS - camY - 22 - bounce;
+      if (dy < 10) dy = f.y * TS - camY + TS + 12 - bounce;
+      dy = Math.max(10, Math.min(SH - 10, dy));
+      const dx0 = Math.max(
+        vals.length > 1 ? 19 : 10,
+        Math.min(SW - (vals.length > 1 ? 19 : 10), f.x * TS - camX + 8)
+      );
       vals.forEach((v, j) => {
-        const cx = f.x * TS - camX + 8 + (vals.length > 1 ? (j ? 9 : -9) : 0),
-          cy = f.y * TS - camY - 22 - (rolling ? Math.abs(Math.sin(p / 60)) * 4 : 0);
+        const cx = dx0 + (vals.length > 1 ? (j ? 9 : -9) : 0),
+          cy = dy;
         drawD20(
           cx,
           cy,
@@ -22584,7 +22600,9 @@ function renderMenu() {
   el.innerHTML = "";
   if (menuTab === "party") {
     const focus = menuHero !== null && G.party[menuHero] ? menuHero : null;
-    if (focus !== null) heroCardTop(el, focus);
+    if (focus !== null) {
+      heroCardTop(el, focus);
+    }
     G.party.forEach((h, idx) => {
       if (focus !== null && idx !== focus) return;
       const d = document.createElement("div");
@@ -22606,7 +22624,7 @@ function renderMenu() {
       d.insertAdjacentHTML(
         "beforeend",
         `<div class="sh-h"><b>${h.nick ? esc(h.nick) + ", " : ""}${esc(RACES[h.race || "human"].name)} ${esc(h.name)}${subOf(h) ? " · " + esc(subOf(h).name) : ""}</b>${h.trait ? `<br><span class="sm">${TRAITS[h.trait].name} (likes ${TRAITS[h.trait].likes}; dislikes ${TRAITS[h.trait].dislikes}) · mood: ${(h.appr || 0) >= 5 ? "Loyal (+1 to hit and saves)" : (h.appr || 0) <= -5 ? "Unhappy (might leave!)" : (h.appr || 0) > 0 ? "Content" : (h.appr || 0) < 0 ? "Grumbling" : "Neutral"}</span>` : h.isYou ? '<br><span class="sm">That\'s you.</span>' : ""} Lv ${G.level}${h.exh ? ` <span class="tag">EXHAUSTION ${h.exh}</span>` : ""}${idx === 0 ? ' <span class="tag">LEADER</span>' : ""}<br><span class="sm">HP ${h.hp + (h.thp || 0)}/${h.maxHp}${h.thp ? ` (${h.thp} temporary)` : ""} · AC ${acOf(h)} · Speed ${speedOf(h)} · Hit Dice ${h.hdLeft}/${h.hdMax} (d${h.def.hd}) · Prof +${prof()}</span></div>
-        <div class="abl">${abl}</div>
+        ${focus === null ? effectsListHTML(h) : ""}<div class="abl">${abl}</div>
         <p class="sm"><b>${esc(w.name)}</b> ${sgn(atkBonus(h, w))} to hit, ${esc(w.dice)}${dmgBonus(h, w) ? sgn(dmgBonus(h, w)) : ""} ${w.type}${w.melee ? "" : ", range " + w.range}${a.save ? "" : ` · <b>${esc(a.name)}</b> ${sgn(atkBonus(h, a))}, ${esc(a.dice)}${dmgBonus(h, a) ? sgn(dmgBonus(h, a)) : ""}`}<br>
         Saves: ${h.info.saves.map(s => ABN[s] + " " + sgn(saveBonus(h, s))).join(", ")} · Passive Perception ${passive(h, "perception")}<br>Skills: ${sk}<br>${res}${res && slots ? "<br>" : ""}${slots}</p>`
       );
@@ -24026,6 +24044,116 @@ const COND_INFO = {
   shieldOfFaith: ["shield", "Shield of Faith", "+2 AC."],
   sof: ["shield", "Shield of Faith", "+2 AC."]
 };
+// ---------- every bonus and problem on a hero right now ----------
+// Each has a short tag (the hero's card shows the newest one) and a name and description (the character
+// sheet lists them all).
+const COND_TAG = {
+  poisoned: "PSN",
+  prone: "PRONE",
+  frightened: "FEAR",
+  restrained: "STUCK",
+  blessed: "BLESS",
+  hidden: "HID",
+  sunder: "BRACED",
+  dodge: "DODGE",
+  blinded: "BLIND",
+  invisible: "INVIS",
+  paralysed: "PARA",
+  grappled: "GRAB",
+  giant: "GIANT",
+  shieldOfFaith: "+2AC",
+  sof: "+2AC"
+};
+const COND_GOOD = {
+  blessed: 1,
+  hidden: 1,
+  sunder: 1,
+  dodge: 1,
+  invisible: 1,
+  giant: 1,
+  shieldOfFaith: 1,
+  sof: 1
+};
+function liveEffects(h) {
+  const L = [];
+  const add = (k, tag, name, desc, good) => L.push({ k, tag, name, desc, good: !!good });
+  if (h.dead) return L;
+  const T = h.task && Object.values(TASKS).find(q => q.id === h.task);
+  if (T && TASK_TAG[h.task]) add("task", TASK_TAG[h.task], T.name, `${T.fx} until the next rest.`, true);
+  if (h.insp) add("insp", "INSP", "Inspired", "You'll reroll your next failed d20.", true);
+  if (h.luck)
+    add(
+      "luck",
+      "LUCK " + h.luck,
+      "Lucky",
+      `${h.luck} luck point${h.luck > 1 ? "s" : ""} to reroll a d20.`,
+      true
+    );
+  if (h.coat)
+    add("coat", h.coat.name.toUpperCase(), `${h.coat.name} blade`, "Extra damage on the next hit.", true);
+  if (h.ward) add("ward", "WARD " + h.ward, "Arcane Ward", `Soaks the next ${h.ward} damage.`, true);
+  if (h.thp && !h.wild)
+    add("thp", `+${h.thp}HP`, "Temporary HP", `${h.thp} temporary hit points soak damage first.`, true);
+  if (h.st.raging)
+    add(
+      "rage",
+      "RAGE",
+      "Raging",
+      "Extra melee damage, resistance to weapon damage, advantage on Strength.",
+      true
+    );
+  if (h.wild)
+    add(
+      "wild",
+      h.wild.form.toUpperCase(),
+      "Wild Shape",
+      `A ${h.wild.form} (${h.wild.hp}/${h.wild.max} HP).`,
+      true
+    );
+  if (h.conc)
+    add("conc", "CONC", "Concentrating", "Taking damage means a CON save to keep the spell going.", true);
+  for (const k in COND_INFO)
+    if (h.st[k])
+      add(
+        "st_" + k,
+        COND_TAG[k] || COND_INFO[k][1].toUpperCase(),
+        COND_INFO[k][1],
+        COND_INFO[k][2],
+        COND_GOOD[k]
+      );
+  if (h.exh)
+    add(
+      "exh",
+      "EXH " + h.exh,
+      `Exhaustion ${h.exh}`,
+      `−${2 * h.exh} to every d20 roll and −${h.exh} speed. A long rest helps.`
+    );
+  return L;
+}
+// which effect arrived most recently (remembered while the game is open)
+const fxSeen = new WeakMap();
+let fxSeq = 0;
+function newestEffect(h) {
+  const list = liveEffects(h);
+  let m = fxSeen.get(h);
+  if (!m) fxSeen.set(h, (m = new Map()));
+  for (const k of [...m.keys()]) if (!list.some(e => e.k === k)) m.delete(k);
+  for (const e of list) if (!m.has(e.k)) m.set(e.k, ++fxSeq);
+  let best = null;
+  for (const e of list) if (!best || m.get(e.k) > m.get(best.k)) best = e;
+  return best;
+}
+// the list for the character sheet
+function effectsListHTML(h) {
+  const list = liveEffects(h);
+  return `<div class="fxlist"><b>Active effects</b>${
+    list.length
+      ? list
+          .map(e => `<div class="${e.good ? "good" : "bad"}"><b>${esc(e.name)}</b>: ${esc(e.desc)}</div>`)
+          .join("")
+      : '<div class="none">None right now.</div>'
+  }</div>`;
+}
 function effectsOf(h) {
   const E = [];
   const myTurn = C && C.cur === h && mode === "combat" && !busy;
@@ -24142,7 +24270,8 @@ function renderFxRow() {
   }
   for (const h of G.party) {
     if (h.dead) continue;
-    for (const e of effectsOf(h)) row.appendChild(effectChip(h, e, G.party.length > 1));
+    // only the ones you can tap to do something; everything else is on the hero cards and character sheets
+    for (const e of effectsOf(h)) if (e.f) row.appendChild(effectChip(h, e, G.party.length > 1));
   }
   row.hidden = !row.children.length;
 }
@@ -24590,7 +24719,9 @@ function heroCardTop(el, i) {
     )
   );
   el.appendChild(nav);
-  const fx = effectsOf(h);
+  // every live bonus and problem, then buttons for the ones you can act on (end Wild Shape, drop a spell...)
+  el.insertAdjacentHTML("beforeend", effectsListHTML(h));
+  const fx = effectsOf(h).filter(e => e.f);
   if (fx.length) {
     const row = document.createElement("div");
     row.className = "fxrow cardfx";
@@ -28062,18 +28193,24 @@ D2_ACT.fungus = async o => {
   }
   const h = bestAt("nature");
   const c = await choose("A cluster of pale, faintly glowing mushrooms.", [
-    { t: "IDENTIFY THEM", sub: `Nature DC 12 · ${oddsTag(h, "nature", 12)}` },
+    {
+      t: "IDENTIFY THEM",
+      sub: o.idTried ? "You couldn't tell what they are" : `Nature DC 12 · ${oddsTag(h, "nature", 12)}`,
+      dis: !!o.idTried
+    },
     { t: "JUST EAT ONE", sub: "Feeling lucky?" },
     { t: "LEAVE THEM" }
   ]);
   if (c === 2 || c < 0) return;
-  o.picked = true;
+  // they're only gone once they're actually taken: a failed identification leaves them where they are
   if (c === 0) {
     const r = await check(h, "nature", 12);
     if (!r.ok) {
+      o.idTried = true;
       await say(`The ${h.name} can't tell what they are. Better not risk it. (${r.txt})`, 1100, true);
       return;
     }
+    o.picked = true;
     if (o.kind === "poison") {
       addItem("poisonvial");
       await say(
@@ -28095,6 +28232,7 @@ D2_ACT.fungus = async o => {
     hud();
     return;
   }
+  o.picked = true;
   const L = G.party[0];
   if (o.kind === "poison") {
     await say(`The ${L.name} takes a bite... and turns green.`, 1000, true);
@@ -31191,7 +31329,11 @@ D2_ACT.skullpile = async o => toast("A heap of human skulls. Their empty eyes al
     const c = await choose(
       "A cluster of mushrooms unlike any you know: spiralled caps that shift colour as you watch.",
       [
-        { t: "EXAMINE THEM", sub: `Nature DC 15 · ${oddsTag(h, "nature", 15)}` },
+        {
+          t: "EXAMINE THEM",
+          sub: o.idTried ? "Nobody has written about these" : `Nature DC 15 · ${oddsTag(h, "nature", 15)}`,
+          dis: !!o.idTried
+        },
         { t: "EAT ONE", sub: "Who knows?" },
         { t: "LEAVE THEM" }
       ]
@@ -31201,6 +31343,7 @@ D2_ACT.skullpile = async o => toast("A heap of human skulls. Their empty eyes al
     if (c === 0) {
       const r = await check(h, "nature", 15);
       if (!r.ok) {
+        o.idTried = true;
         await say(`Nobody has ever written about these. (${r.txt})`, 1000, true);
         $("tBox").hidden = true;
         return;
