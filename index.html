@@ -11165,7 +11165,7 @@ async function tryMove(dx, dy, act) {
   if (G.aim) {
     G.aim = null;
     toast("Never mind.");
-  }
+  } else dismissToast(1200);
   busy = true;
   try {
     await doMove(dx, dy, act);
@@ -12925,6 +12925,7 @@ async function pressA() {
     return;
   }
   if (mode !== "explore" || busy || choosing || !G || G.over || G.demo) return;
+  if (toastUp && !toastUp.hint && dismissToast()) return;
   const L = G.party[0];
   if (G.stairs && G.stairs.x === L.x && G.stairs.y === L.y) {
     busy = true;
@@ -21465,6 +21466,25 @@ function prompt(text) {
   $("tText").textContent = text;
   $("tMore").hidden = true;
 }
+let toastUp = null; // the pop-up message showing now: { text, hint }
+function toastShowing() {
+  return !!(
+    toastUp &&
+    !$("tBox").hidden &&
+    !sayState &&
+    !choosing &&
+    ($("tText").textContent || "").startsWith(toastUp.text.slice(0, 30))
+  );
+}
+// a plain pop-up message closes when you press A or take a step
+// (walking only closes it once it has been up a moment, so messages that pop up mid-walk can still be read)
+function dismissToast(minAge = 0) {
+  if (!toastShowing() || Date.now() - toastUp.at < minAge) return false;
+  clearTimeout(toastT);
+  $("tBox").hidden = true;
+  toastUp = null;
+  return true;
+}
 function toast(text) {
   if (mode === "combat") return;
   if (!text) {
@@ -21472,6 +21492,7 @@ function toast(text) {
     return;
   }
   prompt(text);
+  toastUp = { text: $("tText").textContent || String(text), hint: false, at: Date.now() };
   clearTimeout(toastT);
   toastT = setTimeout(
     () => {
@@ -23529,6 +23550,7 @@ const BUMP_NAME = {
 function hintA(text) {
   if (mode === "combat") return;
   toast(text);
+  if (toastUp) toastUp.hint = true; // pressing A here should do the thing, not just close the hint
   const t = $("tText");
   if (t && !t.querySelector(".abadge")) t.insertAdjacentHTML("beforeend", ' <span class="abadge">A</span>');
   const k = $("kA");
@@ -31168,6 +31190,10 @@ async function crackInteract(o) {
   const barb = heroesUp().find(h => h.id === "barbarian" && (h.res.rage || 0) > 0 && !h.wild);
   const gun = heroesUp().find(h => h.sub === "gunslinger" && !h.wild);
   const dc = 14 + Math.floor(G.floor / 2);
+  // a druid in rat form (or one who can become a rat) squeezes through: always works, and quietly
+  const L = G.party[0];
+  const ratL = L.wild && L.wild.form === "rat";
+  const druid = ratL ? L : heroesUp().find(h => h.id === "druid" && !h.wild && (h.res.wildshape || 0) > 0);
   const c = await choose(
     "A jagged crack splits the wall. Cold air breathes through it: there's an open space on the other side.",
     [
@@ -31191,6 +31217,15 @@ async function crackInteract(o) {
             : "Needs 3 bullets' worth of powder"
           : "Needs a gunslinger",
         dis: !gun || (G.bag.bullets || 0) < 3
+      },
+      {
+        t: ratL ? "SQUEEZE THROUGH" : "DRUID: BECOME A RAT AND SQUEEZE THROUGH",
+        sub: ratL
+          ? "Scurry through and open it from the other side · always works · quiet"
+          : druid
+            ? `${druid.name}: uses a Wild Shape (${druid.res.wildshape} left) · always works · quiet`
+            : "Needs a druid with Wild Shape left",
+        dis: !druid
       },
       { t: "LEAVE IT" }
     ]
@@ -31219,6 +31254,15 @@ async function crackInteract(o) {
     await openCrack(
       o,
       `The ${gun.name} packs powder into the crack, lights the fuse and... BOOM! The wall blows apart. That was heard across the whole floor.`
+    );
+  } else if (c === 3 && druid) {
+    if (!ratL) druid.res.wildshape--;
+    G.steps += 2;
+    await openCrack(
+      o,
+      ratL
+        ? "The rat squeezes through the crack, finds a loose stone on the far side and nudges it free. The cracked section crumbles inward with barely a sound."
+        : `The ${druid.name} shrinks into a rat, squeezes through the crack and nudges a loose stone free from the far side. The cracked section crumbles inward with barely a sound, and the ${druid.name} turns back.`
     );
   }
 }
