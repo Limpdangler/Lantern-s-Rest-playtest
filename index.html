@@ -14146,6 +14146,30 @@ function makeCorpse(m) {
   }
   if (m.tr && m.tr.mind === "beast" && !HUMAN[m.key]) c.beast = true; // animal carcasses vanish once searched
 }
+// a body has to land somewhere you can reach it: if the enemy died inside a wall
+// (knocked back, shoved, phasing) or on something solid, it slumps onto the nearest open floor
+function corpseFloorOK(x, y) {
+  if (isWall(x, y)) return false;
+  if (G.objs.some(o => o.x === x && o.y === y && !o.gone && BLOCKERS[o.type])) return false;
+  return true;
+}
+function corpseSpot(x, y) {
+  if (corpseFloorOK(x, y)) return { x, y };
+  for (let r = 1; r <= 4; r++) {
+    let best = null;
+    for (let dy = -r; dy <= r; dy++)
+      for (let dx = -r; dx <= r; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+        const nx = x + dx,
+          ny = y + dy;
+        if (!corpseFloorOK(nx, ny)) continue;
+        const d = Math.abs(dx) + Math.abs(dy); // prefer straight over diagonal
+        if (!best || d < best.d) best = { x: nx, y: ny, d };
+      }
+    if (best) return { x: best.x, y: best.y };
+  }
+  return { x, y };
+}
 function corpseBasics(m) {
   G.corpses = G.corpses || [];
   const smart = [
@@ -14172,9 +14196,10 @@ function corpseBasics(m) {
     const it = rollItem(true);
     if (it) loot.items.push(it);
   }
+  const spot = corpseSpot(m.x, m.y);
   G.corpses.push({
-    x: m.x,
-    y: m.y,
+    x: spot.x,
+    y: spot.y,
     sprite: m.sprite,
     name: m.name,
     kind: m.key === "ooze" ? "puddle" : m.tr.undead ? "bones" : "body",
@@ -14272,9 +14297,12 @@ function drawCorpse(c, camX, camY) {
   ctx.filter = "brightness(0.5) saturate(0.55)";
   ctx.globalAlpha = 0.9;
   if (c.hum) {
-    ctx.translate(sx + 8, sy + 11);
+    // lying on its side, centred and shrunk a little so it stays on its own square (not in the wall)
+    const im = heroSpr(c.sprite, "f");
+    ctx.translate(sx + 8, sy + 10);
     ctx.rotate(Math.PI / 2);
-    ctx.drawImage(heroSpr(c.sprite, "f"), -14, -8);
+    ctx.scale(0.72, 0.72);
+    ctx.drawImage(im, -im.width / 2, -im.height / 2);
   } else {
     const im = monSpr(c.sprite);
     const s = c.big ? 28 : 16;
@@ -21791,8 +21819,16 @@ function draw(t, dt) {
       else drawIcon(it.item, sx, sy - (bob ? 1 : 0));
     }
   if (G.corpses)
-    for (const c of G.corpses)
+    for (const c of G.corpses) {
+      if (!c.spotOK) {
+        // bodies from older saves that ended up inside a wall get moved onto open floor once
+        const p = corpseSpot(c.x, c.y);
+        c.x = p.x;
+        c.y = p.y;
+        c.spotOK = true;
+      }
       if (G.explored[c.y][c.x] && (vis(c.x, c.y) || mode === "explore")) drawCorpse(c, camX, camY);
+    }
   const ents = [];
   for (const o of G.objs) {
     if (o.gone || o.type === "door" || !G.explored[o.y][o.x]) continue;
