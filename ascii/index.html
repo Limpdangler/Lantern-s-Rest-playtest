@@ -2091,6 +2091,42 @@ button.gtile {
   padding: 0.3em 0.6em;
   background: rgba(10, 24, 26, 0.75);
 }
+/* press-and-hold spell info */
+#spellTip {
+  position: fixed;
+  left: 50%;
+  top: max(12px, env(safe-area-inset-top, 0px));
+  transform: translateX(-50%);
+  width: min(360px, calc(100vw - 24px));
+  z-index: 50;
+  background: var(--box);
+  color: var(--box-ink);
+  border: 3px solid var(--box-edge);
+  box-shadow:
+    0 0 0 2px var(--box-edge2),
+    0 6px 18px rgba(0, 0, 0, 0.5);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-family: var(--body);
+  font-size: 15px;
+  line-height: 1.35;
+  pointer-events: none;
+}
+#spellTip b {
+  display: block;
+  font-family: var(--pixel);
+  font-size: 11px;
+  margin-bottom: 4px;
+}
+#spellTip small {
+  display: block;
+  color: #5a6070;
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+#spellTip span {
+  display: block;
+}
 
 </style>
 
@@ -18583,7 +18619,7 @@ async function prepareSpells(h) {
       }))
     );
     const c = await choose(
-      `The ${h.name} prepares today's spells: ${n} from ${pool.length} (level + ${(h.info.castAbil || "wis").toUpperCase()} modifier). ${subOf(h) && subOf(h).spells ? "Subclass spells are always ready. " : ""}Tap a spell to add or drop it.`,
+      `The ${h.name} prepares today's spells: ${n} from ${pool.length} (level + ${(h.info.castAbil || "wis").toUpperCase()} modifier). ${subOf(h) && subOf(h).spells ? "Subclass spells are always ready. " : ""}Tap a spell to add or drop it; hold one to read what it does.`,
       opts
     );
     if (c <= 0) break;
@@ -24387,8 +24423,11 @@ function hotTile(o, u, enabled) {
   );
   const info = () =>
     prompt(`${shortLabel(o.t)}: ${o.sub || ""}${o.dis ? " (Not available right now.)" : ""}`);
+  const spk = spellKeyOf(o.t);
+  if (spk) b.dataset.spell = spk; // spells: hold for a pop-up card instead (spell-tips.js)
   b.addEventListener("pointerdown", () => {
     held2 = false;
+    if (spk) return;
     clearTimeout(holdT);
     holdT = setTimeout(() => {
       held2 = true;
@@ -42165,6 +42204,94 @@ effect("goodArm", "Good Arm: +2 to hit with thrown things", {
     return base(a, t);
   };
 }
+
+// ================= press and hold a spell to see how it works; let go to hide it =================
+// works on any button whose label is a spell's name: preparing spells, the combat hotbar, hero cards, scrolls
+let spellByName = null;
+function spellKeyOf(label) {
+  if (!label) return null;
+  if (!spellByName) {
+    spellByName = {};
+    for (const k of Object.keys(SPELLS)) spellByName[SPELLS[k].name.toUpperCase()] = k;
+  }
+  const t = String(label)
+    .toUpperCase()
+    .replace(/^✓\s*/, "")
+    .replace(/^(SCROLL|WAND|CUNNING|CAST|UPCAST):\s*/, "")
+    .replace(/\s*\(.*\)$/, "")
+    .trim();
+  return spellByName[t] || null;
+}
+function spellTipHTML(k) {
+  const s = SPELLS[k];
+  const bits = [s.lvl ? `Level ${s.lvl} spell` : "Cantrip"];
+  if (s.cost) bits.push(s.cost === "bonus" ? "bonus action" : s.cost === "reaction" ? "reaction" : "action");
+  if (s.range) bits.push(s.range <= 1 ? "touch" : `range ${s.range} squares`);
+  if (s.conc) bits.push("concentration (ends if you cast another, or fail a CON save when hit)");
+  return `<b>${esc(s.name)}</b><small>${esc(bits.join(" · "))}</small><span>${esc(s.desc || "")}</span>`;
+}
+const spellTip = { t: 0, shown: false, eat: false };
+function spellTipEl() {
+  let el = document.getElementById("spellTip");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "spellTip";
+    el.hidden = true;
+    document.body.appendChild(el);
+  }
+  return el;
+}
+function hideSpellTip() {
+  clearTimeout(spellTip.t);
+  if (spellTip.shown) {
+    spellTip.shown = false;
+    spellTip.eat = true; // the release shouldn't also pick the spell
+    setTimeout(() => (spellTip.eat = false), 400);
+  }
+  spellTipEl().hidden = true;
+}
+function spellOfButton(b) {
+  if (!b) return null;
+  if (b.dataset.spell) return b.dataset.spell;
+  const lab = b.querySelector("b") || b.querySelector("span") || b;
+  return spellKeyOf(lab.textContent);
+}
+document.addEventListener(
+  "pointerdown",
+  e => {
+    const b = e.target && e.target.closest && e.target.closest("button");
+    const k = spellOfButton(b);
+    clearTimeout(spellTip.t);
+    spellTip.eat = false; // a new press is a new tap
+    if (!k || !SPELLS[k]) return;
+    spellTip.t = setTimeout(() => {
+      const el = spellTipEl();
+      el.innerHTML = spellTipHTML(k);
+      el.hidden = false;
+      spellTip.shown = true;
+    }, 400);
+  },
+  true
+);
+["pointerup", "pointercancel"].forEach(ev => document.addEventListener(ev, hideSpellTip, true));
+window.addEventListener("blur", hideSpellTip);
+document.addEventListener(
+  "click",
+  e => {
+    if (!spellTip.eat) return;
+    spellTip.eat = false;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+  },
+  true
+);
+document.addEventListener(
+  "contextmenu",
+  e => {
+    if (spellOfButton(e.target && e.target.closest && e.target.closest("button"))) e.preventDefault();
+  },
+  true
+);
 
 // ================= settings storage, controls, start-up =================
 const KEY = "lantern-crawl-settings-v4";
