@@ -7593,7 +7593,7 @@ function atkBonus(u, w) {
   return b;
 }
 function dmgBonus(u, w) {
-  if (u.side === "m" || w.cantrip) return 0;
+  if (u.side === "m" || w.cantrip || w.noMod) return 0;
   let b = abm(u, wAbil(u, w)) + (w.plus || 0) + (gearFx(u).dmg || 0);
   if (!w.melee && !w.spell) b += gearFx(u).rdmg || 0;
   if (u.st.raging && w.melee && !w.spell) b += 2;
@@ -10460,21 +10460,13 @@ function itemButtons(u) {
     B.push({ t: "BAG IS EMPTY", sub: "Find potions, oil and scrolls in chests and shops", dis: true });
   return B;
 }
-// XP for traps: 10 for the first trap disarmed on each floor, and 10 for the first one re-armed,
-// so a trap can't be disarmed and re-armed over and over for XP
-function trapXp(kind) {
-  if (!G.trapXp || G.trapXp.floor !== G.floor) G.trapXp = { floor: G.floor };
-  if (G.trapXp[kind]) return 0;
-  G.trapXp[kind] = true;
-  return 10;
-}
 async function disarm(u, t) {
   const c = await check(u, "thieves", t.dc, { adv: !!t.easy });
   if (c.ok) {
     t.done = true;
     t.disarmed = true;
-    const xp = trapXp("disarm");
-    await say(`Disarmed! (${c.txt})${xp ? ` +${xp} XP.` : ""}`, 900);
+    // (no XP for traps: disarming and re-arming could otherwise be repeated for XP)
+    await say(`Disarmed! (${c.txt})`, 900);
     if (t.type === "darts" && !t.drained) {
       t.drained = true;
       const n = anyPerk("scavenger") ? 2 : 1;
@@ -10483,10 +10475,6 @@ async function disarm(u, t) {
         `You carefully drain the poison from the dart reservoir: +${n} Poison Vial${n > 1 ? "s" : ""}.`,
         1100
       );
-    }
-    if (xp) {
-      if (C) C.xp += xp;
-      else for (const m of gainXpNow(xp)) await say(m, 1200);
     }
     return true;
   }
@@ -11349,9 +11337,7 @@ async function stepBasics(dx, dy, act) {
       t.done = true;
       if (r.ok) {
         t.disarmed = true;
-        const xp = trapXp("disarm");
-        await say(`A spectral hand dismantles the trap. (${r.txt})${xp ? ` +${xp} XP.` : ""}`, 1100, true);
-        for (const m of gainXpNow(xp)) await say(m, 1200, true);
+        await say(`A spectral hand dismantles the trap. (${r.txt})`, 1100, true);
       } else
         await say(`The spectral hand sets it off: it fires harmlessly into the air. (${r.txt})`, 1200, true);
       $("tBox").hidden = true;
@@ -16652,13 +16638,11 @@ async function rearmTrap(rg, t) {
     t.disarmed = false;
     t.ours = true;
     t.found = true;
-    const xp = trapXp("arm");
     await say(
-      `The ${rg.name} resets the ${TRAPS[t.type].name}. The next monster to step here gets a nasty surprise. (${r.txt})${xp ? ` +${xp} XP.` : ""}`,
+      `The ${rg.name} resets the ${TRAPS[t.type].name}. The next monster to step here gets a nasty surprise. (${r.txt})`,
       1600,
       true
     );
-    for (const m of gainXpNow(xp)) await say(m, 1200, true);
   } else {
     t.rearmFail = true;
     await say(`It won't reset. (${r.txt})`, 1000, true);
@@ -25062,10 +25046,32 @@ async function topple(p, u, dx, dy) {
   p.gone = true;
   G.ground[p.y][p.x] = GROUND.rubble;
   const hit = [];
-  const laid = [];
   for (const [x, y] of line) {
     const v = unitAt(x, y);
     if (v && v !== u && v.side !== "n") hit.push(v);
+  }
+  // anyone in the way is thrown to one side of the falling pillar (a random side; the other if that's blocked)
+  const thrown = [];
+  for (const v of hit) {
+    const sides =
+      Math.random() < 0.5
+        ? [
+            [-dy, dx],
+            [dy, -dx]
+          ]
+        : [
+            [dy, -dx],
+            [-dy, dx]
+          ];
+    const side = sides.find(([sx, sy]) => enterable(v, v.x + sx, v.y + sy) && !unitAt(v.x + sx, v.y + sy));
+    if (side) {
+      thrown.push(v);
+      await pushUnit(v, side[0], side[1], 1);
+    }
+  }
+  const laid = [];
+  for (const [x, y] of line) {
+    const v = unitAt(x, y);
     if (!v && !objAt(x, y) && !G.items.some(i => i.x === x && i.y === y)) {
       const o = { type: "fallen", x, y, deco: true, vert: !dx };
       G.objs.push(o);
@@ -25093,15 +25099,17 @@ async function topple(p, u, dx, dy) {
     1100,
     !C
   );
+  // the same damage as ever (3d6, a DEX save halves it), and everyone caught is knocked prone
   for (const v of hit) {
     const s = await dodgeRoll(v, 13);
     let d = roll("3d6").total;
     if (s.ok) d = Math.floor(d / 2);
-    else {
-      v.st.prone = true;
-      float(v, "PRONE", "#ffffff");
-    }
-    log(`${esc(v.name)} is caught under the pillar: ${s.txt}.`, "hurt");
+    v.st.prone = true;
+    float(v, "PRONE", "#ffffff");
+    log(
+      `${esc(v.name)} is caught by the pillar${thrown.includes(v) ? " and thrown aside" : ""}, knocked prone: ${s.txt}.`,
+      "hurt"
+    );
     await dealDamage(v, d, "bludgeoning", {});
   }
   // monsters who watch a pillar come down on their friends may lose their nerve
@@ -36124,7 +36132,7 @@ Object.assign(ITEMS, {
     price: 25,
     floor: 1,
     w: 1,
-    desc: "Throw it at an enemy within 4 squares (DEX attack): 2d6 acid. Acid stops a troll healing."
+    desc: "Throw it at an enemy within 4 squares (DEX attack). If it hits armour, the armour is eaten away: AC −2. If it hits bare skin or hide: 1d6+3 acid. Acid stops a troll healing."
   },
   brew_dex: {
     name: "Potion of Cat's Grace",
@@ -36873,7 +36881,7 @@ function clearBrews() {
     if (G.bag.acid > 0)
       B.push({
         t: "THROW ACID FLASK",
-        sub: `Action · 2d6 acid · range 4 · ${G.bag.acid} left`,
+        sub: `Action · range 4 · eats armour (AC −2), or 1d6+3 acid if they wear none · ${G.bag.acid} left`,
         cost: "action",
         dis: !act,
         f: () =>
@@ -36889,13 +36897,15 @@ function clearBrews() {
                 t,
                 {
                   name: "Acid Flask",
-                  dice: "2d6",
+                  dice: "1d6+3",
                   type: "acid",
                   range: 4,
                   melee: false,
                   thrown: true,
                   abil: "dex",
-                  improv: true
+                  improv: true,
+                  noMod: true,
+                  acidFlask: true
                 },
                 {}
               );
@@ -37171,6 +37181,38 @@ function readAlmanac2(id) {
     return base(canvas, id);
   };
 }
+
+// ---------- acid flask: armour is eaten away (AC −2), anyone without armour takes 1d6+3 acid ----------
+// which monsters wear armour (leather, hide, chain, bone plates...)
+const ARMOURED_MON = {
+  archer: 1,
+  bonearcher: 1,
+  boneknight: 1,
+  goblin: 1,
+  goblinboss: 1,
+  orc: 1,
+  orcchief: 1,
+  orchunter: 1,
+  shaman: 1,
+  skeleton: 1,
+  skelguard: 1,
+  ogre: 1
+};
+const wearsArmour = m => !!(m.rival || m.bandit || ARMOURED_MON[m.sprite] || ARMOURED_MON[m.key]);
+effect("acidFlask", "Acid Flask: eats armour (AC −2), or 1d6+3 acid against anyone without armour", {
+  onHit: async c => {
+    const t = c.t;
+    if (!c.w.acidFlask || t.side !== "m" || !wearsArmour(t) || t.acidEaten) return;
+    // armour already eaten once? then it burns them instead (the damage above stands)
+    t.acidEaten = true;
+    t.ac -= 2;
+    c.total = 0;
+    c.parts.length = 0;
+    c.parts.push("the acid eats into the armour: AC −2");
+    float(t, "AC −2", "#a0e060");
+    log(`The acid eats into the ${esc(t.name)}'s armour: AC −2 for the rest of the fight.`, "hit");
+  }
+});
 
 // ================= shields as real gear, more feats, choice order, toggle icons, periapt wear =================
 // ---------- shields ----------
