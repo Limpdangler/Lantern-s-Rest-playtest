@@ -8909,6 +8909,7 @@ async function nextTurn() {
     u.reaction = true;
     delete u.st.dodge;
     delete u.st.raised;
+    delete u.st.sunder;
     delete u.st.shieldSpell;
     delete u.st.reckless;
     u.disengaged = false;
@@ -12401,25 +12402,40 @@ async function exploreTap(x, y) {
     const d = doorAt(x, y);
     const L = G.party[0];
     if (d && d.open && !d.burnt && cheb(L, d) === 1 && !unitAt(x, y)) {
-      const ft = heroesUp().find(h => h.id === "fighter");
+      // wedging it shut is a Strength (Athletics) check by whoever is best at it, and only one try per door
+      const st = bestAt("athletics");
+      const dc = 12;
       busy = true;
       try {
         const c = await choose("An open door.", [
           { t: "CLOSE IT" },
           {
             t: "WEDGE IT SHUT",
-            sub: ft
-              ? `${ft.name}: jams it so monsters can't open it (you can kick it free)`
-              : "Needs a fighter",
-            dis: !ft
+            sub: d.wedgeTried
+              ? "You've tried; it won't stay jammed"
+              : `Athletics DC ${dc} · ${oddsTag(st, "athletics", dc)} · monsters can't open it (you can kick it free) · one try`,
+            dis: !!d.wedgeTried
           },
           { t: "LEAVE IT OPEN" }
         ]);
         if (c === 0 || c === 1) {
           d.open = false;
           if (c === 1) {
-            d.wedged = true;
-            toast("The fighter jams a spike under the door. Nothing's getting through from the other side.");
+            d.wedgeTried = true;
+            const r = await check(st, "athletics", dc);
+            if (r.ok) {
+              d.wedged = true;
+              await say(
+                `The ${st.name} jams a spike under the door and stamps it home. Nothing's getting through from the other side. (${r.txt})`,
+                1300,
+                true
+              );
+            } else
+              await say(
+                `The ${st.name} can't get the spike to bite. The door is shut, but anything could open it. (${r.txt})`,
+                1300,
+                true
+              );
           }
           computeLight();
           fov();
@@ -13001,18 +13017,61 @@ function areaKey(x, y) {
   return "c" + Math.floor(x / 6) + "," + Math.floor(y / 6);
 }
 
-// ---------- exhaustion (5e 2024: −2 to every d20 roll and −1 square of speed per level; level 6 is death) ----------
+// ---------- exhaustion (−2 to every d20 roll and −1 square of speed per level) ----------
+// Nobody dies of it here. Level 5 brings a warning; at level 6 the hero collapses, and the party has to stop
+// for a short rest (with the usual chance of an ambush). They wake at level 5.
+const EXH_CAP = 6;
 const exhOf = u => (u && u.side === "h" ? u.exh || 0 : 0);
 async function addExh(h, n, why) {
   if (!h || h.dead) return;
-  h.exh = Math.min(6, (h.exh || 0) + n);
+  h.exh = Math.min(EXH_CAP, (h.exh || 0) + n);
   float(h, "EXHAUSTION " + h.exh, "#ffb070");
-  log(`${esc(h.name)} gains exhaustion (${esc(why)}): level ${h.exh}/6.`, "hurt");
-  if (h.exh >= 6) {
-    await say(`${h.name} collapses from utter exhaustion and does not get up again.`, 1500, true);
-    await heroDies(h);
+  log(`${esc(h.name)} gains exhaustion (${esc(why)}): level ${h.exh}/${EXH_CAP}.`, "hurt");
+  if (h.exh === EXH_CAP - 1)
+    await say(
+      `${h.name} is on the brink of collapse! One more level of exhaustion and they'll drop.`,
+      1500,
+      true
+    );
+  if (h.exh >= EXH_CAP) {
+    if (mode === "combat" && C && !h.down) {
+      // in a fight they simply drop, out cold but not dying
+      h.hp = 0;
+      h.down = true;
+      h.stable = true;
+      h.st = {};
+      await say(`${h.name} collapses from utter exhaustion!`, 1400, true);
+    } else
+      await say(
+        `${h.name} collapses from utter exhaustion. The party has no choice but to stop and rest.`,
+        1600,
+        true
+      );
+    collapseSoon();
   }
   hud();
+}
+// the collapse rest happens as soon as the party is free (straight away, or once a fight is over)
+let collapseWaiting = false;
+function collapseSoon() {
+  if (collapseWaiting) return;
+  collapseWaiting = true;
+  const tick = () => {
+    if (!G || G.over) return void (collapseWaiting = false);
+    if (mode === "explore" && !busy && !choosing && !sayState) {
+      collapseWaiting = false;
+      collapseRest();
+    } else setTimeout(tick, 400);
+  };
+  setTimeout(tick, 400);
+}
+async function collapseRest() {
+  const who = G.party.filter(h => !h.dead && h.exh >= EXH_CAP);
+  if (!who.length) return;
+  for (const h of who) h.exh = EXH_CAP - 1;
+  busy = true;
+  closeMenu();
+  await restNow(false, true);
 }
 function reduceExh(h) {
   if (h.exh > 0) h.exh--;
@@ -13595,6 +13654,10 @@ async function doRest(long) {
   }
   closeMenu();
   busy = true;
+  await restNow(long);
+}
+// the rest itself (also used when someone collapses from exhaustion: a short rest that can't be refused)
+async function restNow(long, collapsed) {
   let camp;
   if (long) {
     camp = await campFlow(false);
@@ -13611,15 +13674,18 @@ async function doRest(long) {
       ? camp.type === "fire"
         ? "The party lights a small fire and beds down..."
         : "The party huddles together in the dark, no fire..."
-      : "The party rests for an hour, binding wounds...",
+      : collapsed
+        ? "Someone drops where they stand. The party drags them aside and rests for an hour..."
+        : "The party rests for an hour, binding wounds...",
     1300,
     true
   );
   const risk = campRisk(camp.type) * (camp.sanct ? 0.4 : 1);
-  if (Math.random() < risk) {
-    const near = G.mons
-      .filter(m => m.hp > 0 && !m.peace)
-      .sort((a, b) => cheb(a, G.party[0]) - cheb(b, G.party[0]));
+  const near = G.mons
+    .filter(m => m.hp > 0 && !m.peace)
+    .sort((a, b) => cheb(a, G.party[0]) - cheb(b, G.party[0]));
+  // (no monsters left on the floor: nothing can ambush you)
+  if (near.length && Math.random() < risk) {
     const gid = near[0].gid;
     const list = near.filter(m => m.gid === gid).slice(0, 4);
     for (const m of list) {
@@ -18193,6 +18259,8 @@ async function monsterPreTurn(m) {
   if (await lastStandTurn(m)) return true;
   // rival adventurers: rage, second wind, beast companions, healing friends
   if (await rivalTurnStart(m)) return true;
+  // a badly hurt person with a shield may brace to sunder it
+  await shieldBrace(m);
   // Spirit Guardians and Moonbeam
   if (await concAuraDamage(m)) return true;
   // a boss's second phase at half health
@@ -18509,28 +18577,18 @@ ITEMS.shield = {
   desc: "A sturdy wooden shield. A fighter or cleric whose shield broke can strap this one on (you can only carry one spare)."
 };
 WEIGHT.shield = 3;
-// goblins, goblin bosses and orcs carry shields
-for (const k of ["goblin", "goblinboss", "orc"]) if (MTRAITS[k]) MTRAITS[k].shield = true;
-// only people (humans, elves, dwarves and the like) are trained to sacrifice a shield to block;
-// goblins and orcs still get the shield's AC but never block with it
+// orcs carry shields; goblins and kobolds don't use them
+for (const k of ["orc"]) if (MTRAITS[k]) MTRAITS[k].shield = true;
+// only people (humans, elves, dwarves and the like) are trained to sunder a shield
 const humanLike = m =>
   !!(m.rival || m.bandit || /bandit|cultist|thug|guard|human|elf|dwarf|tiefling/.test(m.key || ""));
-effect("shieldBlock", "Shield block: reaction to take no damage from one attack (the shield breaks)", {
+// Sunder Shield: chosen as a bonus action. Until your next turn, the next attack that hits you does no damage,
+// but the shield breaks and you lose its AC (Shield Master: it only breaks half the time).
+effect("shieldSunder", "Sunder Shield: the next attack that hits does no damage, and the shield breaks", {
   damageIn: async c => {
     const u = c.u;
-    if (!C || !c.o.attack || c.n <= 0 || !hasShield(u) || !canReact(u)) return;
-    const lethal = c.n >= (u.side === "h" ? u.hp : u.hp);
-    if (u.side === "h") {
-      if (c.n < 5 && !lethal) return;
-      if (
-        !(await askReact(
-          u,
-          `Block the ${c.n} damage with your shield? You'll take none, but the shield breaks${hasFeat(u, "shieldmaster") ? " (Shield Master: only half the time)" : ""}.`
-        ))
-      )
-        return;
-    } else if (!humanLike(u) || !(lethal && Math.random() < 0.6)) return;
-    u.reaction = false;
+    if (!C || !c.o.attack || c.n <= 0 || !u.st.sunder || !hasShield(u)) return;
+    delete u.st.sunder;
     c.n = 0;
     fx.push({ type: "ring", u, col: "#d0b080", t: now() });
     const keeps = hasFeat(u, "shieldmaster") && Math.random() < 0.5;
@@ -18546,7 +18604,7 @@ effect("shieldBlock", "Shield block: reaction to take no damage from one attack 
     }
     float(u, keeps ? "BLOCKED!" : "SHIELD BREAKS!", "#e0c090");
     await say(
-      `The ${u.name} throws up a shield and takes the blow!${keeps ? " The shield holds." : " The shield splinters apart."}`,
+      `The ${u.name} takes the whole blow on the shield!${keeps ? " The shield holds." : " The shield splinters apart."}`,
       950
     );
   }
@@ -18570,7 +18628,30 @@ function shieldButtons(u) {
       afterAction();
     }
   });
+  B.push({
+    t: "SUNDER SHIELD",
+    icon: "shield",
+    sub: `Bonus action · until your next turn, the next hit does no damage, but the shield breaks${free ? " (Shield Master: only half the time)" : ""} and you lose its AC`,
+    cost: "bonus",
+    dis: !!u.st.sunder || !C.bonus,
+    f: async () => {
+      busy = true;
+      C.bonus = false;
+      u.st.sunder = true;
+      float(u, "BRACED", "#e0c090");
+      await say(`The ${u.name} braces behind the shield, ready to sacrifice it to stop the next blow.`, 900);
+      afterAction();
+    }
+  });
   return B;
+}
+// a shield-carrying person (bandit, guard, rival...) that's badly hurt may choose to sunder its shield too
+async function shieldBrace(m) {
+  if (!C || m.hp <= 0 || m.st.sunder || !humanLike(m) || !hasShield(m)) return;
+  if (m.hp > m.maxHp * 0.5 || Math.random() > 0.4) return;
+  m.st.sunder = true;
+  float(m, "BRACED", "#e0c090");
+  log(`The ${esc(m.name)} braces behind its shield, ready to sacrifice it to stop the next blow.`, "miss");
 }
 function strapShield(h) {
   if (!(G.bag.shield > 0) || !h.shieldBroken) return;
@@ -18611,7 +18692,7 @@ Object.assign(FEAT_OPTS, {
   },
   shieldmaster: {
     name: "Shield Master",
-    desc: "Fighters and clerics: Raise Shield is free, and blocking with your shield only breaks it half the time."
+    desc: "Fighters and clerics: Raise Shield is free, and Sunder Shield only breaks the shield half the time."
   }
 });
 async function humanFeats() {
@@ -23874,6 +23955,7 @@ const COND_INFO = {
   restrained: ["web", "Restrained", "Can't move. Attacks against you have advantage."],
   blessed: ["sun", "Blessed", "+1d4 to attacks and saving throws."],
   hidden: ["eye", "Hidden", "Unseen: your next attack has advantage."],
+  sunder: ["shield", "Braced", "Until your next turn, the next hit does no damage, but your shield breaks."],
   dodge: ["shield", "Dodging", "Attacks against you have disadvantage until your next turn."],
   blinded: [
     "eye",
