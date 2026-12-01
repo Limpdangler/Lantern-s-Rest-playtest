@@ -12171,8 +12171,17 @@ async function interact(o) {
       await say(`The runes are a map! (${r.txt}) The whole floor and every trap are revealed.`, 1700, true);
     } else {
       o.msg = "The runes have gone dark. Whatever they said, it's lost now.";
-      await say(`The runes flare and zap the ${h.name}! (${r.txt})`, 1200, true);
-      await dealDamage(h, roll("1d6").total, "lightning", {});
+      if (anyBg("cultist")) {
+        const c = G.party.find(x => bgOf(x, "cultist"));
+        await say(
+          `The runes flare, but ${c.nick || "the " + c.name} knows these marks from the old days and smothers the spark with a quick counter-sign. (${r.txt})`,
+          1400,
+          true
+        );
+      } else {
+        await say(`The runes flare and zap the ${h.name}! (${r.txt})`, 1200, true);
+        await dealDamage(h, roll("1d6").total, "lightning", {});
+      }
     }
     $("tBox").hidden = true;
     hud();
@@ -18703,6 +18712,7 @@ effect("shieldSunder", "Sunder Shield: the next attack that hits does no damage,
     const keeps = hasFeat(u, "shieldmaster") && Math.random() < 0.5;
     if (!keeps) {
       if (u.side === "h") {
+        u.lostShield = shieldOf(u) || u.shieldItem; // a blacksmith's apprentice can mend it at the next long rest
         u.shieldItem = null;
         u.shieldBroken = false;
       } else {
@@ -27998,7 +28008,7 @@ const SKILL_NAME = k => (k === "thieves" ? "Lockpicking" : k[0].toUpperCase() + 
 const bgBonusText = k =>
   Object.entries(BACKGROUNDS[k].sk)
     .map(([s, n]) => `+${n} ${SKILL_NAME(s)}`)
-    .join(", ");
+    .join(", ") + (BACKGROUNDS[k].extra ? "; " + BACKGROUNDS[k].extra : "");
 {
   const base = skillBonus;
   skillBonus = function (u, sk) {
@@ -40968,7 +40978,7 @@ D2_ACT.notice = async o => {
     try {
       const n = G.bag.bountyproof || 0;
       if (n > 0) {
-        const g = n * ri(40, 70) * G.floor;
+        const g = Math.round(n * ri(40, 70) * G.floor * (anyBg("bounty") ? 1.5 : 1));
         G.gold += g;
         delete G.bag.bountyproof;
         lshop.msg = `The trader pays the bounty: ${g} gold.`;
@@ -41476,6 +41486,633 @@ if (typeof ART.idx === "object" && ART.uri.startsWith("data:")) {
         const i = (y * 18 + x) * 4;
         if (px[i + 3]) f(`rgb(${px[i]},${px[i + 1]},${px[i + 2]})`, x - 1, y - 2 + b, 1, 1);
       }
+  };
+}
+
+// ================= more personalities, backgrounds and traits =================
+// helpers: does this hero (or anyone in the party) have this background?
+const bgOf = (u, k) => !!(u && u.side === "h" && u.bg === k && !u.dead && !u.bgHidden);
+const anyBg = k => !!(G && G.party.some(h => bgOf(h, k)));
+
+// ---------- personalities ----------
+Object.assign(TRAITS, {
+  curious: {
+    name: "Curious",
+    likes: "puzzles, notices, searching everything",
+    dislikes: "leaving a floor half-explored"
+  },
+  honourable: {
+    name: "Honourable",
+    likes: "sparing enemies who beg, fair talk",
+    dislikes: "sneak attacks, lying, finishing off the helpless"
+  },
+  superstitious: {
+    name: "Superstitious",
+    likes: "prayers, offerings, burying the dead",
+    dislikes: "opening coffins, touching dark altars"
+  },
+  hotheaded: {
+    name: "Hot-headed",
+    likes: "charging in, attacking first",
+    dislikes: "sneaking, paying tolls, resting"
+  },
+  loyal: {
+    name: "Loyal",
+    likes: "reviving fallen friends, rescuing people",
+    dislikes: "losing a friend, leaving someone behind"
+  },
+  thrifty: { name: "Thrifty", likes: "haggling, cold camps", dislikes: "big shopping sprees, paying tolls" },
+  glory: {
+    name: "Glory-seeker",
+    likes: "landing the killing blow, beating bosses",
+    dislikes: "someone else stealing the big kill"
+  },
+  squeamish: {
+    name: "Squeamish",
+    likes: "a warm, clean fire camp",
+    dislikes: "searching corpses, eating mystery mushrooms"
+  }
+});
+for (const k of Object.keys(TRAITS)) if (!TRAIT_KEYS.includes(k)) TRAIT_KEYS.push(k);
+Object.assign(LINES, {
+  curious: ['"Fascinating. I need to know more."', '"We didn\'t even look around properly!"'],
+  honourable: ['"That was done the right way."', '"There\'s no honour in that."'],
+  superstitious: ['"Good. Keep the spirits on our side."', '"That\'s bad luck. Really bad luck."'],
+  hotheaded: ['"YES! Get in there!"', '"Ugh. Sitting around. Sneaking. Boring."'],
+  loyal: ['"Nobody gets left behind."', '"We were supposed to look after each other."'],
+  thrifty: ['"Money saved is money earned."', '"Do you know how much that COST?"'],
+  glory: ['"Did you see that? Tell the bards!"', '"That kill was MINE."'],
+  squeamish: ['"Ah, warm and clean. Lovely."', '"Ugh. I think I\'m going to be sick."']
+});
+// how each personality feels about things the party does (old events, plus a few new ones)
+{
+  const add = (ev, o) => (EVT[ev] = Object.assign(EVT[ev] || {}, o));
+  add("puzzle", { curious: 2 });
+  add("found", { curious: 1 });
+  add("notice", { curious: 1 });
+  add("leaveearly", { curious: -2 });
+  add("spare", { honourable: 2, kind: 1, ruthless: -1 });
+  add("finish", { honourable: -2, ruthless: 1, kind: -1 });
+  add("sneakwin", { honourable: -1, hotheaded: -1 });
+  add("deceive", { honourable: -2 });
+  add("persuade", { honourable: 1, hotheaded: -1 });
+  add("pray", { superstitious: 2 });
+  add("offer", { superstitious: 1, thrifty: -1 });
+  add("bury", { superstitious: 2, pious: 1, kind: 1 });
+  add("coffin", { superstitious: -2, greedy: 1 });
+  add("darkaltar", { superstitious: -2, pious: -1 });
+  add("attackfirst", { hotheaded: 2, glory: 1 });
+  add("cleared", { hotheaded: 1 });
+  add("toll", { hotheaded: -1, thrifty: -2 });
+  add("shortrest", { hotheaded: -1 });
+  add("revive", { loyal: 2, kind: 1 });
+  add("rescue", { loyal: 2 });
+  add("allydied", { loyal: -3, kind: -1 });
+  add("dismiss", { loyal: -2 });
+  add("haggle", { thrifty: 2, greedy: 1 });
+  add("coldcamp", { thrifty: 1 });
+  add("splurge", { thrifty: -2, greedy: -1 });
+  add("firecamp", { squeamish: 1 });
+  add("corpse", { squeamish: -1 });
+  add("eatshroom", { squeamish: -2, curious: 1 });
+}
+// one hero's own reaction (for things only they care about, like their own kills)
+function approveHero(h, d, line) {
+  if (!h || h.dead || h.isYou || !h.trait || !d) return;
+  const was = h.appr || 0;
+  h.appr = Math.max(-10, Math.min(10, was + d));
+  if (d >= 2 && !h.insp) {
+    h.insp = true;
+    log(`${esc(h.nick || h.name)} is inspired! (They'll reroll their next failed d20.)`, "gold");
+  }
+  if (was < 5 && h.appr >= 5) log(`${esc(h.nick)} is now Loyal: +1 to attacks and saves.`, "gold");
+  if (was > -5 && h.appr <= -5) log(`${esc(h.nick)} is unhappy with how things are going.`, "hurt");
+  if (line) toast(`${h.nick} (${TRAITS[h.trait].name}): ${LINES[h.trait][d > 0 ? 0 : 1]}`);
+}
+// remembers which option was picked last, so we can tell "eat it" from "identify it"
+let lastPick = "";
+{
+  const base = choose;
+  choose = function (q, opts) {
+    const r = base(q, opts);
+    Promise.resolve(r).then(c => (lastPick = (opts && opts[c] && opts[c].t) || ""));
+    return r;
+  };
+}
+// glory-seekers: the killing blow
+{
+  const base = monsterDies;
+  monsterDies = async function (m, o) {
+    const was = m && m._dead;
+    const r = await base(m, o);
+    if (!was && G) {
+      const src = o && o.src;
+      const big = !!(m.boss || m.named || (m.tr && m.tr.leader));
+      for (const h of G.party) {
+        if (h.trait !== "glory" || h.dead) continue;
+        if (src === h) {
+          if (big) approveHero(h, 2, true);
+          else if (C && !C.gloryGot) {
+            C.gloryGot = true;
+            approveHero(h, 1, false);
+          }
+        } else if (big && src && src.side === "h") approveHero(h, -1, true);
+      }
+    }
+    return r;
+  };
+}
+// loyal: losing a friend
+{
+  const base = heroDies;
+  heroDies = async function (h, massive) {
+    const was = h.dead;
+    const r = await base(h, massive);
+    if (!was && h.dead && h.side === "h") approve("allydied");
+    return r;
+  };
+}
+// loyal: swapping someone out at the ladder
+{
+  const base = hireHero;
+  hireHero = function (i, out) {
+    const r = base(i, out);
+    if (out) approve("dismiss");
+    return r;
+  };
+}
+// thrifty: spending a lot in one visit to the ladder trader
+{
+  const base = openLadderShop;
+  openLadderShop = async function (...a) {
+    const p = base(...a);
+    const g0 = G.gold;
+    const r = await p;
+    if (G && g0 - G.gold >= 60 + 40 * G.floor) approve("splurge");
+    return r;
+  };
+}
+// curious: searching and finding things; reading notices
+{
+  const base = search;
+  search = async function () {
+    const before = G && G.searchMsg ? Object.keys(G.searchMsg).length : 0;
+    await base();
+    if (!G) return;
+    const key = areaKey(G.party[0].x, G.party[0].y);
+    if (Object.keys(G.searchMsg).length > before && G.searchMsg[key] === "Nothing else turns up here.")
+      approve("found");
+  };
+}
+{
+  const base = D2_ACT.notice;
+  D2_ACT.notice = async o => {
+    const first = !o.readOnce;
+    o.readOnce = true;
+    await base(o);
+    if (first) approve("notice");
+  };
+}
+// curious: heading down while rooms are still unexplored
+{
+  const base = ladderRest;
+  ladderRest = async function (...a) {
+    if (G && G.rooms) {
+      const left = G.rooms.filter(r => !(G.explored[r.cy] && G.explored[r.cy][r.cx])).length;
+      if (left >= 2) approve("leaveearly");
+    }
+    return base(...a);
+  };
+}
+// superstitious: coffins, dark altars, burying bones
+{
+  const base = D2_ACT.coffin;
+  D2_ACT.coffin = async o => {
+    const was = o.opened;
+    await base(o);
+    if (!was && o.opened) approve("coffin");
+  };
+}
+{
+  const base = D2_ACT.oldbones;
+  D2_ACT.oldbones = async o => {
+    const was = o.gone;
+    await base(o);
+    if (!was && o.gone) approve("bury");
+  };
+}
+// squeamish: corpses and mushrooms (and Strong Stomach: bad mushrooms don't poison them)
+{
+  const base = corpseInteract;
+  corpseInteract = async function (c) {
+    const was = c.searched;
+    if (!was && c.loot && c.loot.gold && !c.packrat && anyPerk("packrat")) {
+      c.packrat = true;
+      c.loot.gold = Math.ceil(c.loot.gold * 1.1);
+    }
+    await base(c);
+    if (!was && c.searched) approve("corpse");
+  };
+}
+{
+  const base = D2_ACT.fungus;
+  D2_ACT.fungus = async o => {
+    const was = o.picked;
+    lastPick = "";
+    G._eatShroom = true;
+    try {
+      await base(o);
+    } finally {
+      G._eatShroom = false;
+    }
+    if (!was && o.picked && /^(JUST )?EAT/.test(lastPick)) approve("eatshroom");
+  };
+}
+{
+  const base = dealDamage;
+  dealDamage = async function (u, amt, type, o) {
+    if (G && G._eatShroom && type === "poison" && perkOf(u, "strongstomach") && amt > 0) {
+      float(u, "STRONG STOMACH", "#a0e0a0");
+      log(`${esc(u.name)} has a Strong Stomach: the bad mushroom does nothing.`, "lv");
+      return 0;
+    }
+    return base(u, amt, type, o);
+  };
+}
+
+// ---------- backgrounds ----------
+Object.assign(BACKGROUNDS, {
+  blacksmith: {
+    name: "Blacksmith's Apprentice",
+    sk: { athletics: 2 },
+    extra: "mends a broken shield at each long rest",
+    story:
+      "Six years at the forge, pumping bellows and hammering out horseshoes. My master said I had the arms for it but not the patience. He was right about the patience."
+  },
+  cook: {
+    name: "Camp Cook",
+    sk: { survival: 2 },
+    extra: "a hot meal gives temporary HP; cold camps heal more",
+    story:
+      "I cooked for a logging camp up north. Forty hungry men and one pot. You learn to make anything taste good, and I mean anything. Don't ask what was in the stew."
+  },
+  cartographer: {
+    name: "Cartographer",
+    sk: { history: 2 },
+    extra: "sketches a few rooms of each new floor on the map",
+    story:
+      "I drew maps for the Royal Survey. Mountains, rivers, borders. Then someone paid me double to map a dungeon, and I've been chasing that blank space on the page ever since."
+  },
+  ratcatcher: {
+    name: "Rat-catcher",
+    sk: { stealth: 2 },
+    extra: "rats and bats only notice the party up close",
+    story:
+      "Sewers, cellars, granaries. I've caught more rats than you've had hot dinners. They're cleverer than people think. Quieter too. I learned to be quieter."
+  },
+  cultist: {
+    name: "Former Cultist",
+    sk: { religion: 2 },
+    extra: "reads dark runes safely; dark altars don't wake their guards",
+    story:
+      "I wore the red robes for two years. Chanted the chants, lit the black candles. One night I saw what they were really summoning, and I ran. I still know the signs."
+  },
+  bounty: {
+    name: "Bounty Hunter",
+    sk: { insight: 2 },
+    extra: "bounties pay 50% more; points out enemy leaders (+1 to hit them)",
+    story:
+      "Wanted posters were my bread and butter. Thieves, deserters, a duke's runaway nephew once. The trick is always the same: find the one giving orders."
+  },
+  lamplighter: {
+    name: "Lamplighter",
+    sk: { investigation: 2 },
+    extra: "the lantern burns oil 20% slower",
+    story:
+      "Every dusk I walked the city with a ladder and a long pole, lighting lamp after lamp. Three hundred of them. I know every trick to make a wick last the night."
+  },
+  deserter: {
+    name: "Army Deserter",
+    sk: { athletics: 1, stealth: 1 },
+    extra: "camps are much harder to ambush",
+    story:
+      "I marched with the King's Fourth for two years. Then they ordered us to burn a village. I left that night. You don't forget how to pick a safe camp, though."
+  },
+  fisher: {
+    name: "Fisher",
+    sk: { survival: 1, perception: 1 },
+    extra: "catches a fish (+1 ration) on long rests near water",
+    story:
+      "My family fished the same lake for five generations. Then the lake dried up. Turns out underground pools have fish too, if you're patient. Blind, white, ugly fish. Still food."
+  },
+  stonemason: {
+    name: "Stonemason",
+    sk: { investigation: 2 },
+    extra: "spots secret doors and cracked walls nearby",
+    story:
+      "I built cathedral walls for twelve years. Every stone has a story, and bad stonework shouts at me. Whoever dug this place cut a lot of corners."
+  }
+});
+// Blacksmith's Apprentice, Camp Cook, Fisher (and the traits Firestarter and Strong Stomach): after a night's rest
+{
+  const base = applyLongRest;
+  applyLongRest = async function (camp) {
+    const fed = (G.bag.ration || 0) > 0;
+    const lines = (await base(camp)) || [];
+    try {
+      const alive = G.party.filter(h => !h.dead);
+      // Strong Stomach: still heals on a night without food
+      if (!fed)
+        for (const h of alive)
+          if (perkOf(h, "strongstomach")) {
+            if (camp.type === "fire") h.hp = h.maxHp;
+            else h.hp = Math.max(h.hp, Math.ceil(h.maxHp / 2), 1);
+            lines.push(`${h.nick || h.name} has a Strong Stomach: they heal anyway, living off scraps.`);
+          }
+      // Camp Cook
+      const cook = alive.find(h => bgOf(h, "cook"));
+      if (cook && fed) {
+        if (camp.type === "fire") {
+          const n = 2 + Math.floor(G.level / 2);
+          for (const h of alive) h.thp = Math.max(h.thp || 0, n);
+          lines.push(`${cook.nick || cook.name} cooks a proper hot meal: everyone gets ${n} temporary HP.`);
+        } else {
+          for (const h of alive) h.hp = Math.max(h.hp, Math.ceil((h.maxHp * 3) / 4));
+          lines.push(
+            `${cook.nick || cook.name} makes even cold rations taste good: everyone heals to at least three-quarters HP.`
+          );
+        }
+      }
+      // Blacksmith's Apprentice: mend one broken shield
+      const smith = alive.find(h => bgOf(h, "blacksmith"));
+      if (smith) {
+        const b = alive.find(h => h.lostShield && !h.shieldItem);
+        if (b) {
+          b.shieldItem = b.lostShield;
+          b.lostShield = null;
+          b.shieldBroken = false;
+          lines.push(
+            `${smith.nick || smith.name} hammers ${b === smith ? "their" : "the " + b.name + "'s"} broken shield back into shape by the fire.`
+          );
+        }
+      }
+      // Fisher: water nearby means fish
+      const fisher = alive.find(h => bgOf(h, "fisher"));
+      if (fisher) {
+        const L = G.party[0];
+        let wet = false;
+        for (let y = L.y - 8; y <= L.y + 8 && !wet; y++)
+          for (let x = L.x - 8; x <= L.x + 8; x++) {
+            if (!inB(x, y)) continue;
+            const g = gnd(x, y);
+            if (g === GROUND.water || g === GROUND.deep) {
+              wet = true;
+              break;
+            }
+          }
+        if (wet) {
+          addItem("ration");
+          lines.push(`${fisher.nick || fisher.name} fishes in the nearby water overnight: +1 ration.`);
+        }
+      }
+      // Firestarter
+      if (camp.type === "fire" && anyPerk("firestarter") && Math.random() < 0.5) {
+        addItem("firewood");
+        lines.push("A Firestarter gets the fire going with scraps and dry moss: no firewood used.");
+      }
+      hud();
+    } catch (e) {}
+    return lines;
+  };
+}
+// Cartographer: a few rooms of each new floor are already sketched on the map
+{
+  const base = genFloor;
+  genFloor = function (...a) {
+    const r = base(...a);
+    try {
+      const c = G.party.find(h => bgOf(h, "cartographer"));
+      if (c && G.rooms && G.explored) {
+        const rooms = shuffle(G.rooms.filter(q => !q.lair)).slice(0, 3);
+        for (const q of rooms)
+          for (let y = q.y - 1; y <= q.y + q.h; y++)
+            for (let x = q.x - 1; x <= q.x + q.w; x++)
+              if (inB(x, y) && G.explored[y]) G.explored[y][x] = true;
+        if (rooms.length)
+          log(
+            `${esc(c.nick || c.name)} the Cartographer sketches ${rooms.length} rooms of this floor onto the map.`,
+            "lv"
+          );
+      }
+    } catch (e) {}
+    return r;
+  };
+}
+// Rat-catcher: vermin only notice the party up close
+const isVermin = m => /^(rat|bat)|rats?$|bats?$|swarm/.test(m.key || "");
+{
+  const base = noticesParty;
+  noticesParty = function (m) {
+    if (anyBg("ratcatcher") && isVermin(m) && !heroesUp().some(h => cheb(h, m) <= 1)) return false;
+    return base(m);
+  };
+}
+// Former Cultist: dark altars and red runes
+{
+  const base = D2_ACT.darkaltar;
+  D2_ACT.darkaltar = async o => {
+    const was = o.taken;
+    const calm = !was && o.risen && anyBg("cultist");
+    if (calm) o.risen = false;
+    await base(o);
+    if (calm && !o.taken) o.risen = true;
+    if (!was && o.taken) {
+      approve("darkaltar");
+      if (calm) {
+        const c = G.party.find(h => bgOf(h, "cultist"));
+        await say(
+          `${c.nick || "The " + c.name} murmurs the old words of release before the candles finish flaring. The skulls around the altar stay still.`,
+          1500,
+          true
+        );
+        $("tBox").hidden = true;
+      }
+    }
+  };
+}
+{
+  const base = D2_ACT.pentagram;
+  D2_ACT.pentagram = async o => {
+    const c = G.party.find(h => bgOf(h, "cultist"));
+    if (c)
+      toast(
+        `${c.nick || c.name} reads the red runes: "A binding. Whoever touches the altar wakes its guards. I know the words to keep them asleep."`
+      );
+    else return base(o);
+  };
+}
+// Bounty Hunter: points out leaders; +1 to hit them
+{
+  const base = startCombat;
+  startCombat = async function (o) {
+    const r = base(o);
+    try {
+      const b = G.party.find(h => bgOf(h, "bounty") && !h.down);
+      if (b && C) {
+        const lead = G.mons.find(
+          m => m.inCombat && m.hp > 0 && !m.bountyMarked && (m.boss || (m.tr && m.tr.leader))
+        );
+        if (lead) {
+          lead.bountyMarked = true;
+          float(lead, "LEADER", "#ffd060");
+          log(
+            `${esc(b.nick || b.name)} the Bounty Hunter points out the ${esc(lead.name)}: "That one gives the orders." (+1 to hit it)`,
+            "gold"
+          );
+        }
+      }
+    } catch (e) {}
+    return r;
+  };
+}
+effect("bountyLeader", "Bounty Hunter: +1 to hit enemy leaders", {
+  attackMods: c => {
+    if (!c.a || c.a.side !== "h" || !c.t || c.t.side !== "m") return;
+    if (!(c.t.boss || (c.t.tr && c.t.tr.leader)) || !anyBg("bounty")) return;
+    c.bonus += 1;
+    c.notes.push("bounty hunter: leader +1");
+  }
+});
+// Lamplighter: 20% less oil
+{
+  const base = burnFuel;
+  burnFuel = function (n) {
+    if (anyBg("lamplighter")) {
+      G._fuelFrac = (G._fuelFrac || 0) + n * 0.8;
+      n = Math.floor(G._fuelFrac);
+      G._fuelFrac -= n;
+      if (!n) return;
+    }
+    return base(n);
+  };
+}
+// Army Deserter: lower ambush odds at camp
+{
+  const base = campRisk;
+  campRisk = function (...a) {
+    return base(...a) * (anyBg("deserter") ? 0.5 : 1);
+  };
+}
+// Stonemason: bad stonework shouts at them
+function masonSpots() {
+  if (!G || mode !== "explore") return;
+  const m = heroesUp().find(h => bgOf(h, "stonemason"));
+  if (!m) return;
+  if (G.secret && !G.secret.found && cheb(m, G.secret) <= 3) {
+    revealSecret();
+    toast(
+      `${m.nick || "The " + m.name} the Stonemason frowns at the wall: "That's no natural joint. There's a door here."`
+    );
+    log("The stonemason finds a secret door!", "gold");
+  }
+  for (const o of G.objs) {
+    if (o.type !== "crack" || o.found || o.gone || cheb(m, o) > 3) continue;
+    o.found = true;
+    toast(
+      `${m.nick || "The " + m.name} the Stonemason spots a cracked wall to the ${dirTo(G.party[0], o)}: there's a space behind it.`
+    );
+    log("The stonemason spots a crack in the wall.", "gold");
+  }
+}
+{
+  const base = passiveDetect;
+  passiveDetect = function (...a) {
+    const r = base(...a);
+    try {
+      masonSpots();
+    } catch (e) {}
+    return r;
+  };
+}
+
+// ---------- traits ----------
+Object.assign(PERKS, {
+  nightowl: {
+    name: "Night Owl",
+    desc: "Sees and fights normally two squares out in the dark (instead of one)."
+  },
+  quietstep: { name: "Quiet Step", desc: "+2 to Stealth." },
+  goodarm: { name: "Good Arm", desc: "+2 to hit with anything thrown: daggers, javelins, flasks." },
+  luckycharm: { name: "Lucky Charm", desc: "Once per floor, a natural 1 is rerolled." },
+  packrat: { name: "Packrat", desc: "The party finds 10% more gold in chests and on bodies." },
+  firestarter: { name: "Firestarter", desc: "Half the time, a fire camp doesn't use up firewood." },
+  strongstomach: {
+    name: "Strong Stomach",
+    desc: "Bad mushrooms never poison them, and they still heal on a night with no food."
+  }
+});
+{
+  const base = skillBonus;
+  skillBonus = (u, sk) => base(u, sk) + (sk === "stealth" && perkOf(u, "quietstep") ? 2 : 0);
+}
+effect("goodArm", "Good Arm: +2 to hit with thrown things", {
+  attackMods: c => {
+    if (!c.w || !c.w.thrown || !perkOf(c.a, "goodarm")) return;
+    c.bonus += 2;
+    c.notes.push("good arm +2");
+  }
+});
+{
+  const base = d20;
+  d20 = function (adv, dis, u) {
+    const r = base(adv, dis, u);
+    if (r.r === 1 && G && perkOf(u, "luckycharm") && u.charmFloor !== G.floor) {
+      u.charmFloor = G.floor;
+      float(u, "LUCKY CHARM", "#ffe080");
+      log(`${esc(u.name)}'s Lucky Charm: the natural 1 is rerolled.`, "gold");
+      return base(adv, dis, u);
+    }
+    return r;
+  };
+}
+{
+  const base = chestLoot;
+  chestLoot = async function (o, ...a) {
+    if (o && o.loot && o.loot.gold && !o.packrat && anyPerk("packrat")) {
+      o.packrat = true;
+      o.loot.gold = Math.ceil(o.loot.gold * 1.1);
+    }
+    return base(o, ...a);
+  };
+}
+// Night Owl: sees two squares into the dark
+{
+  const base = fov;
+  fov = function (...a) {
+    const r = base(...a);
+    try {
+      for (const h of G.party) {
+        if (h.dead || h.down || !perkOf(h, "nightowl")) continue;
+        for (let dy = -2; dy <= 2; dy++)
+          for (let dx = -2; dx <= 2; dx++) {
+            const x = h.x + dx,
+              y = h.y + dy;
+            if (!inB(x, y)) continue;
+            const k = y * G.W + x;
+            if (G.vis.has(k) || !los(h.x, h.y, x, y)) continue;
+            G.vis.add(k);
+            G.explored[y][x] = true;
+          }
+      }
+    } catch (e) {}
+    return r;
+  };
+}
+{
+  const base = canSee;
+  canSee = function (a, t) {
+    if (perkOf(a, "nightowl") && cheb(a, t) <= 2 && los(a.x, a.y, t.x, t.y)) return true;
+    return base(a, t);
   };
 }
 
