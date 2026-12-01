@@ -18747,6 +18747,26 @@ ITEMS.shield = {
 WEIGHT.shield = 3;
 // orcs carry shields
 for (const k of ["orc"]) if (MTRAITS[k]) MTRAITS[k].shield = true;
+// every ordinary enemy rolls its HP within ±20% of its type's usual HP (10 HP → 8 to 12),
+// and its XP goes up or down to match. Bosses keep their set HP.
+// Decided from the square, floor and seed, so it doesn't change the run's other random rolls.
+{
+  const base = mkMon;
+  mkMon = function (t, x, y, boss) {
+    const m = base(t, x, y, boss);
+    if (!boss && m.hp > 1 && !t.fixedHp) {
+      const v =
+        Math.sin(x * 127.1 + y * 311.7 + (G ? (G.floor || 0) * 53.3 + (G.seed || 0) * 0.017 : 0)) * 24634.6345;
+      const r = v - Math.floor(v);
+      const lo = Math.max(1, Math.round(m.hp * 0.8)),
+        hi = Math.round(m.hp * 1.2);
+      const hp = lo + Math.floor(r * (hi - lo + 1));
+      if (m.xp) m.xp = Math.max(1, Math.round((m.xp * hp) / m.hp));
+      m.hp = m.maxHp = hp;
+    }
+    return m;
+  };
+}
 // goblins and kobolds only sometimes carry one: [chance, does the listed AC already include a shield?]
 // With a shield they get +2 AC; they never sunder it (only people do, see humanLike).
 const SOMETIMES_SHIELD = { goblin: [0.4, true], goblinboss: [0.5, true], kobold: [0.2, false] };
