@@ -2890,7 +2890,7 @@ const FEATS = {
   chide: {
     name: "Cunning: Hide",
     cost: "bonus",
-    desc: "Bonus action: Stealth check. If hidden, your next attack has advantage and enemies struggle to hit you."
+    desc: "Bonus action: Stealth check, only when behind cover, in darkness or out of sight. While hidden, enemies can't see or target you, and your next attack has advantage."
   },
   volley: {
     name: "Volley",
@@ -9546,9 +9546,13 @@ function featButtons(u) {
     }
     if (f === "secondwind") dis = dis || u.hp >= u.maxHp;
     if (f === "rage") dis = dis || u.st.raging;
+    const hideWhy = f === "chide" ? hideBlocker(u) : "";
+    if (hideWhy) dis = true;
     B.push({
       t: F.name.toUpperCase(),
-      sub: `${F.cost === "free" ? "free" : F.cost === "bonus" ? "bonus action" : "action"}${left !== null ? ` · ${left} left` : ""}`,
+      sub:
+        hideWhy ||
+        `${F.cost === "free" ? "free" : F.cost === "bonus" ? "bonus action" : "action"}${left !== null ? ` · ${left} left` : ""}`,
       dis,
       f: () => FEAT_RUN[f](u)
     });
@@ -9734,27 +9738,74 @@ const FEAT_RUN = {
     afterAction();
   }
 };
+// ---------- hiding ----------
+// Can an enemy see this hero clearly? Not if the hero is out of its line of sight, behind good cover,
+// or in darkness it can't see through (rogues stay unseen in the dark even from creatures with darkvision).
+function seesClearly(e, u) {
+  if (cheb(e, u) > 10 || !los(e.x, e.y, u.x, u.y)) return false;
+  const dark = !litAt(u.x, u.y) && (!(e.tr && e.tr.dv) || u.id === "rogue");
+  return !dark && coverOf(e, u) < 2;
+}
+// why this hero can't hide right now ("" if they can): only behind cover, in darkness or out of sight
+function hideBlocker(u) {
+  if (u.st.hidden) return "Already hidden";
+  const foes = G.mons.filter(m => m.hp > 0 && m.inCombat && !m.neutral);
+  if (foes.some(e => cheb(e, u) === 1)) return "An enemy is right next to you";
+  const ex = foes.find(e => seesClearly(e, u));
+  return ex ? `The ${ex.name} can see you: get behind cover, into darkness or out of sight` : "";
+}
 async function tryHide(u) {
-  const watchers = foesOf(u).filter(e => los(e.x, e.y, u.x, u.y) && cheb(e, u) <= 10);
-  if (foesOf(u).some(e => cheb(e, u) === 1)) {
-    await say("You can't hide with an enemy right next to you.", 900);
+  const why = hideBlocker(u);
+  if (why) {
+    await say(why + ".", 1000);
     return;
   }
+  const watchers = G.mons.filter(
+    e => e.hp > 0 && e.inCombat && !e.neutral && los(e.x, e.y, u.x, u.y) && cheb(e, u) <= 10
+  );
   const shade = !litAt(u.x, u.y);
-  const exposed = watchers.filter(e => {
-    const dark = shade && (!(e.tr && e.tr.dv) || u.id === "rogue");
-    return !dark && coverOf(e, u) < 2;
-  });
-  if (exposed.length) {
-    await say(`The ${exposed[0].name} can see you clearly. Get into darkness or behind cover first.`, 1000);
-    return;
-  }
   const dc = Math.max(10, ...watchers.map(e => passive(e, "perception")));
   const c = await check(u, "stealth", dc, { adv: shade && u.id === "rogue" });
   if (c.ok) {
     u.st.hidden = true;
-    await say(`Hidden! (${c.txt}) Your next attack has advantage.`, 950);
+    // enemies who search have to beat this to find you
+    u.hideDC = c.total;
+    await say(
+      `Hidden! (${c.txt}) Enemies can't see or target you, and your next attack has advantage.`,
+      1100
+    );
   } else await say(`Spotted. (${c.txt})`, 850);
+}
+// at the start of a monster's turn: it spots anyone who stepped into its clear view, and if it has
+// nobody to fight it searches for hidden heroes (its Perception against their Stealth). True if it searched.
+async function seekHidden(m) {
+  const hid = G.party.filter(h => !h.dead && !h.down && h.st.hidden);
+  if (!hid.length) return false;
+  for (const h of hid)
+    if (seesClearly(m, h) || cheb(m, h) === 1) {
+      delete h.st.hidden;
+      float(h, "SPOTTED", "#ffb070");
+      await say(`The ${m.name} spots the ${h.name} out in the open!`, 900);
+    }
+  if (targetsOf(m).length) return false;
+  const near = hid.filter(h => h.st.hidden && cheb(m, h) <= 8);
+  if (!near.length) return false;
+  const r = rnd(20) + (passive(m, "perception") - 10);
+  const found = near.filter(h => r >= (h.hideDC || 10));
+  if (found.length) {
+    for (const h of found) {
+      delete h.st.hidden;
+      float(h, "FOUND", "#ffb070");
+    }
+    await say(
+      `The ${m.name} searches... and finds the ${found.map(h => h.name).join(" and the ")}! (Perception ${r})`,
+      1100
+    );
+  } else {
+    float(m, "SEARCHING", "#c0c0c0");
+    log(`The ${esc(m.name)} searches for you but finds nothing (Perception ${r}).`, "miss");
+  }
+  return true;
 }
 // ---------- spells ----------
 const SPELL_RUN = {
@@ -10156,10 +10207,11 @@ function actionButtonsBasics(u) {
         }
       })
   });
+  const hideWhy = hideBlocker(u);
   B.push({
     t: "HIDE",
-    sub: "Action: Stealth check in darkness or behind cover",
-    dis: !act,
+    sub: hideWhy || "Action: Stealth check (you're behind cover, in darkness or out of sight)",
+    dis: !act || !!hideWhy,
     f: async () => {
       busy = true;
       C.actions--;
@@ -10614,6 +10666,8 @@ async function monsterTurn(m) {
     await fleeTurn(m, move);
     return;
   }
+  // hidden heroes can't be seen or targeted; a monster with nobody to fight searches for them instead
+  if (await seekHidden(m)) return;
   const targets = targetsOf(m);
   if (!targets.length) return;
   if (T.aggressive && !targets.some(h => cheb(h, m) === 1)) {
@@ -27460,7 +27514,7 @@ function fireKit(m) {
 async function monsterFire(m) {
   if (!FIREBUGS[m.key] || m.fleeing) return false;
   fireKit(m);
-  const foes = heroesUp().filter(h => cheb(h, m) <= 7);
+  const foes = heroesUp().filter(h => cheb(h, m) <= 7 && !h.st.hidden);
   if (!foes.length) return false;
   // grab a burning torch off the wall
   if (!m.torch) {
@@ -28777,7 +28831,8 @@ async function thaumaturgy(h, inFight) {
 // ================= fights the party walks into: sides (teams) in combat, skirmishes, aftermaths =================
 // ---------- teams: monsters on different teams fight each other; a "neutral" team leaves the party alone ----------
 function targetsOf(m) {
-  const out = m.neutral ? [] : heroesUp().slice();
+  // (hidden heroes can't be seen or targeted)
+  const out = m.neutral ? [] : heroesUp().filter(h => !h.st.hidden);
   if (C || m.team)
     for (const q of G.mons)
       if (
