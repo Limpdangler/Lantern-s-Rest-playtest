@@ -2418,7 +2418,7 @@ button.gtile {
   </div>
   <div class="strip" id="strip" hidden></div>
   <div class="party" id="party"></div>
-  <div class="hud"><span>FLOOR <b id="flT">–</b></span><span>LV <b id="lvT">–</b></span><span id="faW">FATIGUE <b id="faT">–</b></span><span>GOLD <b id="goT">–</b></span><span>RATIONS <b id="fdT">–</b></span><span>WOOD <b id="wdT">–</b></span><span>LIGHT <b id="liT">–</b></span><span id="caW">CARRY <b id="caT">–</b></span><span class="goalW">GOAL <b id="glT">–</b></span></div>
+  <div class="hud"><span>FLOOR <b id="flT">–</b></span><span>LV <b id="lvT">–</b></span><span id="faW">FATIGUE <b id="faT">–</b></span><span>GOLD <b id="goT">–</b></span><span>RATIONS <b id="fdT">–</b></span><span>WOOD <b id="wdT">–</b></span><span>LIGHT <b id="liT">–</b></span><span>OIL <b id="oiT">–</b></span><span id="caW">CARRY <b id="caT">–</b></span><span class="goalW">GOAL <b id="glT">–</b></span></div>
   <div class="fxrow" id="fxRow" hidden></div>
   <div class="tgl" id="tglRow"><button class="chip" id="tgSneak" type="button">SNEAK</button><button class="chip" id="tgLight" type="button">LIGHT ON</button><button class="chip" id="tgSearch" type="button">SEARCH</button><button class="chip" id="tgSkills" type="button">ABILITIES</button></div>
   <div class="log" id="log" aria-live="polite"></div>
@@ -2480,7 +2480,7 @@ button.gtile {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 02 Dec 2026, 18:23 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 02 Dec 2026, 18:39 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -22097,6 +22097,7 @@ function hud() {
   $("glT").textContent = G.goal ? (G.goal.done ? "✓ " : G.goal.failed ? "✗ " : "") + G.goal.desc : "–";
   $("fdT").textContent = G.bag.ration || 0;
   $("wdT").textContent = G.bag.firewood || 0;
+  if ($("oiT")) $("oiT").textContent = G.bag.oil || 0;
   $("liT").textContent = G.light && G.fuel > 0 ? Math.ceil((G.fuel / FUEL_MAX) * 100) + "%" : "OFF";
   $("tgSneak").classList.toggle("on", !!G.sneak);
   $("tgSneak").textContent = G.sneak ? "SNEAKING" : "SNEAK";
@@ -44126,11 +44127,22 @@ ITEMS.water = {
     if (!nearWater(G.party[0]) || !((G.bag.bottle || 0) > 0)) return A;
     A.push({
       t: "FILL BOTTLES",
-      sub: `Fill ${G.bag.bottle} empty bottle${G.bag.bottle > 1 ? "s" : ""} with water from the puddle`,
+      sub: `Fill ${G.bag.bottle > 1 ? "some of your " + G.bag.bottle + " empty bottles" : "your empty bottle"} with water from the puddle`,
       f: async () => {
-        const n = G.bag.bottle || 0;
-        if (!n) return;
-        delete G.bag.bottle;
+        const have = G.bag.bottle || 0;
+        if (!have) return;
+        let n = 1;
+        if (have > 1) {
+          // how many to fill
+          const opts = [{ t: "FILL ONE", k: 1 }, { t: "FILL TWO", k: 2 }];
+          if (have > 2) opts.push({ t: `FILL ALL ${have}`, k: have });
+          opts.push({ t: "CANCEL", k: 0 });
+          const c = await choose(`You have ${have} empty bottles. How many do you want to fill with water?`, opts);
+          $("tBox").hidden = true;
+          n = (opts[c] && opts[c].k) || 0;
+          if (!n) return;
+        }
+        takeItem("bottle", n);
         addItem("water", n);
         G.steps += 2;
         toast(
@@ -44527,7 +44539,7 @@ document.addEventListener("click", e => {
 
 // ================= the stats line as little pictures instead of words =================
 // floor: a staircase · fatigue: a lightning bolt · gold: a gold pile · rations: a leg of meat · wood: firewood
-// light: a torch · carry: a bag with a weight in it · goal: a target with an arrow in the bullseye. LV stays as words.
+// light: a torch · oil: an oil flask · carry: a bag with a weight in it · goal: a target with an arrow in the bullseye. LV stays as words.
 // (each picture has its name as a tooltip, for anyone unsure what it means)
 
 // a 16x16 picture from rows of letters, with a dark outline drawn round it
@@ -44599,6 +44611,25 @@ const HUD_ICONS = {
       { Y: "#ffd83a", O: "#f09a1a" }
     ),
   // a leg of meat on the bone
+  // a glass flask of lantern oil with a cork
+  oil: () =>
+    hudPix(
+      [
+        "......CCCC......",
+        "......cccc......",
+        ".......GG.......",
+        ".......GG.......",
+        "......GWGG......",
+        ".....GWEEGG.....",
+        "....GWEEEEGG....",
+        "....GWOOOOOG....",
+        "....GOOOOOOG....",
+        "....GOOOOODG....",
+        "....GOOOODDG....",
+        "....GGGGGGGG...."
+      ],
+      { C: "#c08a50", c: "#8a5a2c", G: "#8fb0c0", W: "#f4fbff", E: "#cfe4ee", O: "#f2b632", D: "#c07a18" }
+    ),
   rations: () =>
     hudPix(
       [
@@ -44686,7 +44717,7 @@ function hudIcon(kind) {
       if (kind === "gold") {
         const im = monSpr("gold");
         x.drawImage(im, 0, 0, im.width, im.height, 0, 0, 16, 16);
-      } else drawIconTo(c, kind === "wood" ? "firewood" : "torch");
+      } else drawIconTo(c, kind === "wood" ? "firewood" : kind === "oil" ? "oil" : "torch");
     } catch (e) {}
   }
   c.className = "hi";
@@ -44703,6 +44734,7 @@ function hudIcon(kind) {
     ["fdT", "rations", "Rations"],
     ["wdT", "wood", "Firewood"],
     ["liT", "light", "Light"],
+    ["oiT", "oil", "Lantern oil (flasks left to refill the lantern)"],
     ["caT", "carry", "Carrying (weight / most you can carry)"],
     ["glT", "goal", "Goal for this floor"]
   ];
