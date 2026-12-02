@@ -44109,7 +44109,8 @@ function a3TileColours() {
 {
   const base = draw;
   draw = function (t, dt) {
-    if (G.demo || !cv.clientWidth) {
+    // the title screen and the campfire scene (stories, resting) are painted pictures: show them as they are
+    if (G.demo || campScene || !cv.clientWidth) {
       A3.on = false;
       if (A3.oc) A3.oc.hidden = A3.bar.hidden = A3.tag.hidden = true;
       if (A3GL.c) A3GL.c.style.display = A3GL.fxo.style.display = "none";
