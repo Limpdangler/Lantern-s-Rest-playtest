@@ -46051,11 +46051,24 @@ function a3DrawThing(p, X0, t) {
   const bob = Math.floor(t / 300) % 2;
   if (p.m) drawMon(p.m, p.m.dx - 24 - X0, p.m.dy - 56, t);
   else if (p.h) {
+    // which way they face is on the map; turn it to match the camera, so someone walking away from the
+    // camera shows their back whichever way the view is turned
+    const h = p.h,
+      f0 = h.face,
+      fl0 = h.flip;
+    const q = ((Math.round((A3.yawTo + 90) / 90) % 4) + 4) % 4;
+    let x = f0 === "s" ? (fl0 ? -1 : 1) : 0,
+      y = f0 === "b" ? -1 : f0 === "f" ? 1 : 0;
+    for (let i = 0; i < q; i++) [x, y] = [y, -x];
+    h.face = x ? "s" : y < 0 ? "b" : "f";
+    h.flip = x < 0;
     noTurnArrow = true;
     try {
-      drawHero(p.h, p.h.dx - 24 - X0, p.h.dy - 56, t);
+      drawHero(h, h.dx - 24 - X0, h.dy - 56, t);
     } finally {
       noTurnArrow = false;
+      h.face = f0;
+      h.flip = fl0;
     }
   } else if (p.o) drawObj(p.o, X0 + 24, 56, t);
   else if (p.floorObj) drawObj(p.floorObj, X0 + 24, 56, t);
@@ -46399,7 +46412,8 @@ function a3TileColours() {
     // times a second, for flickering torches and rippling water)
     {
       let sum = 0;
-      for (const h of G.party) sum += h.dx * 3 + h.dy * 7 + (h.hp || 0);
+      for (const h of G.party)
+        sum += h.dx * 3 + h.dy * 7 + (h.hp || 0) + (h.face === "b" ? 1e5 : h.face === "s" ? (h.flip ? 2e5 : 3e5) : 0);
       for (const m of G.mons) sum += m.dx * 5 + m.dy * 11 + (m.hp || 0);
       if (G.scout) sum += G.scout.dx + G.scout.dy * 3;
       const sig = [
