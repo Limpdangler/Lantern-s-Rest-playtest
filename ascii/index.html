@@ -16627,14 +16627,15 @@ function classActions(h) {
         t: "BLESS WATER",
         sub: !ok
           ? "Stand in or next to a puddle"
-          : (G.bag.bottle || 0) < 1
-            ? "Needs an empty bottle to hold it"
+          : (G.bag.bottle || 0) < 1 && (G.bag.water || 0) < 1
+            ? "Needs an empty bottle (or a flask of water) to hold it"
             : used
               ? "You've blessed all the water you can until you rest"
               : "Fill a bottle from the puddle and pray over it: Holy Water",
-        dis: !ok || (G.bag.bottle || 0) < 1 || used,
+        dis: !ok || ((G.bag.bottle || 0) < 1 && (G.bag.water || 0) < 1) || used,
         f: async () => {
-          takeItem("bottle");
+          if ((G.bag.bottle || 0) > 0) takeItem("bottle");
+          else takeItem("water");
           addItem("holywater");
           G.holyMade = (G.holyMade || 0) + 1;
           G.steps += 6;
@@ -43955,6 +43956,62 @@ async function doubleCross() {
   await say(`The ${groupName(g)} who hired you step out of the dark, weapons drawn. ${line}`, 1800, true);
   $("tBox").hidden = true;
   angerGroup(g, `The ${esc(groupName(g))} double-cross you!`);
+}
+
+// ================= empty bottles in loot, filling them at puddles, and blessing water during a long rest =================
+ITEMS.bottle.w = 3; // empty bottles now turn up in chests and loot now and then
+ITEMS.bottle.desc =
+  "An empty glass bottle. Weighs nothing. Fill it with water at a puddle, or with oil at a barrel to make an oil flask.";
+ITEMS.water = {
+  name: "Flask of Water",
+  kind: "supply",
+  price: 2,
+  floor: 1,
+  w: 0,
+  wt: 0.5,
+  desc: "A bottle of plain water from a puddle. If a cleric or paladin is in the party during a long rest, they bless it into Holy Water."
+};
+// any hero standing in or next to water can fill the party's empty bottles
+{
+  const base = classActions;
+  classActions = function (h) {
+    const A = base(h);
+    if (!G || mode !== "explore" || h.id === "beast" || h.wild) return A;
+    if (!nearWater(G.party[0]) || !((G.bag.bottle || 0) > 0)) return A;
+    A.push({
+      t: "FILL BOTTLES",
+      sub: `Fill ${G.bag.bottle} empty bottle${G.bag.bottle > 1 ? "s" : ""} with water from the puddle`,
+      f: async () => {
+        const n = G.bag.bottle || 0;
+        if (!n) return;
+        delete G.bag.bottle;
+        addItem("water", n);
+        G.steps += 2;
+        toast(
+          `The ${h.name} fills ${n > 1 ? n + " bottles" : "a bottle"} with water. A cleric or paladin could bless ${n > 1 ? "them" : "it"} during a long rest.`
+        );
+        hud();
+      }
+    });
+    return A;
+  };
+}
+// a long rest with a cleric or paladin: every flask of water becomes holy water
+{
+  const base = longRestBasics;
+  longRestBasics = async function (...a) {
+    const lines = await base(...a);
+    const n = G.bag.water || 0;
+    const priest = G.party.find(h => !h.dead && !h.down && (h.id === "cleric" || h.id === "paladin"));
+    if (n && priest) {
+      delete G.bag.water;
+      addItem("holywater", n);
+      const l = `Before sleeping, the ${priest.name} prays over the water flasks: ${n} Holy Water.`;
+      log(l, "magic");
+      if (Array.isArray(lines)) lines.push(l);
+    }
+    return lines;
+  };
 }
 
 // ================= PC layout: a detailed card for each hero, on the right =================
