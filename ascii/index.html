@@ -2396,6 +2396,64 @@ button.gtile {
   background: radial-gradient(circle at 35% 30%, #f3e3b8, #c8a860 60%, #8a6c30);
 }
 
+/* the bag: items as compact cards, two (or more on wide screens) to a row */
+.baggrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+  align-items: start;
+}
+.item.bagcard {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  margin: 0;
+  padding: 8px;
+  min-width: 0;
+  height: 100%;
+  box-sizing: border-box;
+}
+.item.bagcard > canvas {
+  align-self: flex-start;
+}
+.item.bagcard > div:not(.acts):not(.idnote) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.3;
+}
+.item.bagcard .sm {
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+.item.bagcard .acts {
+  margin-top: auto;
+  flex-direction: column;
+  align-items: stretch;
+}
+.item.bagcard .acts .chip {
+  width: 100%;
+  white-space: normal;
+  font-size: 11px;
+  padding: 5px 6px;
+}
+.idnote {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.3;
+  padding: 5px 6px;
+  border-radius: 5px;
+}
+.idnote.ok {
+  background: #2e5a34;
+  color: #d8ffd8;
+}
+.idnote.bad {
+  background: #5a2e2e;
+  color: #ffd8d0;
+}
+
 </style>
 
 <div class="app" id="app">
@@ -2480,7 +2538,7 @@ button.gtile {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 02 Dec 2026, 18:39 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 02 Dec 2026, 18:47 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -23425,10 +23483,15 @@ function renderMenu() {
     );
     const ids = Object.keys(G.bag);
     if (!ids.length) el.insertAdjacentHTML("beforeend", "<p class='help'>Your bag is empty.</p>");
+    // the items as cards, two (or more) to a row
+    const grid = document.createElement("div");
+    grid.className = "baggrid";
+    el.appendChild(grid);
     for (const id of ids) {
       const it = ITEMS[id];
       const d = document.createElement("div");
-      d.className = "item";
+      d.className = "item bagcard";
+      d.dataset.id = id;
       const ic = document.createElement("canvas");
       ic.width = ic.height = 16;
       d.appendChild(ic);
@@ -23438,6 +23501,9 @@ function renderMenu() {
         "beforeend",
         `<div><b>${esc(itemName(id))} ×${G.bag[id]}</b><br><span class="sm">${esc(itemDesc(id))}</span></div>`
       );
+      // what happened when you last tried to identify this item shows on the item itself
+      if (bagNote && bagNote.id === id && performance.now() - bagNote.at < 120000)
+        d.insertAdjacentHTML("beforeend", `<div class="idnote ${bagNote.ok ? "ok" : "bad"}">${esc(bagNote.msg)}</div>`);
       const acts = document.createElement("div");
       acts.className = "acts";
       const btn = (t, f, dis) => {
@@ -23464,11 +23530,18 @@ function renderMenu() {
         btn(
           pot ? "TASTE IT (MEDICINE)" : "IDENTIFY (ARCANA)",
           async () => {
-            await identify(id);
-            const msg = $("menuBody").querySelector(".msg");
-            const keep = msg ? msg.textContent : "";
+            const am = alertMenu;
+            let said = "";
+            alertMenu = t => (said = t);
+            try {
+              await identify(id);
+            } finally {
+              alertMenu = am;
+            }
+            bagNote = { id, msg: said, ok: isKnown(id), at: performance.now() };
             renderMenu();
-            if (keep) alertMenu(keep);
+            const card = $("menuBody").querySelector(`.bagcard[data-id="${id}"]`);
+            if (card) card.scrollIntoView({ block: "nearest" });
           },
           G.idTried.has(id)
         );
@@ -23623,7 +23696,7 @@ function renderMenu() {
           renderMenu();
         });
       d.appendChild(acts);
-      el.appendChild(d);
+      grid.appendChild(d);
     }
   }
   if (G && G.seed !== undefined)
@@ -23694,8 +23767,13 @@ function alertMenu(t) {
   el.querySelectorAll(".msg").forEach(m => m.remove());
   el.insertAdjacentHTML("afterbegin", `<p class="msg">${esc(t)}</p>`);
 }
+let bagNote = null; // the last identify attempt, shown on that item's card
 function drawIconTo(canvas, id) {
   const c2 = canvas.getContext("2d");
+  if (id === "oil" && typeof HUD_ICONS !== "undefined" && HUD_ICONS.oil) {
+    c2.drawImage(HUD_ICONS.oil(), 0, 0); // the same golden oil flask as on the stats line
+    return;
+  }
   if (id === "bottle") {
     c2.globalAlpha = 0.55;
     c2.drawImage(monSpr("potion", { r: "#c8d4dc", R: "#8a98a4" }), 0, 0);
