@@ -44594,7 +44594,7 @@ function a3TileColours() {
         const vis = seen(ix, iy);
         // the light here
         let L;
-        if (!vis) L = [0.24, 0.24, 0.3];
+        if (!vis) L = [0.33, 0.33, 0.4];
         else if (!darkRule) L = [1, 1, 1];
         else
           L = lightAt(
@@ -44604,8 +44604,13 @@ function a3TileColours() {
             side ? nx : 0,
             side ? ny : 0,
             side ? 0 : 1,
-            litAt(ix, iy) ? 0.13 : 0.18
+            litAt(ix, iy) ? 0.19 : 0.25
           );
+        // outlines and doors stay readable however dark it is (same as the graphics-card version)
+        let minL = 0,
+          keepCol = false;
+        const colH = hgt[ti];
+        const openAt = (x, y) => x < 0 || y < 0 || x >= GW || y >= GH || !solid[y * GW + x];
         let g,
           br,
           bgK = 0.5,
@@ -44616,13 +44621,42 @@ function a3TileColours() {
           cb = tileCol[tc + 2];
         if (side) {
           const along = nx ? py : px;
+          const fa = a3fr(along);
           if (kd === 2) {
-            // a closed door: wooden planks
-            cr = 142;
-            cg = 94;
-            cb = 50;
-            g = a3fr(along * 4) < 0.16 ? "|" : a3fr(pz * 3) < 0.18 ? "=" : "#";
-            br = 1;
+            // a closed door: warm wooden planks in a bright frame
+            keepCol = true;
+            if (fa < 0.1 || fa > 0.9 || pz > colH - 0.12) {
+              [cr, cg, cb] = [236, 178, 72];
+              g = "█";
+              br = 1.15;
+              minL = 0.85;
+            } else {
+              [cr, cg, cb] = [176, 112, 52];
+              g = a3fr(along * 4) < 0.16 ? "|" : a3fr(pz * 3) < 0.18 ? "=" : "#";
+              br = 1.1;
+              minL = 0.7;
+            }
+          } else if (pz > colH - 0.07) {
+            // the top edge of a wall: a pale outline
+            g = "█";
+            br = 1.25;
+            cr = Math.max(cr, 150);
+            cg = Math.max(cg, 150);
+            cb = Math.max(cb, 160);
+            minL = 0.5;
+          } else if (pz < 0.05) {
+            g = "_";
+            br = 0.3;
+          } else if (
+            (fa < 0.05 || fa > 0.95) &&
+            (nx ? openAt(ix, iy + (fa < 0.5 ? -1 : 1)) : openAt(ix + (fa < 0.5 ? -1 : 1), iy))
+          ) {
+            g = "|";
+            br = 1.25;
+            cr = Math.max(cr, 150);
+            cg = Math.max(cg, 150);
+            cb = Math.max(cb, 160);
+            minL = 0.45;
           } else {
             // a wall: bricks in the wall's colour
             const row = Math.floor(pz * 4),
@@ -44640,9 +44674,31 @@ function a3TileColours() {
             }
           }
         } else if (kd && pz > A3_STUB + 0.01) {
-          // the top of a wall or door
-          g = a3hash(Math.floor(px * 5), Math.floor(py * 5)) < 0.5 ? "#" : "=";
-          br = 0.75;
+          // the top of a wall or door, outlined where it meets open floor
+          const tx = a3fr(px),
+            ty = a3fr(py);
+          const edge =
+            (tx < 0.08 && openAt(ix - 1, iy)) ||
+            (tx > 0.92 && openAt(ix + 1, iy)) ||
+            (ty < 0.08 && openAt(ix, iy - 1)) ||
+            (ty > 0.92 && openAt(ix, iy + 1));
+          if (kd === 2) {
+            keepCol = true;
+            [cr, cg, cb] = edge ? [236, 178, 72] : [176, 112, 52];
+            g = edge ? "█" : "=";
+            br = 1.1;
+            minL = edge ? 0.85 : 0.7;
+          } else if (edge) {
+            g = "█";
+            br = 1.25;
+            cr = Math.max(cr, 150);
+            cg = Math.max(cg, 150);
+            cb = Math.max(cb, 160);
+            minL = 0.5;
+          } else {
+            g = a3hash(Math.floor(px * 5), Math.floor(py * 5)) < 0.5 ? "#" : "=";
+            br = 0.75;
+          }
         } else {
           // the floor: flagstones, or water
           const gt = G.ground[iy][ix];
@@ -44686,12 +44742,16 @@ function a3TileColours() {
           }
         }
         cGlyph[idx] = g;
-        if (!vis) {
-          // remembered, not seen: dim and grey
+        if (!vis && !keepCol) {
+          // remembered, not seen: dim and grey (doors keep their colour)
           const m = (cr + cg + cb) / 3;
           cr = cr * 0.4 + m * 0.6;
           cg = cg * 0.4 + m * 0.6;
           cb = cb * 0.4 + m * 0.6;
+        }
+        if (minL > 0) {
+          const k = vis ? minL : minL * 0.75;
+          L = [Math.max(L[0], k), Math.max(L[1], k), Math.max(L[2], k)];
         }
         cFg[idx] = pack(
           (cr * br * fgK * L[0] + 6) | 0,
@@ -44982,7 +45042,8 @@ const A3_GL_GLYPHS = [
   "#",
   "=",
   "*",
-  "o"
+  "o",
+  "█"
 ];
 const A3GL = { ready: false, failed: false };
 
@@ -45092,20 +45153,53 @@ void main() {
   bool vis = (flags & 2) != 0, lit = (flags & 4) != 0;
   int kb = int(m.b * 255.0 + 0.5), kd = kb / 16, gt = kb - kd * 16;
   vec3 L;
-  if (!vis) L = vec3(0.24, 0.24, 0.3);
+  if (!vis) L = vec3(0.33, 0.33, 0.4);
   else if (uDark == 0) L = vec3(1.0);
-  else if (side) L = lightAt(P + vec3(n * 0.02, 0.0), vec3(n, 0.0), lit ? 0.13 : 0.18);
-  else L = lightAt(P + vec3(0.0, 0.0, 0.02), vec3(0.0, 0.0, 1.0), lit ? 0.13 : 0.18);
+  else if (side) L = lightAt(P + vec3(n * 0.02, 0.0), vec3(n, 0.0), lit ? 0.19 : 0.25);
+  else L = lightAt(P + vec3(0.0, 0.0, 0.02), vec3(0.0, 0.0, 1.0), lit ? 0.19 : 0.25);
+  // outlines and doors stay readable however dark it is (set below)
+  float minL = 0.0;
+  bool keepCol = false;
+  float colH = m.r * 2.0; // how tall this square stands
   vec3 col = texelFetch(uCol, c, 0).rgb * 255.0;
   int g;
   float br;
   if (side) {
     float along = n.x != 0.0 ? P.y : P.x;
+    float fa = fract(along);
     if (kd == 2) {
-      // a closed door: wooden planks
-      col = vec3(142.0, 94.0, 50.0);
-      g = fract(along * 4.0) < 0.16 ? 13 : fract(P.z * 3.0) < 0.18 ? 18 : 17;
-      br = 1.0;
+      // a closed door: warm wooden planks in a bright frame, glowing a little so it's easy to spot
+      keepCol = true;
+      if (fa < 0.1 || fa > 0.9 || P.z > colH - 0.12) {
+        col = vec3(236.0, 178.0, 72.0);
+        g = 21;
+        br = 1.15;
+        minL = 0.85;
+      } else {
+        col = vec3(176.0, 112.0, 52.0);
+        g = fract(along * 4.0) < 0.16 ? 13 : fract(P.z * 3.0) < 0.18 ? 18 : 17;
+        br = 1.1;
+        minL = 0.7;
+        // the handle
+        if (abs(fa - 0.72) < 0.06 && abs(P.z - colH * 0.45) < 0.08) { col = vec3(255.0, 220.0, 120.0); g = 20; minL = 0.9; }
+      }
+    } else if (P.z > colH - 0.07) {
+      // the top edge of a wall: a pale outline, so walls stand out from the floor at a glance
+      g = 21;
+      br = 1.25;
+      col = max(col, vec3(150.0, 150.0, 160.0));
+      minL = 0.5;
+    } else if (P.z < 0.05) {
+      // where the wall meets the floor: a dark line
+      g = 12;
+      br = 0.3;
+    } else if ((fa < 0.05 || fa > 0.95) &&
+               solidAt(c + (n.x != 0.0 ? ivec2(0, fa < 0.5 ? -1 : 1) : ivec2(fa < 0.5 ? -1 : 1, 0))) == 0.0) {
+      // an outside corner of a wall: outlined too
+      g = 13;
+      br = 1.25;
+      col = max(col, vec3(150.0, 150.0, 160.0));
+      minL = 0.45;
     } else {
       // a wall: bricks in the wall's colour
       float row = floor(P.z * 4.0), off = mod(row, 2.0) == 1.0 ? 0.5 : 0.0;
@@ -45118,9 +45212,25 @@ void main() {
       }
     }
   } else if (kd > 0 && P.z > uStub + 0.01) {
-    // the top of a wall or door
-    g = hash(floor(P.xy * 5.0)) < 0.5 ? 17 : 18;
-    br = 0.75;
+    // the top of a wall or door, outlined where it meets open floor
+    vec2 tq = fract(P.xy);
+    bool edge = (tq.x < 0.08 && solidAt(c + ivec2(-1, 0)) == 0.0) || (tq.x > 0.92 && solidAt(c + ivec2(1, 0)) == 0.0) ||
+                (tq.y < 0.08 && solidAt(c + ivec2(0, -1)) == 0.0) || (tq.y > 0.92 && solidAt(c + ivec2(0, 1)) == 0.0);
+    if (kd == 2) {
+      keepCol = true;
+      col = edge ? vec3(236.0, 178.0, 72.0) : vec3(176.0, 112.0, 52.0);
+      g = edge ? 21 : 18;
+      br = 1.1;
+      minL = edge ? 0.85 : 0.7;
+    } else if (edge) {
+      g = 21;
+      br = 1.25;
+      col = max(col, vec3(150.0, 150.0, 160.0));
+      minL = 0.5;
+    } else {
+      g = hash(floor(P.xy * 5.0)) < 0.5 ? 17 : 18;
+      br = 0.75;
+    }
   } else {
     if (gt == 1 || gt == uDeep) {
       // water
@@ -45157,11 +45267,12 @@ void main() {
       }
     }
   }
-  if (!vis) {
-    // remembered, not seen: dim and grey
+  if (!vis && !keepCol) {
+    // remembered, not seen: dim and grey (doors keep their colour, so you can find your way back)
     float mm = (col.r + col.g + col.b) / 3.0;
     col = col * 0.4 + mm * 0.6;
   }
+  if (minL > 0.0) L = max(L, vec3(vis ? minL : minL * 0.75));
   vec3 fg = clamp((col * br * 1.6 * L + 6.0) / 255.0, 0.0, 1.0);
   vec3 bg = clamp(col * br * 0.5 * L / 255.0, 0.0, 1.0);
   o0 = vec4(fg, float(g) / 255.0);
