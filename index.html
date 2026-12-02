@@ -1380,7 +1380,7 @@ input.err {
 .app.wide {
   max-width: none;
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr) clamp(320px, 26vw, 420px);
+  grid-template-columns: minmax(0, 1fr) clamp(340px, 30vw, 540px);
   grid-template-rows: auto minmax(0, 1fr);
   gap: 12px 18px;
   padding: 14px 20px;
@@ -2225,12 +2225,118 @@ button.gtile {
   padding: 6px 16px;
   margin-left: 20px;
 }
-.app.wide #rail {
-  padding-top: 4px;
+/* the menu buttons sit right beside the game screen */
+#screenRow {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 10px;
 }
-.app.wide .railbtn {
-  border-left: 0;
-  border-radius: 0 10px 10px 0;
+.app.wide #rail {
+  padding-top: 0;
+  width: 64px;
+  flex: none;
+}
+/* a detailed card for each hero on the right: AC, weapon, proficiency, what comes back on a rest */
+#partyDet {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+/* on a short window the cards scroll, so the log and D-pad below always fit */
+#colR > #partyDet {
+  flex: 0 1 auto;
+  min-height: 90px;
+  overflow-y: auto;
+}
+#partyDet:empty {
+  display: none;
+}
+.pd {
+  background: var(--shell-dark);
+  border: 2px solid #143032;
+  border-radius: 10px;
+  padding: 6px 8px 7px;
+  color: var(--cream);
+  font-size: 12.5px;
+  line-height: 1.35;
+  cursor: pointer;
+  min-width: 0;
+}
+.pd.cur {
+  border-color: var(--gold);
+}
+.pd.down {
+  opacity: 0.7;
+}
+.pd .pdh {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.pd .pdh canvas {
+  width: 16px;
+  height: 28px;
+  image-rendering: pixelated;
+  flex: none;
+}
+.pd .pdn {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+.pd .pdn b {
+  display: block;
+  color: var(--gold);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pd .pdn small {
+  display: block;
+  opacity: 0.75;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pd .ac {
+  flex: none;
+  font-family: var(--pixel);
+  font-size: 10px;
+  background: #143032;
+  border-radius: 6px;
+  padding: 4px 5px 3px;
+  text-align: center;
+  line-height: 1.2;
+}
+.pd .ac i {
+  display: block;
+  font-style: normal;
+  font-size: 13px;
+  color: #fff;
+}
+.pd .hb {
+  margin: 4px 0 2px;
+}
+.pd .pdl {
+  overflow-wrap: anywhere;
+}
+.pd .pdl em {
+  font-style: normal;
+  color: var(--gold);
+}
+.pd .pdk {
+  font-size: 10.5px;
+  opacity: 0.7;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  margin-right: 3px;
+}
+.pd .pip {
+  letter-spacing: 1px;
+  color: #8fd0ff;
 }
 
 </style>
@@ -42680,6 +42786,103 @@ function fixTrapSpots() {
   };
 }
 
+// ================= PC layout: a detailed card for each hero, on the right =================
+// AC, weapon (to hit and damage), proficiency, speed, Hit Dice, what comes back on a short or long rest,
+// spell slots and their newest bonus or problem. Tap a card for the full character sheet.
+function pdPips(n, max) {
+  return '<span class="pip">' + "●".repeat(Math.max(0, n)) + "○".repeat(Math.max(0, max - n)) + "</span>";
+}
+function pdWeapon(h, w) {
+  if (!w) return "";
+  if (w.save)
+    return `<em>${esc(w.name)}</em> DC ${8 + prof() + abm(h, w.abil || (h.info && h.info.castAbil) || "wis")} ${esc(w.dice || "")}`;
+  const db = dmgBonus(h, w);
+  return `<em>${esc(w.name)}</em> ${sgn(atkBonus(h, w))} · ${esc(w.dice || "")}${db ? sgn(db) : ""}`;
+}
+function renderPartyDetail() {
+  const box = document.getElementById("partyDet");
+  if (!box) return;
+  const app = document.getElementById("app");
+  if (!G || G.demo || !app || !app.classList.contains("wide") || !box.isConnected) {
+    if (box.innerHTML) box.innerHTML = "";
+    return;
+  }
+  const out = [];
+  G.party.forEach((h, i) => {
+    const hp = h.wild ? h.wild.hp : h.hp,
+      mx = h.wild ? h.wild.max : h.maxHp;
+    const p = Math.max(0, Math.min(1, hp / mx));
+    const st = h.dead
+      ? "DEAD"
+      : h.down
+        ? h.stable
+          ? "STABLE"
+          : "DOWN"
+        : `HP ${h.thp && !h.wild ? `<span style="color:#7dff5a">${hp + h.thp}</span>` : hp}/${mx}${h.thp && !h.wild ? ` <span class="pdk">(+${h.thp} temp)</span>` : ""}${h.wild ? ` <span class="pdk">${esc(h.wild.form)} form</span>` : ""}`;
+    const lines = [];
+    let w = null,
+      a = null;
+    try {
+      w = weaponOf(h, "main");
+      a = weaponOf(h, "alt");
+    } catch (e) {}
+    if (w) lines.push(pdWeapon(h, w));
+    if (a && a !== w && a.name !== (w && w.name)) lines.push(pdWeapon(h, a));
+    lines.push(
+      `<span class="pdk">Prof</span>+${prof()} &nbsp;<span class="pdk">Speed</span>${speedOf(h)} &nbsp;<span class="pdk" title="Hit Dice: spent on a short rest to heal">HD</span>${h.hdLeft}/${h.hdMax} d${h.def.hd}`
+    );
+    const sr = [],
+      lr = [];
+    for (const k of featRes(h)) {
+      if (!RES[k]) continue;
+      const t = `${esc(RES[k].name)} ${h.res[k] || 0}/${RES[k].max(G.level)}`;
+      (RES[k].rest === "sr" ? sr : lr).push(t);
+    }
+    if (sr.length) lines.push(`<span class="pdk">Short rest</span>${sr.join(" · ")}`);
+    if (lr.length) lines.push(`<span class="pdk">Long rest</span>${lr.join(" · ")}`);
+    if (h.slots && h.slots.length) {
+      const m = slotMax(h);
+      lines.push(
+        `<span class="pdk">Slots</span>` +
+          h.slots.map((v, k) => `L${k + 1} ${pdPips(v, m[k])}`).join(" &nbsp;")
+      );
+    }
+    const ne = typeof newestEffect === "function" ? newestEffect(h) : null;
+    if (ne) lines.push(`<span style="color:${ne.good ? "#9fe08a" : "#ff8a7a"}">${esc(ne.name)}</span>`);
+    const sub = typeof subOf === "function" && subOf(h) ? " · " + subOf(h).name : "";
+    out.push(
+      `<div class="pd${C && C.cur === h ? " cur" : ""}${h.down || h.dead ? " down" : ""}" data-i="${i}" title="Tap for ${esc(h.name)}'s full character sheet">` +
+        `<div class="pdh"><canvas width="16" height="${CH_H}" data-i="${i}"></canvas><div class="pdn"><b>${esc(h.nick || h.name)}</b><small>${esc((RACES[h.race || "human"] || {}).name || "")} ${esc(h.name)}${esc(sub)} · Lv ${G.level}</small></div><div class="ac">AC<i>${acOf(h)}</i></div></div>` +
+        `<div class="hb"><i style="width:${p * 100}%;background:${p > 0.5 ? "var(--good)" : p > 0.25 ? "var(--warn)" : "var(--bad)"}"></i></div>` +
+        `<div class="pdl">${st}</div>` +
+        lines.map(l => `<div class="pdl">${l}</div>`).join("") +
+        `</div>`
+    );
+  });
+  box.innerHTML = out.join("");
+  for (const c of box.querySelectorAll("canvas")) {
+    const h = G.party[+c.dataset.i];
+    const x = c.getContext("2d");
+    if (h.wild) x.drawImage(wildSpr(h), 0, 10);
+    else x.drawImage(heroSpr(h.look || h.id, "f", 0, h.race), 0, 0);
+  }
+}
+document.addEventListener("click", e => {
+  const card = e.target.closest && e.target.closest("#partyDet .pd");
+  if (!card || !G) return;
+  if (mode === "explore" && !busy && !choosing) openMenu("party", 0, +card.dataset.i);
+});
+{
+  const base = hud;
+  hud = function (...a) {
+    const r = base(...a);
+    try {
+      renderPartyDetail();
+    } catch (e) {}
+    return r;
+  };
+}
+
 // ================= settings storage, controls, start-up =================
 const KEY = "lantern-crawl-settings-v4";
 function loadSettings() {
@@ -43295,7 +43498,11 @@ const WIDE_TOP = 46,
         padY = parseFloat(bs.paddingTop) + parseFloat(bs.paddingBottom) + bezelExtra(bz);
       const wt = $("wideTop");
       const sh = (wt ? wt.offsetHeight + 10 : WIDE_TOP) + WIDE_BOTTOM;
-      const w = col.clientWidth - padX,
+      const rl = $("rail");
+      const w =
+          col.clientWidth -
+          padX -
+          (rl && rl.parentElement && rl.parentElement.id === "screenRow" ? rl.offsetWidth + 10 : 0),
         h = col.clientHeight - sh - padY;
       let sc = Math.min(w / 240, h / 160);
       if (sc >= 3) sc = Math.floor(sc);
@@ -43459,7 +43666,9 @@ Object.assign(GLYPHS, {
     colA = mk("colA"),
     colB = mk("colB"),
     colC = mk("colC"),
-    wideTop = mk("wideTop"); // PC: the party cards (and the turn order in fights) in a row above the screen
+    wideTop = mk("wideTop"), // PC: the party cards (and the turn order in fights) in a row above the screen
+    screenRow = mk("screenRow"), // PC: the menu buttons right beside the game screen
+    partyDet = mk("partyDet"); // PC: a detailed card for each hero, on the right
   const toggleLog = () => {
     app.classList.toggle("showlog");
     const b = $("railLog");
@@ -43512,8 +43721,7 @@ Object.assign(GLYPHS, {
   const LAYOUTS = {
     // which element goes where, in order
     pc: [
-      [rail, []],
-      [colL, ["bezel", "fxRow", "tglRow", "cPanel", "chPanel"]],
+      [colL, ["fxRow", "tglRow", "cPanel", "chPanel"]],
       [colR, ["log", "controls"]]
     ],
     land: [
@@ -43542,7 +43750,7 @@ Object.assign(GLYPHS, {
     if (L === cur) return;
     cur = L;
     const firstOv = app.querySelector(".ov");
-    for (const c of [rail, colL, colR, colA, colB, colC, keys, wideTop]) c.remove();
+    for (const c of [rail, colL, colR, colA, colB, colC, keys, wideTop, screenRow, partyDet]) c.remove();
     for (const k in el) if (k !== "top") el[k].remove();
     app.classList.remove("wide", "land", "port");
     app.classList.add(L === "pc" ? "wide" : L);
@@ -43553,13 +43761,16 @@ Object.assign(GLYPHS, {
       }
     };
     if (L === "pc") {
-      app.insertBefore(rail, firstOv);
       app.insertBefore(colL, firstOv);
       app.insertBefore(colR, firstOv);
       colL.appendChild(wideTop);
       put(wideTop, ["party", "strip"]);
-      put(colL, LAYOUTS.pc[1][1]);
-      put(colR, LAYOUTS.pc[2][1]);
+      colL.appendChild(screenRow);
+      screenRow.appendChild(rail);
+      put(screenRow, ["bezel"]);
+      put(colL, LAYOUTS.pc[0][1]);
+      colR.appendChild(partyDet);
+      put(colR, LAYOUTS.pc[1][1]);
       colR.appendChild(keys);
       put(null, ["hud"]); // stats along the bottom of the page
     } else if (L === "land") {
