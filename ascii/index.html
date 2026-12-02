@@ -2338,6 +2338,22 @@ button.gtile {
   letter-spacing: 1px;
   color: #8fd0ff;
 }
+/* the stats line: a little picture before each number */
+.hud .hasic {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.hud canvas.hi {
+  width: 16px;
+  height: 16px;
+  image-rendering: pixelated;
+  flex: none;
+}
+.app.wide .hud canvas.hi {
+  width: 24px;
+  height: 24px;
+}
 
 </style>
 
@@ -7952,7 +7968,8 @@ function attackMods(a, t, w, o) {
   if (a.st.hidden) adv.push("you're hidden");
   if (o.adv) adv.push(o.adv);
   if (a.side === "h" && C && C.cur === a && C.reckless && w.melee && !w.spell) adv.push("reckless");
-  if ((a.side === "m" && a.tr.pack) || (a.side === "h" && a.wild)) {
+  // pack tactics (wolves and rats, and a druid in wolf or rat form): any packmate next to the target
+  if ((a.side === "m" && a.tr.pack) || (a.side === "h" && a.wild && ["wolf", "rat"].includes(a.wild.form))) {
     if (friendsOf(a).some(f => cheb(f, t) <= 1 && !f.st.prone)) adv.push("pack tactics");
   }
   if (!canSee(a, t)) dis.push("can't see target in the dark");
@@ -14432,6 +14449,8 @@ function corpseBasics(m) {
     x: spot.x,
     y: spot.y,
     sprite: m.sprite,
+    key: m.key,
+    rival: !!m.rival,
     name: m.name,
     kind: m.key === "ooze" ? "puddle" : m.tr.undead ? "bones" : "body",
     loot,
@@ -14450,7 +14469,10 @@ async function corpseInteract(c) {
     return;
   }
   const cl = heroesUp().find(h => h.id === "cleric");
-  const canSpeak = cl && !c.spoken && c.kind === "body";
+  // Speak with Dead: only for creatures that could talk in life (not beasts, oozes or the undead)
+  const lang = corpseLang(c);
+  const canSpeak = cl && !c.spoken && c.kind === "body" && !!lang;
+  const understood = lang && partyLangs().includes(lang);
   if (c.searched && !canSpeak) {
     toast(c.msg || "You've already searched that.");
     return;
@@ -14465,7 +14487,9 @@ async function corpseInteract(c) {
         ? [
             {
               t: "SPEAK WITH DEAD",
-              sub: `${cl.name}: uses a spell slot · ask it what it knew`,
+              sub: understood
+                ? `${cl.name}: uses a spell slot · ask it what it knew (it speaks ${lang})`
+                : `${cl.name}: uses a spell slot · it will answer in ${lang}, which nobody here speaks`,
               dis: !slotAvail(cl, 1)
             }
           ]
@@ -14473,7 +14497,7 @@ async function corpseInteract(c) {
     )
   );
   if (ch === 2 && canSpeak) {
-    await speakWithDead(cl, c);
+    await speakWithDead(cl, c, lang, understood);
     return;
   }
   if (ch !== 0) {
@@ -16954,13 +16978,47 @@ const COPYABLE = {
   scroll_ray: "rayofsickness"
 };
 // ---------- cleric: Speak with Dead ----------
-async function speakWithDead(cl, c) {
+// the language a body spoke in life (null: a beast, an ooze, something mindless, or undead remains)
+function corpseLang(c) {
+  if (!c || c.kind !== "body") return null;
+  const k = c.key || c.sprite || "";
+  if (/^(goblin|archer|shaman|hobgoblin|bugbear)/.test(k)) return "Goblin";
+  if (/^(kobold|lizard)/.test(k)) return "Draconic";
+  if (/^orc/.test(k)) return "Orc";
+  if (/^(ogre|troll|giant)/.test(k)) return "Giant";
+  if (/^naga/.test(k)) return "Abyssal";
+  if (c.rival || /peasant|bandit|cultist|thug|guard|human|rival|apprentice/.test(k)) return "Common";
+  if (S.classes.some(d => d.id === k)) return "Common"; // a fallen adventurer
+  return null;
+}
+// the languages someone in the party speaks (the same ones used for talking to living monsters, plus a few
+// that some backgrounds bring)
+const BG_LANGS = { scholar: ["Draconic", "Giant"], cultist: ["Abyssal", "Infernal"], bounty: ["Goblin", "Orc"] };
+function partyLangs() {
+  const L = new Set(["Common"]);
+  for (const h of G.party) {
+    if (h.dead || h.id === "beast") continue;
+    for (const x of langsOf(h)) L.add(x);
+    for (const x of BG_LANGS[h.bg] || []) L.add(x);
+  }
+  return [...L];
+}
+async function speakWithDead(cl, c, lang, understood) {
   if (!slotAvail(cl, 1)) {
     toast("The cleric has no spell slots left.");
     return;
   }
   useSlot(cl, 1);
   c.spoken = true;
+  if (lang && !understood) {
+    await say(
+      `The ${cl.name} lays a hand on the ${c.name}'s brow. Its jaw creaks open and it rasps a long answer... in ${lang}. Nobody in the party speaks it, and the words mean nothing to you.`,
+      2600,
+      true
+    );
+    $("tBox").hidden = true;
+    return;
+  }
   const hints = [];
   const holder = G.mons.find(m => m.hasKey && m.hp > 0);
   const keyCorpse = (G.corpses || []).find(k => !k.searched && k.loot.items.includes("key"));
@@ -21266,12 +21324,23 @@ function gunButtons(u) {
               adv: T.k === "deadeye" ? "deadeye shot" : undefined,
               onHit: async tt => {
                 if (tt.hp <= 0) return;
+                // every trick shot says what happened (it used to be silent, so they felt like they did nothing)
+                const tell = async (s, yes, no) => {
+                  const line = s.ok ? `${no} (${s.txt})` : `${yes} (${s.txt})`;
+                  log(esc(line), s.ok ? "" : "lv");
+                  await say(line, 1100);
+                };
                 if (T.k === "dazing") {
                   const s = saveRoll(tt, "con", dc);
                   if (!s.ok) {
                     tt.st.dazed = true;
                     float(tt, "DAZED", "#ffe060");
                   }
+                  await tell(
+                    s,
+                    `Dazing shot! The ${tt.name} reels: disadvantage on its attacks next turn.`,
+                    `The ${tt.name} shakes off the dazing shot.`
+                  );
                 }
                 if (T.k === "disarming") {
                   const s = saveRoll(tt, "str", dc);
@@ -21279,6 +21348,11 @@ function gunButtons(u) {
                     tt.st.disarmed = true;
                     float(tt, "DISARMED", "#ffffff");
                   }
+                  await tell(
+                    s,
+                    `Disarming shot! The ${tt.name}'s weapon goes flying: its attacks do half damage for the rest of the fight.`,
+                    `The ${tt.name} keeps hold of its weapon.`
+                  );
                 }
                 if (T.k === "winging") {
                   const s = saveRoll(tt, "dex", dc);
@@ -21286,9 +21360,15 @@ function gunButtons(u) {
                     tt.st.prone = true;
                     float(tt, "PRONE", "#ffffff");
                   }
+                  await tell(
+                    s,
+                    `Winging shot! The ${tt.name} is knocked off its feet: prone (melee attacks on it have advantage, and it must spend movement to stand).`,
+                    `The ${tt.name} staggers but stays on its feet.`
+                  );
                 }
                 if (T.k === "forceful") {
                   const s = saveRoll(tt, "str", dc);
+                  await tell(s, `Forceful shot! The ${tt.name} is blasted backwards.`, `The ${tt.name} holds its ground.`);
                   if (!s.ok) {
                     const dx = Math.sign(tt.x - u.x),
                       dy = Math.sign(tt.y - u.y);
@@ -21342,7 +21422,7 @@ effect("trickConditions", "Dazed and disarmed monsters", {
     if (c.a.st.dazed) c.dis.push("dazed");
   },
   afterAttack: async c => {
-    delete c.a.st.dazed;
+    if (c.a.side === "h") delete c.a.st.dazed; // (a dazed monster stays dazed for its whole next turn)
   },
   damageIn: async c => {
     if (c.o.src && c.o.src.st && c.o.src.st.disarmed && c.o.attack) c.n = Math.floor(c.n / 2);
@@ -21570,6 +21650,19 @@ function gunExploreButtons(h) {
     }
     $("tBox").hidden = true;
     hud();
+  };
+}
+
+// a dazed monster has disadvantage on every attack during its next turn, then shakes it off
+{
+  const base = monsterTurn;
+  monsterTurn = async function (m) {
+    const dz = m && m.st && m.st.dazed;
+    try {
+      return await base(m);
+    } finally {
+      if (dz && m.st) delete m.st.dazed;
+    }
   };
 }
 
@@ -27296,12 +27389,12 @@ async function rivalMeet(co, first) {
           : co.returning && co.history === "paid"
             ? `${co.leader} of ${co.name} again, grinning wider than ever. "You paid last time. Toll's gone up: ${bribe} gold."`
             : co.returning && co.history === "allied" && st === "teamup"
-              ? `${co.leader} of ${co.name} waves. "Partners! Fancy working together again? Same deal: half the gold."`
+              ? `${co.leader} of ${co.name} waves. "Partners! Fancy working together again? Same deal: a fair share of the gold."`
               : st === "threat"
                 ? `${co.leader}, leader of ${co.name}, steps out with a hand on a sword. "This floor's ours. Turn around and crawl back up, or we'll make you."`
                 : st === "bribe"
                   ? `${co.leader} of ${co.name} blocks the way, grinning. "Toll's ${bribe} gold. Pay up and we'll clear off and leave this floor to you."`
-                  : `${co.leader}, leader of ${co.name}, raises an open hand. "Easy! There's something nasty down here, worse than both of us. Team up? We split the gold down the middle."`;
+                  : `${co.leader}, leader of ${co.name}, raises an open hand. "Easy! There's something nasty down here, worse than both of us. Team up? We take a fair share of the gold, for the fighting we do."`;
   const ps = bestAt("persuasion"),
     sk = bestAt("intimidation");
   const dcP = 12 + f,
@@ -27320,10 +27413,10 @@ async function rivalMeet(co, first) {
       sub: rev
         ? "They're not interested"
         : easy
-          ? "They fight beside you on this floor; at the ladder they take half the gold you find from now on"
+          ? "They fight beside you on this floor; at the ladder they take a share of the floor's gold, by how much of the fighting they did"
           : co.triedTeam
             ? "They already said no"
-            : `Persuasion DC ${dcP} · ${oddsTag(ps, "persuasion", dcP)} · they'd take half the gold at the ladder`,
+            : `Persuasion DC ${dcP} · ${oddsTag(ps, "persuasion", dcP)} · they'd take a share of the gold at the ladder`,
       dis: rev || (!easy && !!co.triedTeam)
     },
     {
@@ -27526,7 +27619,7 @@ async function rivalJoin(co) {
   log(`${esc(cap(co.name))} join the party for this floor: ${esc(names.join(", "))}.`, "lv");
   hud();
   await say(
-    `${cap(co.name)} join you: ${names.join(", ")}. They'll fight under your command until the ladder, then take half of any gold found from now on (you have ${G.gold} now).`,
+    `${cap(co.name)} join you: ${names.join(", ")}. They'll fight under your command until the ladder. Their cut is fair: up to half of this floor's gold, by how much of the floor's fighting they did beside you.`,
     2000,
     true
   );
@@ -27551,17 +27644,22 @@ async function rivalSplit() {
     $("tBox").hidden = true;
     return;
   }
-  const share = Math.max(0, Math.floor((G.gold - (co.gold0 || 0)) / 2));
+  // their cut: up to half the gold the party gained on this floor, scaled by how much of this floor's
+  // combat XP came from fights they were in (fight every battle with you: half; a fifth of it: a tenth)
+  const floorGold = Math.max(0, G.gold - (G.floorGold0 === undefined ? co.gold0 || 0 : G.floorGold0));
+  const frac = G.floorXp > 0 ? Math.min(1, (co.xpWith || 0) / G.floorXp) : 0;
+  const share = Math.max(0, Math.floor(floorGold * frac * 0.5));
+  const why = `(${Math.round(frac * 100)}% of this floor's fighting was with them: ${co.xpWith || 0} of ${G.floorXp || 0} XP)`;
   if (share <= 0)
     await say(
-      `At the ladder, ${co.leader} shrugs. "Nothing much to split. Good fighting with you." ${cap(co.name)} head off their own way.`,
+      `At the ladder, ${co.leader} shrugs. "Nothing much to split. Good fighting with you." ${cap(co.name)} head off their own way. ${why}`,
       1500,
       true
     );
   else {
     const ps = bestAt("persuasion");
     const c = await choose(
-      `At the ladder, ${co.leader} holds out a hand. "Our half: ${share} gold. That was the deal."`,
+      `At the ladder, ${co.leader} holds out a hand. "Our cut for the fighting we did: ${share} gold. That was the deal." ${why}`,
       [
         { t: `PAY ${share} GOLD`, sub: "Keep your word" },
         { t: "REFUSE", sub: `Persuasion DC 15 · ${oddsTag(ps, "persuasion", 15)} · they won't like it` }
@@ -27608,6 +27706,41 @@ async function rivalSplit() {
   checkDeserters = async function () {
     await rivalSplit();
     return base();
+  };
+}
+// allies settle up as soon as you reach the ladder, before the camp and the trader (not after the shopping)
+{
+  const base = ladderRest;
+  ladderRest = async function (...a) {
+    await rivalSplit();
+    return base(...a);
+  };
+}
+// keeping count, per floor: gold gained, combat XP, and how much of that XP came from fights with allies
+{
+  const base = genFloor;
+  genFloor = function (...a) {
+    const r = base(...a);
+    if (G) {
+      G.floorGold0 = G.gold;
+      G.floorXp = 0;
+      for (const co of G.rivals || []) co.xpWith = 0;
+    }
+    return r;
+  };
+}
+{
+  const base = victory;
+  victory = async function (...a) {
+    try {
+      const xp = (C && C.xp) || 0;
+      if (G && xp > 0) {
+        G.floorXp = (G.floorXp || 0) + xp;
+        const ids = new Set(C.units.filter(u => u.side === "h" && u.rival).map(u => u.rival));
+        for (const co of G.rivals || []) if (co.allied && ids.has(co.id)) co.xpWith = (co.xpWith || 0) + xp;
+      }
+    } catch (e) {}
+    return base(...a);
   };
 }
 async function rivalTick() {
@@ -42921,6 +43054,201 @@ document.addEventListener("click", e => {
     return r;
   };
 }
+
+// ================= the stats line as little pictures instead of words =================
+// floor: a staircase · fatigue: a lightning bolt · gold: a gold pile · rations: a leg of meat · wood: firewood
+// light: a torch · carry: a bag with a weight in it · goal: a target with an arrow in the bullseye. LV stays as words.
+// (each picture has its name as a tooltip, for anyone unsure what it means)
+
+// a 16x16 picture from rows of letters, with a dark outline drawn round it
+function hudPix(rows, pal) {
+  const c = document.createElement("canvas");
+  c.width = c.height = 16;
+  const x = c.getContext("2d");
+  const H = rows.length,
+    oy = Math.floor((16 - H) / 2);
+  const solid = (i, j) => j >= 0 && j < H && i >= 0 && i < 16 && rows[j][i] && rows[j][i] !== ".";
+  x.fillStyle = "#1a1410";
+  for (let j = -1; j <= H; j++)
+    for (let i = -1; i <= 16; i++)
+      if (
+        !solid(i, j) &&
+        [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1]
+        ].some(([a, b]) => solid(i + a, j + b))
+      )
+        x.fillRect(i, j + oy, 1, 1);
+  for (let j = 0; j < H; j++)
+    for (let i = 0; i < 16; i++)
+      if (solid(i, j)) {
+        x.fillStyle = pal[rows[j][i]];
+        x.fillRect(i, j + oy, 1, 1);
+      }
+  return c;
+}
+const HUD_ICONS = {
+  // stone steps going down
+  floor: () =>
+    hudPix(
+      [
+        "................",
+        ".LLL............",
+        ".SSS............",
+        ".SSSLLL.........",
+        ".SSSSSS.........",
+        ".SSSSSSLLL......",
+        ".SSSSSSSSS......",
+        ".SSSSSSSSSLLL...",
+        ".SSSSSSSSSSSS...",
+        ".SSSSSSSSSSSSLLL",
+        ".SDSSSDSSSDSSSSS",
+        ".DDDDDDDDDDDDDDD"
+      ],
+      { L: "#e8e0cc", S: "#9a9080", D: "#6a6254" }
+    ),
+  // a chunky cartoon lightning bolt
+  fatigue: () =>
+    hudPix(
+      [
+        ".......YYYYYY...",
+        "......YYYYYY....",
+        ".....YYYYYO.....",
+        "....YYYYYO......",
+        "...YYYYYYYYYY...",
+        "..YYYYYYYYYYO...",
+        "......YYYYYO....",
+        ".....YYYYO......",
+        "....YYYYO.......",
+        "...YYYO.........",
+        "..YYO...........",
+        ".YO............."
+      ],
+      { Y: "#ffd83a", O: "#f09a1a" }
+    ),
+  // a leg of meat on the bone
+  rations: () =>
+    hudPix(
+      [
+        "...........WW...",
+        "..........WWWW..",
+        "...........WWW..",
+        "..........WW....",
+        ".......RMWW.....",
+        ".....RRMMM......",
+        "...RRRMMMMM.....",
+        "..RRRMMMMMMM....",
+        "..RRMMMMMMMD....",
+        "..RMMMMMMMDD....",
+        "..MMMMMMMDD.....",
+        "...MMMMMDD......",
+        "....DDDDD......."
+      ],
+      { W: "#f6eedc", R: "#e88a58", M: "#c05a30", D: "#8a3a1c" }
+    ),
+  // a sack with a black weight inside it (the trapezoid with a loop on top)
+  carry: () =>
+    hudPix(
+      [
+        "......TTTT......",
+        ".......TT.......",
+        ".....BBBBBB.....",
+        "...BBBBBBBBBB...",
+        "..BBBBBKKKBBBB..",
+        "..BBBBKBBBKBBB..",
+        ".BBBBBKBBBKBBBB.",
+        ".BBBBKKKKKKKBBB.",
+        ".BBBKKKKKKKKKBB.",
+        ".BBBKKKKKKKKKBB.",
+        ".BBKKKKKKKKKKKB.",
+        "..BBBBBBBBBBBB..",
+        "...DDDDDDDDDD..."
+      ],
+      { T: "#c89858", B: "#b8844a", D: "#7a5028", K: "#18181c" }
+    ),
+  // a red and white target with an arrow stuck in the bullseye
+  goal: () => {
+    const c = document.createElement("canvas");
+    c.width = c.height = 16;
+    const x = c.getContext("2d");
+    for (let j = 0; j < 16; j++)
+      for (let i = 0; i < 16; i++) {
+        const d = Math.hypot(i + 0.5 - 7, j + 0.5 - 9);
+        if (d > 7.2) continue;
+        x.fillStyle =
+          d > 6.3
+            ? "#1a1410"
+            : d > 4.9
+              ? "#d83030"
+              : d > 3.5
+                ? "#f4f0e8"
+                : d > 2.1
+                  ? "#d83030"
+                  : d > 0.9
+                    ? "#f4f0e8"
+                    : "#d83030";
+        x.fillRect(i, j, 1, 1);
+      }
+    // the arrow, from the top right into the middle
+    x.fillStyle = "#6a4420";
+    for (let k = 0; k < 7; k++) x.fillRect(8 + k, 8 - k, 1, 1);
+    x.fillStyle = "#8a5a2a";
+    for (let k = 0; k < 6; k++) x.fillRect(9 + k, 8 - k, 1, 1);
+    x.fillStyle = "#e8e0d0"; // the feathers
+    x.fillRect(13, 0, 1, 2);
+    x.fillRect(14, 2, 2, 1);
+    x.fillRect(12, 1, 1, 2);
+    x.fillRect(14, 3, 2, 1);
+    return c;
+  }
+};
+function hudIcon(kind) {
+  let c;
+  if (HUD_ICONS[kind]) c = HUD_ICONS[kind]();
+  else {
+    c = document.createElement("canvas");
+    c.width = c.height = 16;
+    const x = c.getContext("2d");
+    x.imageSmoothingEnabled = false;
+    try {
+      if (kind === "gold") {
+        const im = monSpr("gold");
+        x.drawImage(im, 0, 0, im.width, im.height, 0, 0, 16, 16);
+      } else drawIconTo(c, kind === "wood" ? "firewood" : "torch");
+    } catch (e) {}
+  }
+  c.className = "hi";
+  return c;
+}
+// swap each word label for its picture (the numbers stay as they are)
+(function () {
+  const hud = document.querySelector(".hud");
+  if (!hud) return;
+  const map = [
+    ["flT", "floor", "Floor"],
+    ["faT", "fatigue", "Fatigue"],
+    ["goT", "gold", "Gold"],
+    ["fdT", "rations", "Rations"],
+    ["wdT", "wood", "Firewood"],
+    ["liT", "light", "Light"],
+    ["caT", "carry", "Carrying (weight / most you can carry)"],
+    ["glT", "goal", "Goal for this floor"]
+  ];
+  for (const [id, kind, name] of map) {
+    const b = document.getElementById(id);
+    if (!b) continue;
+    const span = b.parentElement;
+    for (const n of [...span.childNodes]) if (n.nodeType === 3) n.remove();
+    const ic = hudIcon(kind);
+    ic.setAttribute("role", "img");
+    ic.setAttribute("aria-label", name);
+    span.title = name;
+    span.insertBefore(ic, b);
+    span.classList.add("hasic");
+  }
+})();
 
 // ================= settings storage, controls, start-up =================
 const KEY = "lantern-crawl-settings-v4";
