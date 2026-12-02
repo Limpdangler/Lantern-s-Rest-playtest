@@ -46162,7 +46162,16 @@ function a3TileColours() {
       SW = SH = size;
       const all = fx.slice();
       try {
-        if (A3.markArgs) drawCombatMarkers(...A3.markArgs);
+        if (A3.markArgs) {
+          // just the brackets: the hit-chance text, laid flat on the floor, turns into a smeared shape in 3D
+          const ol = outlined;
+          outlined = () => {};
+          try {
+            drawCombatMarkers(...A3.markArgs);
+          } finally {
+            outlined = ol;
+          }
+        }
         if (A3.fxArgs) {
           // effects on the ground (rings, blasts, shots...) are laid on the floor; numbers, dice and the like
           // are each drawn on their own small picture and stand upright, whichever way the camera faces
