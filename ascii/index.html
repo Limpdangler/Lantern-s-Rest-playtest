@@ -2538,7 +2538,7 @@ button.gtile {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 02 Dec 2026, 20:36 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 02 Dec 2026, 20:43 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -6174,8 +6174,8 @@ function genFloorInner() {
     if (r.role === "start") continue;
     if (Math.random() < 0.3) blob(r, GROUND.water, ri(3, 6));
     if (Math.random() < 0.3) scatter(r, GROUND.rubble, ri(2, 4));
-    if (Math.random() < 0.12 * hz) blob(r, GROUND.oil, ri(1, 3));
-    if (Math.random() < 0.08 * hz) blob(r, GROUND.acid, ri(1, 2));
+    if (Math.random() < 0.07 * hz) blob(r, GROUND.oil, ri(1, 3));
+    if (Math.random() < 0.045 * hz) blob(r, GROUND.acid, ri(1, 2));
     if (Math.random() < 0.12 * hz) scatter(r, GROUND.crack, ri(1, 2));
     if (Math.random() < 0.15 * hz) {
       const p = interiorFree(r, true);
@@ -7092,8 +7092,8 @@ function buildTerrain() {
     d[i * 4 + 3] = 255;
   };
   const WATER = [hx("#2e5a6a"), hx("#6a9eb0"), hx("#1a3644")],
-    OIL = [hx("#1c181c"), hx("#4a4250"), hx("#0e0b0e")],
-    ACID = [hx("#5a8a26"), hx("#b0e068"), hx("#30541a")];
+    OIL = [hx("#2a2236"), hx("#9a7ac8"), hx("#120c18")], // dark, with a purple sheen
+    ACID = [hx("#3ee04a"), hx("#d0ff80"), hx("#1a8a2c")]; // vivid poison green
   const BY = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
   const t4 = (T, v, x, y) => {
     let k = Math.round(v * 3 + (BY[(y & 3) * 4 + (x & 3)] / 16 - 0.5) * 0.95);
@@ -7332,7 +7332,9 @@ function buildTerrain() {
                   );
           } else if (kind === "oil") {
             const gl = vnoise(x / 3, y / 3, seed + 41);
-            c = edge ? PAL[2] : gl > 0.72 ? PAL[1] : PAL[0];
+            // a slick, glossy film: dark, with streaks of sheen and a pale rim so it reads against the floor
+            const sh = Math.sin(x / 2.3 + y / 3.1 + seed) * 0.5 + 0.5;
+            c = edge ? mix(PAL[2], [150, 130, 170], 0.35) : gl > 0.72 ? PAL[1] : sh > 0.85 ? mix(PAL[0], [120, 170, 190], 0.5) : PAL[0];
           } else {
             const bb = hash(x >> 1, y >> 1, seed + 42) % 19 === 0;
             c = edge
@@ -22330,6 +22332,7 @@ function draw(t, dt) {
   for (const tr of G.traps)
     if (tr.found && !tr.done && G.explored[tr.y][tr.x]) drawTrap(tr, tr.x * TS - camX, tr.y * TS - camY, t);
   drawFog(x0, y0, x1, y1, camX, camY);
+  drawLiquids(x0, y0, x1, y1, camX, camY, t);
   drawCombatGround(t, camX, camY);
   if (!G.demo) drawClassOverlays(camX, camY, t);
   // items
@@ -22399,6 +22402,37 @@ function drawGroundBase(camX, camY) {
   ctx.drawImage(G.terr, camX, camY, SW, SH, 0, 0, SW, SH);
 }
 // fog & darkness: unexplored squares are black, remembered ones dim, unlit ones darker
+// acid glows green (you can see it even in the dark, once found); oil shimmers so it stands out from the floor
+function drawLiquids(x0, y0, x1, y1, camX, camY, t) {
+  if (!G || !G.ground) return;
+  for (let y = Math.max(0, y0 - 1); y <= Math.min(G.H - 1, y1); y++)
+    for (let x = Math.max(0, x0 - 1); x <= Math.min(G.W - 1, x1); x++) {
+      if (!G.explored[y] || !G.explored[y][x]) continue;
+      const g = G.ground[y][x];
+      if (g !== GROUND.acid && g !== GROUND.oil) continue;
+      if (fireAt(x, y)) continue;
+      const sx = x * TS - camX,
+        sy = y * TS - camY;
+      if (g === GROUND.acid) {
+        const p = 0.5 + 0.5 * Math.sin(t / 380 + x * 1.7 + y * 2.3);
+        ctx.fillStyle = `rgba(90,255,80,${0.16 + 0.14 * p})`;
+        ctx.fillRect(sx, sy, TS, TS);
+        // a bubble rising and popping now and then
+        const b = (t / 700 + x * 0.37 + y * 0.61) % 1;
+        if (b < 0.6) {
+          ctx.fillStyle = "rgba(220,255,160,0.85)";
+          ctx.fillRect(Math.round(sx + 3 + ((x * 7 + y * 3) % 9)), Math.round(sy + 11 - b * 8), 2, 2);
+        }
+      } else if (seen(x, y)) {
+        // a slow sheen sliding across the slick
+        const p = ((t / 1600 + x * 0.21 + y * 0.13) % 1) * (TS + 8) - 4;
+        ctx.fillStyle = "rgba(200,180,255,0.28)";
+        ctx.fillRect(Math.round(sx + p), sy + 2, 2, TS - 4);
+        ctx.fillStyle = "rgba(140,220,255,0.18)";
+        ctx.fillRect(Math.round(sx + p + 3), sy + 4, 1, TS - 8);
+      }
+    }
+}
 function drawFog(x0, y0, x1, y1, camX, camY) {
   for (let y = y0; y <= y1; y++)
     for (let x = x0; x <= x1; x++) {
@@ -47218,7 +47252,12 @@ function a3TileColours() {
         let cr = tileCol[tc],
           cg = tileCol[tc + 1],
           cb = tileCol[tc + 2];
-        if (side) {
+        const behindStub = side && kd !== 2 && solid[(iy + ny) * GW + ix + nx] > 0;
+        if (behindStub) {
+          // the side of a full wall seen over a cut-down one near the camera: plain and dark, no outline
+          g = "·";
+          br = 0.35;
+        } else if (side) {
           const along = nx ? py : px;
           const fa = a3fr(along);
           if (kd === 2) {
@@ -47788,7 +47827,12 @@ void main() {
   vec3 col = texelFetch(uCol, c, 0).rgb * 255.0;
   int g;
   float br;
-  if (side) {
+  if (side && kd != 2 && texelFetch(uMap, c + ivec2(n), 0).g > 0.0) {
+    // the side of a full wall seen over a cut-down one near the camera: plain and dark, no outline
+    // (otherwise a bright line runs across the screen level with the party, wherever they go)
+    g = 12;
+    br = 0.35;
+  } else if (side) {
     float along = n.x != 0.0 ? P.y : P.x;
     float fa = fract(along);
     if (kd == 2) {
@@ -47871,6 +47915,22 @@ void main() {
       br = 1.1;
       col = max(col, vec3(150.0, 150.0, 160.0));
       minL = 0.45;
+    } else if (gt == 4) {
+      // acid: bubbling, glowing green, visible even in the dark
+      float w = sin(P.x * 4.0 + uTime * 1.7) * sin(P.y * 3.3 - uTime * 1.3);
+      keepCol = true;
+      col = w > 0.55 ? vec3(210.0, 255.0, 140.0) : vec3(70.0, 230.0, 80.0);
+      g = w > 0.55 ? 10 : 9;
+      br = 1.15 + w * 0.2;
+      minL = 0.55;
+    } else if (gt == 3) {
+      // oil: a dark slick with a sheen sliding over it
+      float s2 = fract((P.x + P.y) * 0.35 - uTime * 0.25);
+      keepCol = true;
+      col = s2 < 0.12 ? vec3(190.0, 170.0, 240.0) : vec3(60.0, 48.0, 78.0);
+      g = s2 < 0.12 ? 10 : 11;
+      br = s2 < 0.12 ? 1.2 : 0.9;
+      minL = s2 < 0.12 ? 0.35 : 0.15;
     } else if (gt == 1 || gt == uDeep) {
       // water
       float w = sin(P.x * 3.2 + P.y * 1.8 + uTime * 2.2) + sin(P.y * 4.1 - uTime * 1.4) * 0.5;
