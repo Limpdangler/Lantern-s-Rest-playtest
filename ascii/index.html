@@ -6241,7 +6241,7 @@ function genFloorInner() {
     if (p) G.items.push({ x: p.x, y: p.y, item: pick(["torch", "oil"]) });
   }
   // traps: corridors and rooms (never the start room or next to the stairs)
-  const nT = Math.round((D.traps + G.floor - 1) * 0.65);
+  const nT = Math.round((D.traps + G.floor - 1) * 0.5);
   const tw = Object.entries(TRAPS);
   const tot = tw.reduce((a, [, v]) => a + v.w, 0);
   for (let i = 0, g2 = 0; i < nT && g2 < 300; g2++) {
@@ -8414,7 +8414,7 @@ async function monsterDies(m, o) {
   makeCorpse(m);
   if ((m.tr.leader || m.boss) && C) {
     for (const f of G.mons.filter(q => q.gid === m.gid && q.inCombat && q.tr.morale && !q.fleeing)) {
-      const s = saveRoll(f, "wis", 12);
+      const s = saveRoll(f, "wis", 10);
       if (!s.ok) {
         f.fleeing = true;
         float(f, "FLEE!", "#ffffff");
@@ -8428,7 +8428,7 @@ async function moraleCheck(m) {
   if (!m.tr.morale || m.fleeing || m.moraleDone || !C) return;
   if (m.hp > m.maxHp * (m.tr.mind === "smart" && !m.boss ? 0.5 : 0.35)) return;
   m.moraleDone = true;
-  const s = saveRoll(m, "wis", 10);
+  const s = saveRoll(m, "wis", 8);
   if (!s.ok) {
     m.fleeing = true;
     float(m, "FLEE!", "#ffffff");
@@ -8567,7 +8567,12 @@ async function triggerTrap(t, u) {
     if (r !== null) return r;
   }
   if (t.type === "darts") {
-    const r = rnd(20) + 5;
+    const nat = rnd(20),
+      r = nat + 5;
+    if (u.side === "h" || seen(u.x, u.y)) {
+      fx.push({ type: "dice", x: u.x, y: u.y, final: nat, t: now() }); // the darts' attack roll, over the target
+      G.trapDice = (G.trapDice || 0) + 1;
+    }
     const hit = r >= acOf(u);
     fx.push({ type: "shot", from: { x: t.x - 2, y: t.y }, to: { x: t.x, y: t.y }, t: now(), col: "#d0d0d0" });
     await say(
@@ -16015,7 +16020,7 @@ function floorExtras(last) {
     place(pick(normal), { type: "coffer", riddle: pick(RIDDLES), opened: false });
   if (th.traps) {
     const tw = Object.keys(TRAPS);
-    for (let i = 0, g = 0; i < Math.ceil(th.traps * 0.6) && g < 200; g++) {
+    for (let i = 0, g = 0; i < Math.ceil(th.traps * 0.45) && g < 200; g++) {
       const x = ri(1, G.W - 2),
         y = ri(1, G.H - 2);
       if (isWall(x, y) || reserved(x, y) || doorAt(x, y) || elevAt(x, y) || trapAt(x, y) || objAt(x, y))
@@ -18734,7 +18739,7 @@ async function monsterPreTurn(m) {
     const pack = C.units.filter(u => u !== m && u.side === "m" && u.gid === m.gid);
     if (pack.length && pack.every(u => u.hp <= 0)) {
       m.lastBeast = true;
-      if (Math.random() < 0.5) {
+      if (Math.random() < 0.35) {
         m.fleeing = true;
         float(m, "FLEE!", "#ffffff");
         log(`The last ${esc(m.name)} yelps and bolts for the dark!`, "gold");
@@ -18784,14 +18789,13 @@ async function monsterPreTurnBasics(m) {
   if (
     isSmart(m) &&
     !m.called &&
-    (m.hp < m.maxHp || C.units.some(u => u.side === "m" && u.gid === m.gid && u.hp <= 0)) &&
-    Math.random() < 0.4
+    (m.hp < m.maxHp || C.units.some(u => u.side === "m" && u.gid === m.gid && u.hp <= 0))
   ) {
-    m.called = true;
+    m.called = true; // one chance per monster, not one every turn
     const near = G.mons
       .filter(q => q.hp > 0 && !q.inCombat && !q.peace && q.gid !== m.gid && cheb(q, m) <= 14)
       .sort((a, b) => cheb(a, m) - cheb(b, m));
-    if (near.length) {
+    if (near.length && Math.random() < 0.3) {
       const gid = near[0].gid;
       const come = near.filter(q => q.gid === gid);
       float(m, "HELP!", "#ffe060");
@@ -26833,7 +26837,7 @@ async function d2PreTurn(m) {
     const grp = C.units.filter(u => u.side === "m" && u.gid === m.gid);
     if (grp.length >= 2 && grp.filter(u => u.hp <= 0).length * 2 >= grp.length) {
       m.halfDone = true;
-      const s = saveRoll(m, "wis", isSmart(m) ? 12 : 10);
+      const s = saveRoll(m, "wis", isSmart(m) ? 10 : 8);
       if (!s.ok) {
         m.fleeing = true;
         float(m, "FLEE!", "#ffffff");
@@ -26891,7 +26895,7 @@ function noteGrudge(m) {
       floor: G.floor,
       list: [],
       at: G.steps + ri(35, 90),
-      back: Math.random() < 0.75,
+      back: Math.random() < 0.45,
       name: m.name,
       fac: m.fac || null,
       rival: m.rival || 0
@@ -26976,8 +26980,8 @@ async function grudgeTick() {
     const p = out.length ? nearFree(s0.x, s0.y) : s0;
     if (p) spawn(src, p.x, p.y);
   }
-  // reinforcements: friends of the same kind
-  const n = ri(1, 2);
+  // reinforcements: friends of the same kind (not always)
+  const n = pick([0, 1, 1, 2]);
   const grp = GROUPS.find(q => q.list.includes(g.list[0].key));
   for (let i = 0; i < n; i++) {
     const p = nearFree(s0.x, s0.y);
@@ -40851,9 +40855,9 @@ function promoteLeaders() {
     try {
       if (m && m.leader && C) {
         const rest = C.units.filter(
-          u => u.side === "m" && u.gid === m.gid && u.hp > 0 && u.inCombat && !u.fleeing
+          u => u.side === "m" && u.gid === m.gid && u.hp > 0 && u.inCombat && !u.fleeing && !fearless(u)
         );
-        if (rest.length && Math.random() < 0.35) {
+        if (rest.length && Math.random() < 0.25) {
           for (const u of rest) {
             u.fleeing = true;
             float(u, "FLEE!", "#ffffff");
@@ -40952,7 +40956,7 @@ async function lastStandTurn(m) {
     m.lastStand = true;
     const grp = C.units.filter(u => u.side === "m" && u.gid === m.gid).length;
     if ((m.hp < m.maxHp * 0.6 || grp >= 2) && Math.random() < 0.55) {
-      if (Math.random() < 0.45) {
+      if (Math.random() < 0.3) {
         m.fleeing = true;
         float(m, "FLEE!", "#ffffff");
         await say(`The last ${m.name} breaks and runs for it!`, 900);
@@ -42957,6 +42961,426 @@ function fixTrapSpots() {
       fixTrapSpots();
     } catch (e) {}
     return r;
+  };
+}
+
+// ================= getting past creatures that let you pass, dice for traps, and foes who run, hide and plot =================
+
+// ---------- walking past creatures that let you pass ----------
+// A pacified animal or a friendly party standing in your way steps round to the back of the party as you
+// walk past (it takes the square the last person in the line leaves). Pressing A on them still talks/attacks.
+const letsYouPass = m => !!(m && m.hp > 0 && m.peace && !m.inCombat && !isHiddenMon(m));
+{
+  const base = stepBasics;
+  stepBasics = async function (dx, dy, act) {
+    const L = G && G.party && G.party[0];
+    if (!L || act || mode !== "explore" || L.down) return base(dx, dy, act);
+    const nx = L.x + dx,
+      ny = L.y + dy;
+    const m = monAt(nx, ny);
+    if (!letsYouPass(m) || G.party.some(h => h.x === nx && h.y === ny)) return base(dx, dy, act);
+    const tail = G.party[G.party.length - 1];
+    const t0 = { x: tail.x, y: tail.y };
+    m.x = t0.x; // tucked in behind the line while everyone moves up
+    m.y = t0.y;
+    await base(dx, dy, act);
+    if (L.x !== nx || L.y !== ny) {
+      // the party didn't move after all: put it back
+      m.x = nx;
+      m.y = ny;
+    } else if (G.party.some(h => !h.dead && h.x === m.x && h.y === m.y)) {
+      const p = nearFree(t0.x, t0.y);
+      if (p) {
+        m.x = p.x;
+        m.y = p.y;
+      }
+    }
+    if (m.dx !== undefined) {
+      m.dx = m.x * TS;
+      m.dy = m.y * TS;
+    }
+    if (!m.passTold) {
+      m.passTold = true;
+      toast(`The ${m.name} steps aside to let you pass.`);
+    }
+  };
+}
+
+// ---------- traps roll their dice where you can see them ----------
+// Saving throws against a trap show the d20 over whoever is caught, and the result waits for the dice.
+{
+  const hold = async () => {
+    if (G && G.trapDice) {
+      G.trapDice = 0;
+      await wait(800);
+    }
+  };
+  const baseSave = saveRoll;
+  saveRoll = function (u, a, dc, o) {
+    const r = baseSave(u, a, dc, o);
+    if (G && G.inTrap && u && (u.side === "h" || seen(u.x, u.y))) {
+      fx.push({ type: "dice", x: u.x, y: u.y, final: r.r, t: now() });
+      G.trapDice = (G.trapDice || 0) + 1;
+    }
+    return r;
+  };
+  const baseSay = say;
+  say = async function (...a) {
+    await hold();
+    return baseSay(...a);
+  };
+  const baseDmg = dealDamage;
+  dealDamage = async function (...a) {
+    await hold();
+    return baseDmg(...a);
+  };
+  const baseTrap = triggerTrap;
+  triggerTrap = async function (t, u) {
+    G.inTrap = true;
+    try {
+      return await baseTrap(t, u);
+    } finally {
+      G.inTrap = false;
+      await hold();
+    }
+  };
+}
+
+// ---------- who runs, and who can hide where ----------
+// mindless things (skeletons, oozes) and the undead never run (unless a cleric turns them)
+function fearless(m) {
+  return !!(m && m.tr && (m.tr.mind === "mindless" || m.tr.undead) && !(m.st && m.st.turned));
+}
+// small and tiny creatures can hide behind half cover; anything bigger has to be out of sight
+const SMALL_FOLK = {
+  rat: 1,
+  kobold: 1,
+  koboldsling: 1,
+  koboldmage: 1,
+  goblin: 1,
+  archer: 1,
+  shaman: 1,
+  goblinboss: 1
+};
+function hiddenFromParty(m) {
+  return heroesUp().every(h => {
+    if (!seen(m.x, m.y) || !los(h.x, h.y, m.x, m.y)) return true;
+    return !!SMALL_FOLK[m.key] && coverOf(h, m) >= 2;
+  });
+}
+const lyingLow = m => !!(m && m.fled && m.lurk && !m.spotted && m.hp > 0);
+// a foe that fled and is lying low is spotted the moment it is in plain sight
+function spotFled() {
+  if (!G) return;
+  for (const m of G.mons) {
+    if (!lyingLow(m) || !seen(m.x, m.y) || hiddenFromParty(m)) continue;
+    m.spotted = true;
+    m.lurk = false;
+    const how = m.cower ? "cowering" : m.ambushR ? "lying in wait" : "hiding";
+    m.cower = false;
+    m.ambushR = 0;
+    toast(`There's the ${m.name} that fled, ${how} to the ${dirTo(G.party[0], m)}!`);
+    log(`You spot the ${esc(m.name)} that ran away: it was ${how} there.`, "gold");
+  }
+}
+{
+  const base = spotLurkers;
+  spotLurkers = function () {
+    spotFled();
+    return base();
+  };
+}
+// hiding foes don't notice you in the usual way: a cowering one only lashes out if you corner it (walk right up
+// to it); one lying in wait springs out when you come close
+{
+  const base = noticesParty;
+  noticesParty = function (m) {
+    if (lyingLow(m)) {
+      if (m.cower) {
+        const corner = heroesUp().some(h => cheb(h, m) <= 1);
+        if (corner) {
+          m.fleeing = false; // nowhere left to run: it fights
+          m.cower = false;
+        }
+        return corner;
+      }
+      if (m.ambushR) return heroesUp().some(h => cheb(h, m) <= m.ambushR && los(h.x, h.y, m.x, m.y));
+    }
+    return base(m);
+  };
+}
+// they don't come out to investigate noises or join fights they're hiding from
+const quietly = (fn, args) => {
+  const hid = G ? G.mons.filter(m => lyingLow(m) && !m.peace) : [];
+  for (const m of hid) m.peace = true;
+  try {
+    return fn(...args);
+  } finally {
+    for (const m of hid) m.peace = false;
+  }
+};
+{
+  const base = makeNoise;
+  makeNoise = (...a) => quietly(base, a);
+}
+{
+  const base = joinNew;
+  joinNew = function (...a) {
+    spotFled();
+    return quietly(base, a);
+  };
+}
+
+// ---------- what a foe does once it has got away from you ----------
+function seenByParty(m) {
+  return heroesUp().some(h => seen(m.x, m.y) && los(h.x, h.y, m.x, m.y));
+}
+// spill oil on the way back towards the party, out of their sight
+function spillOil(m) {
+  const L = G.party[0];
+  const spots = [];
+  for (const [k, v] of dijkstra(m, 4)) {
+    const x = k % G.W,
+      y = (k / G.W) | 0;
+    if (v.c > 4 || cheb({ x, y }, L) >= cheb(m, L) || seen(x, y)) continue;
+    if (isWall(x, y) || objAt(x, y) || doorAt(x, y) || unitAt(x, y) || trapAt(x, y) || gnd(x, y) !== 0) continue;
+    spots.push({ x, y, d: cheb({ x, y }, L) });
+  }
+  if (!spots.length) return false;
+  spots.sort((a, b) => a.d - b.d);
+  const a = spots[Math.min(spots.length - 1, 1)];
+  G.ground[a.y][a.x] = GROUND.oil;
+  const b = spots.find(s => s !== a && cheb(s, a) === 1);
+  if (b) G.ground[b.y][b.x] = GROUND.oil;
+  m.oil = 0;
+  buildTerrain();
+  return true;
+}
+// shut (and wedge or block) a door between it and the party
+function jamDoor(m) {
+  const L = G.party[0];
+  const str = (m.tr.abil && m.tr.abil.str) || 0;
+  if (str < 0) return null; // too weak to wedge a door properly
+  const d = G.objs
+    .filter(
+      o =>
+        o.type === "door" &&
+        !o.gone &&
+        !o.burnt &&
+        !o.burn &&
+        !o.locked &&
+        !o.barred &&
+        !o.jam &&
+        cheb(o, m) <= 5 &&
+        cheb(o, L) < cheb(m, L) &&
+        !unitAt(o.x, o.y)
+    )
+    .sort((a, b) => cheb(a, m) - cheb(b, m))[0];
+  if (!d) return null;
+  // the strong drag furniture against it (never a boulder: far too heavy to shift in a hurry)
+  const heavy =
+    str >= 2 &&
+    G.objs.find(o => BARRICADE[o.type] && !o.gone && o.type !== "table" && cheb(o, d) <= 2 && !seen(o.x, o.y));
+  if (heavy) heavy.gone = true;
+  d.open = false;
+  d.jam = heavy ? "furniture" : "wedge";
+  computeLight();
+  fov();
+  return d;
+}
+// returns what it did: "gone" (escaped for good), "hide", "ambush", "oil" or "door"
+function slipAway(m) {
+  m.inCombat = false;
+  m.fledN = (m.fledN || 0) + 1;
+  const smart = isSmart(m) || !!(m.rival && m.cls);
+  const beast = m.tr && m.tr.mind === "beast";
+  const goneP = m.fledN > 1 ? 0.7 : 0.45;
+  const stillSeen = seenByParty(m);
+  if (m.boss || m.st.turned || stillSeen || !(smart || beast) || Math.random() < goneP) {
+    // it knows the dungeon better than you do: it's gone, maybe for good
+    noteGrudge(m);
+    const k = G.mons.indexOf(m);
+    if (k >= 0) G.mons.splice(k, 1);
+    if (C) C.xp += Math.floor(m.xp / 2);
+    return "gone";
+  }
+  m.fled = true;
+  m.state = "idle";
+  m.lurk = true;
+  m.spotted = false;
+  m.hide = rnd(20) + monStealth(m);
+  m.cower = false;
+  m.ambushR = 0;
+  if (beast) {
+    m.cower = true; // animals just hide, and only fight if cornered
+    return "hide";
+  }
+  // clever folk pick a plan from what they're able to do
+  if (FIREBUGS[m.key]) fireKit(m);
+  const plans = [
+    ["hide", 3],
+    ["ambush", 3]
+  ];
+  if (m.oil || m.rival) plans.push(["oil", 2]);
+  if (((m.tr.abil && m.tr.abil.str) || 0) >= 0) plans.push(["door", 2]);
+  let q = Math.random() * plans.reduce((a, p) => a + p[1], 0),
+    plan = "hide";
+  for (const [p, w] of plans) {
+    q -= w;
+    if (q <= 0) {
+      plan = p;
+      break;
+    }
+  }
+  if (plan === "oil" && !spillOil(m)) plan = "ambush";
+  if (plan === "door") {
+    const d = jamDoor(m);
+    if (!d) plan = "ambush";
+    else {
+      m.jammed = d;
+      log(`Somewhere to the ${dirTo(G.party[0], d)}, a door slams and something scrapes against it.`, "hurt");
+      if (Math.random() < 0.5) {
+        // keeps its lead and is gone
+        noteGrudge(m);
+        const k = G.mons.indexOf(m);
+        if (k >= 0) G.mons.splice(k, 1);
+        if (C) C.xp += Math.floor(m.xp / 2);
+        return "door";
+      }
+    }
+  }
+  if (plan === "hide") {
+    m.cower = true;
+    return "hide";
+  }
+  // lie in wait for whoever follows (by its oil slick, or behind the door it shut)
+  m.fleeing = false;
+  m.ambushR = plan === "oil" ? 3 : 2;
+  m.hide += 2;
+  return plan;
+}
+// somewhere close by, out of the party's sight, to run to when the whole group breaks
+function bolthole(m) {
+  let best = null,
+    bs = -1e9;
+  for (const [k, v] of dijkstra(m, 14)) {
+    const x = k % G.W,
+      y = (k / G.W) | 0;
+    if (v.c > 14 || (unitAt(x, y) && unitAt(x, y) !== m) || seen(x, y)) continue;
+    if (heroesUp().some(h => los(h.x, h.y, x, y))) continue;
+    const near = Math.min(...heroesUp().map(h => cheb(h, { x, y })));
+    const sc = near - v.c * 0.3;
+    if (sc > bs) {
+      bs = sc;
+      best = { x, y };
+    }
+  }
+  return best;
+}
+{
+  const base = fleeTurn;
+  fleeTurn = async function (m, move) {
+    if (fearless(m)) {
+      m.fleeing = false;
+      return;
+    }
+    if (m.st.turned) return base(m, move); // turned undead keep the old rules
+    const dist = dijkstra(m, move);
+    let best = null,
+      bs = -1e9;
+    for (const [k, v] of dist) {
+      const x = k % G.W,
+        y = (k / G.W) | 0;
+      const occ = unitAt(x, y);
+      if (occ && occ !== m) continue;
+      const near = Math.min(...heroesUp().map(h => Math.max(Math.abs(h.x - x), Math.abs(h.y - y))));
+      const sc = near * 3 - v.w * 0.2 + (heroesUp().some(h => los(h.x, h.y, x, y)) ? 0 : 4);
+      if (sc > bs) {
+        bs = sc;
+        best = k;
+      }
+    }
+    if (m.tr.nimble) m.disengaged = true;
+    if (best !== null) {
+      const path = pathTo(dist, best);
+      if (path.length) await walk(m, path);
+      if (m.hp <= 0) return;
+    }
+    // out of everyone's sight (or far off in the distance): it has got away, for now
+    if (!heroesUp().some(h => cheb(h, m) <= 7 && los(h.x, h.y, m.x, m.y))) {
+      slipAway(m);
+      await say(`The ${m.name} escapes into the dark!`, 800);
+      renderStrip();
+      return;
+    }
+    const t = heroesUp().find(h => cheb(h, m) === 1);
+    if (t && best === null) await attack(m, t, weaponOf(m), {});
+  };
+}
+// when everyone left is running, each one runs for somewhere out of sight; one with nowhere to go is cornered
+{
+  const base = checkEnd;
+  checkEnd = function () {
+    if (mode === "combat" && C && !C.routed && heroesUp().length) {
+      const act = C.units.filter(u => u.side === "m" && u.hp > 0 && u.inCombat);
+      if (act.length && act.every(u => u.fleeing && !u.boss)) {
+        const names = [];
+        for (const m of act) {
+          if (fearless(m)) {
+            m.fleeing = false;
+            continue;
+          }
+          if (seenByParty(m)) {
+            const p = bolthole(m);
+            if (!p) {
+              m.fleeing = false;
+              float(m, "CORNERED!", "#ffffff");
+              log(`The ${esc(m.name)} has nowhere left to run, and turns to fight!`, "hurt");
+              continue;
+            }
+            m.x = p.x;
+            m.y = p.y;
+            if (m.dx !== undefined) {
+              m.dx = m.x * TS;
+              m.dy = m.y * TS;
+            }
+          }
+          names.push(m.name);
+          slipAway(m);
+        }
+        if (names.length && !C.units.some(u => u.side === "m" && u.hp > 0 && u.inCombat)) C.routed = names;
+        renderStrip();
+      }
+    }
+    return base();
+  };
+}
+
+// ---------- doors shut and wedged from the other side ----------
+{
+  const base = doorInteract;
+  doorInteract = async function (d) {
+    if (!d.jam || d.open) return base(d);
+    const h = bestAt("athletics");
+    const dc = d.jam === "furniture" ? 15 : 12;
+    const c = await choose(
+      `The door won't budge: ${d.jam === "furniture" ? "something heavy has been dragged against it" : "it's been wedged shut"} from the other side.`,
+      [{ t: "FORCE IT", sub: oddsTag(h, "athletics", dc) + " · noisy" }, { t: "LEAVE IT" }]
+    );
+    $("tBox").hidden = true;
+    if (c !== 0) return;
+    const r = await check(h, "athletics", dc);
+    G.steps += 2;
+    makeNoise(d.x, d.y, 6);
+    if (r.ok) {
+      d.jam = false;
+      d.open = true;
+      computeLight();
+      fov();
+      toast(`The ${h.name} shoulders the door open! (${r.txt})`);
+      checkAwareness();
+    } else toast(`It holds. (${r.txt}) You can try again.`);
+    hud();
   };
 }
 
