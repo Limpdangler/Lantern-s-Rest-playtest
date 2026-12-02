@@ -2376,6 +2376,26 @@ button.gtile {
   padding: 4px 8px;
 }
 
+/* the middle of the D-pad: a little joystick for facing a direction without moving */
+.dp.c {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.dp.c .knob {
+  width: 52%;
+  height: 52%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #7a8294, #4a5060 60%, #343844);
+  box-shadow: 0 2px 0 #1c1e24, inset 0 0 0 1px #20232b;
+  transition: transform 0.08s;
+  pointer-events: none;
+}
+.dp.c.on .knob {
+  transition: none;
+  background: radial-gradient(circle at 35% 30%, #f3e3b8, #c8a860 60%, #8a6c30);
+}
+
 </style>
 
 <div class="app" id="app">
@@ -2406,7 +2426,7 @@ button.gtile {
     <div class="dpad" aria-label="Movement">
       <button class="dp u" id="kU" type="button" aria-label="Up">▲</button>
       <button class="dp l" id="kL" type="button" aria-label="Left">◀</button>
-      <button class="dp c" id="kW" type="button" aria-label="Wait a moment">·</button>
+      <button class="dp c" id="kW" type="button" aria-label="Look around: drag to face a direction without moving (tap to wait)"><span class="knob" id="kKnob"></span></button>
       <button class="dp r" id="kR" type="button" aria-label="Right">▶</button>
       <button class="dp d" id="kD" type="button" aria-label="Down">▼</button>
     </div>
@@ -2460,7 +2480,7 @@ button.gtile {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 02 Dec 2026, 18:15 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 02 Dec 2026, 18:23 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -44905,7 +44925,62 @@ async function waitStep() {
     });
   for (const k in KEYS) $(k).addEventListener("contextmenu", e => e.preventDefault());
 })();
-tap($("kW"), waitStep);
+// the middle of the D-pad is a little joystick: drag it to face that way without moving; a plain tap waits
+(function () {
+  const w = $("kW"),
+    knob = $("kKnob");
+  if (!w || !knob) return;
+  let pid = null,
+    moved = false,
+    last = null;
+  const put = (x, y) => (knob.style.transform = `translate(${x}px, ${y}px)`);
+  const aim = e => {
+    const r = w.getBoundingClientRect();
+    let dx = e.clientX - (r.left + r.width / 2),
+      dy = e.clientY - (r.top + r.height / 2);
+    const d = Math.hypot(dx, dy),
+      lim = r.width * 0.28;
+    if (d > lim) {
+      dx = (dx / d) * lim;
+      dy = (dy / d) * lim;
+    }
+    put(dx, dy);
+    if (d < r.width * 0.18) return;
+    moved = true;
+    let sx = Math.abs(dx) > Math.abs(dy) ? Math.sign(dx) : 0,
+      sy = sx ? 0 : Math.sign(dy);
+    const k = sx + "," + sy;
+    if (k === last) return;
+    last = k;
+    w.classList.add("on");
+    if (!G || G.demo || !G.party || !G.party[0] || mode !== "explore" || busy) return;
+    if (typeof A3 !== "undefined" && A3.on && typeof a3Dir === "function") [sx, sy] = a3Dir(sx, sy);
+    faceToward(G.party[0], sx, sy);
+    hud();
+  };
+  w.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    e.stopPropagation(); // not a D-pad direction press
+    pid = e.pointerId;
+    moved = false;
+    last = null;
+    try {
+      w.setPointerCapture(pid);
+    } catch (_) {}
+    aim(e);
+  });
+  w.addEventListener("pointermove", e => {
+    if (e.pointerId === pid) aim(e);
+  });
+  for (const ev of ["pointerup", "pointercancel"])
+    w.addEventListener(ev, e => {
+      if (e.pointerId !== pid) return;
+      pid = null;
+      put(0, 0);
+      w.classList.remove("on");
+      if (!moved && ev === "pointerup") waitStep();
+    });
+})();
 tap($("tgSneak"), () => toggleSneak());
 tap($("tgLight"), toggleLight);
 tap($("kA"), pressA);
