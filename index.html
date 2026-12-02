@@ -9118,6 +9118,48 @@ function loseTrack() {
   }
   renderStrip();
 }
+// where the character actually is inside a picture (the art-pack figures stand lower than the old ones)
+const sprBoxMemo = new WeakMap();
+function sprBox(img) {
+  if (sprBoxMemo.has(img)) return sprBoxMemo.get(img);
+  let b = { x: 0, y: 0, w: img.width, h: img.height };
+  try {
+    const c = document.createElement("canvas");
+    c.width = img.width;
+    c.height = img.height;
+    const g = c.getContext("2d");
+    g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    let x0 = c.width,
+      y0 = c.height,
+      x1 = -1,
+      y1 = -1;
+    for (let y = 0; y < c.height; y++)
+      for (let x = 0; x < c.width; x++)
+        if (d[(y * c.width + x) * 4 + 3] > 40) {
+          if (x < x0) x0 = x;
+          if (x > x1) x1 = x;
+          if (y < y0) y0 = y;
+          if (y > y1) y1 = y;
+        }
+    if (x1 >= 0) b = { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+  } catch (e) {}
+  sprBoxMemo.set(img, b);
+  return b;
+}
+// a 16x16 portrait: the whole figure centred if it fits, the head and shoulders of a tall one,
+// or the whole thing shrunk to fit if it's big
+function drawPortrait(x, img) {
+  const b = sprBox(img);
+  const cx = b.x + b.w / 2,
+    cy = b.y + b.h / 2;
+  if (b.w <= 16 && b.h <= 16) x.drawImage(img, Math.round(cx - 8), Math.round(cy - 8), 16, 16, 0, 0, 16, 16);
+  else if (b.w <= 16) x.drawImage(img, Math.round(cx - 8), b.y, 16, 16, 0, 0, 16, 16);
+  else {
+    const s = Math.max(b.w, b.h);
+    x.drawImage(img, cx - s / 2, cy - s / 2, s, s, 0, 0, 16, 16);
+  }
+}
 function renderStrip() {
   const el = $("strip");
   el.innerHTML = "";
@@ -9129,16 +9171,13 @@ function renderStrip() {
     const c = document.createElement("canvas");
     c.width = c.height = 16;
     const x = c.getContext("2d");
+    x.imageSmoothingEnabled = false;
     if (u.side === "h") {
-      if (u.wild) x.drawImage(wildSpr(u), 0, 0);
-      else if (u.id === "beast") x.drawImage(monSpr("wolf"), 0, 0);
-      else x.drawImage(heroSpr(u.look || u.id, "f", 0, u.race), 0, 2, 16, 16, 0, 0, 16, 16);
-    } else if (HUMAN[u.sprite])
-      x.drawImage(heroSpr(u.sprite, "f"), 0, SMALL[u.sprite] ? 7 : 2, 16, 16, 0, 0, 16, 16);
-    else {
-      const im = monSpr(u.sprite);
-      x.drawImage(im, 0, 0, im.width, im.height, 0, 0, 16, 16);
-    }
+      if (u.wild) drawPortrait(x, wildSpr(u));
+      else if (u.id === "beast") drawPortrait(x, monSpr("wolf"));
+      else drawPortrait(x, heroSpr(u.look || u.id, "f", 0, u.race));
+    } else if (HUMAN[u.sprite]) drawPortrait(x, heroSpr(u.sprite, "f"));
+    else drawPortrait(x, monSpr(u.sprite));
     c.className = (u.side === "m" ? "m" : "") + (i === 0 ? " cur" : "") + (u.down ? " dn" : "");
     el.appendChild(c);
   }
@@ -43123,9 +43162,29 @@ cv.addEventListener("pointerdown", e => {
 $("screenWrap").addEventListener("pointerdown", e => {
   if (e.target !== cv && sayState) sayState.skip();
 });
+// Esc closes whatever menu is open: party/bag/notes, the map, a shop, settings
+function closeOpenMenu() {
+  const open = id => $(id) && !$(id).hidden;
+  if (open("ovMenu")) closeMenu();
+  else if (open("ovMap")) show(null);
+  else if (open("ovShop")) {
+    // (the ladder trader asks "Leave the trader?" first, since you can't come back; Esc again stays)
+    if (typeof lshop !== "undefined" && lshop && lshop.confirm) {
+      lshop.confirm = false;
+      renderLadderShop();
+    } else $("shopClose").click();
+  }
+  else if (open("ovSettings")) $("btnCancel").click();
+  else return false;
+  return true;
+}
 document.addEventListener("keydown", e => {
   if (e.target.tagName === "INPUT") return;
   const k = e.key.toLowerCase();
+  if (k === "escape" && closeOpenMenu()) {
+    e.preventDefault();
+    return;
+  }
   if (sayState && (k === " " || k === "enter")) {
     e.preventDefault();
     sayState.skip();
@@ -43223,7 +43282,7 @@ document.addEventListener("keydown", e => {
   else if (k === "b" || k === "i" || k === "tab") {
     e.preventDefault();
     openMenu("party");
-  } else if (k === ".") waitStep();
+  } else if (k === "." || k === "z") waitStep();
 });
 $("btnNew").addEventListener("click", () => {
   if (G && !G.over && !G.demo) autoSave(true);
@@ -43717,7 +43776,7 @@ Object.assign(GLYPHS, {
   const keys = document.createElement("p");
   keys.className = "keyhelp";
   keys.innerHTML =
-    "<b>Keys:</b> arrows/WASD move · E/Space use · B menu · F search · Q sneak · L light · M map · V look · <b>in fights</b> 1–9 actions, E end turn, Esc cancel";
+    "<b>Keys:</b> arrows/WASD move · E/Space use · B menu · F search · Q sneak · L light · M map · V look · Z wait · Esc close menu · <b>in fights</b> 1–9 actions, E end turn, Esc cancel";
   const LAYOUTS = {
     // which element goes where, in order
     pc: [
