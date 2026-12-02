@@ -11403,7 +11403,7 @@ function newRun(ci, race) {
   showCombatUI(false);
   hud();
   toast(
-    `Floor 1: ${THEMES[G.theme].name}. Find the ladder down, and look for lost adventurers to join you.${G.goal ? " Goal: " + G.goal.desc + "." : ""}`
+    `Floor 1: ${THEMES[G.theme].name}. Find the ladder down, and look for lost adventurers to join you.${G.goal ? " This floor has a goal, but you'll have to find it." : ""}`
   );
   setTimeout(() => {
     if (!busy && mode === "explore" && !window.__skipIntro) newHeroPrompts();
@@ -11570,20 +11570,7 @@ async function stepBasics(dx, dy, act) {
         hintA(`The ${m.name} lets you pass.`);
         return;
       }
-      const c = await choose(`The ${m.name} watches you warily. They agreed to let you pass.`, [
-        {
-          t: "ATTACK THEM",
-          sub: m.fooled
-            ? "They think you're friends: they'll be surprised"
-            : "They're watching you: no surprise"
-        },
-        { t: "LEAVE THEM BE" }
-      ]);
-      if (c === 0) {
-        for (const q of G.mons) if (q.gid === m.gid) q.peace = false;
-        busy = false;
-        startCombat({ bumped: m, partyFirst: true });
-      }
+      await peaceTalk(m); // talk, ask about work, claim a reward, or attack (see peaceful-groups.js)
       return;
     }
     if (isKin(m)) {
@@ -12722,7 +12709,7 @@ async function stairsPrompt() {
   lastSaveStep = -1;
   autoSave(true);
   toast(
-    `Floor ${G.floor}${G.floor >= S.dungeon.floors ? ". The ground shakes. Something huge is down here." : ": " + THEMES[G.theme].name + "."}${G.goal ? " Goal: " + G.goal.desc + "." : ""}`
+    `Floor ${G.floor}${G.floor >= S.dungeon.floors ? ". The ground shakes. Something huge is down here." : ": " + THEMES[G.theme].name + "."}${G.goal ? " This floor has a goal, but you'll have to find it." : ""}`
   );
   log(`Floor ${G.floor}. The party rests at the foot of the ladder.`, "lv");
 }
@@ -17656,7 +17643,7 @@ function resumeRun() {
   fov();
   hud();
   log(`Welcome back. ${esc(heroLabel(G.party[0]))} picks up where they left off, floor ${G.floor}.`, "lv");
-  toast(`Run resumed: floor ${G.floor}${G.goal ? " · Goal: " + G.goal.desc : ""}.`);
+  toast(`Run resumed: floor ${G.floor}${G.goal ? " · Goal: " + goalLabel() : ""}.`);
   return true;
 }
 function runSummary(d) {
@@ -43382,6 +43369,491 @@ function bolthole(m) {
     } else toast(`It holds. (${r.txt}) You can try again.`);
     hud();
   };
+}
+
+// ================= hidden floor goals, peaceful groups who guard their things, and the jobs they offer =================
+
+// ---------- each floor's goal is there from the start, but you only learn what it is when you come across it ----------
+const goalKnown = () => !!(G && G.goal && G.goal.known !== false);
+const goalLabel = () => (!G || !G.goal ? "" : goalKnown() ? G.goal.desc : "unknown until you find it");
+{
+  const base = genFloor;
+  genFloor = function (...a) {
+    const r = base(...a);
+    if (G && G.goal) G.goal.known = false;
+    return r;
+  };
+}
+function revealGoal(why) {
+  if (!G || !G.goal || goalKnown()) return;
+  G.goal.known = true;
+  toast(`${why} This floor's goal: ${G.goal.desc}!`);
+  log(`Floor goal found: ${esc(G.goal.desc)}.`, "gold");
+  hud();
+}
+function goalCheck() {
+  if (!G || !G.goal || goalKnown() || G.demo) return;
+  const g = G.goal;
+  if (g.done || g.failed) return revealGoal("");
+  if (g.type === "boss") {
+    const b = G.mons.find(m => m.boss && m.hp > 0 && seen(m.x, m.y));
+    if (b) revealGoal(`The ${b.name}!`);
+  } else if (g.target) {
+    const m = g.target;
+    if (m.hp > 0 && seen(m.x, m.y) && !(m.lurk && !m.spotted))
+      revealGoal(`That's no ordinary ${m.name.split(" ").pop().toLowerCase()}...`);
+  } else if (g.type === "rescue") {
+    if (G.objs.some(o => o.type === "captive" && !o.gone && seen(o.x, o.y)))
+      revealGoal("Someone is tied up here.");
+  } else if (g.type === "relic") {
+    if (G.objs.some(o => o.type === "relic" && !o.gone && seen(o.x, o.y)) || G.bag.relic)
+      revealGoal("A jade idol glints in the dark.");
+  }
+}
+{
+  const base = fov;
+  fov = function (...a) {
+    const r = base(...a);
+    try {
+      goalCheck();
+      questCheck();
+    } catch (e) {}
+    return r;
+  };
+}
+{
+  const base = goalDone;
+  goalDone = async function (...a) {
+    if (G && G.goal) G.goal.known = true;
+    return base(...a);
+  };
+}
+{
+  const base = hud;
+  hud = function (...a) {
+    const r = base(...a);
+    if (G && G.goal && !goalKnown() && $("glT")) $("glT").textContent = "???";
+    return r;
+  };
+}
+
+// ---------- peaceful groups and their things ----------
+// people (not animals) at peace with you look after the things in their room, or close by
+const talkingFolk = m => !!(m && (isSmart(m) || m.rival || isPerson(m) || m.skirmish));
+const calmFolk = m => !!(m && m.hp > 0 && m.peace && !m.inCombat && !(m.lurk && !m.spotted) && !m.escort);
+// things that are somebody's: containers, furniture, a fountain's coins
+const STUFF = {
+  chest: "chest",
+  coffer: "coffer",
+  crate: "crate",
+  cask: "cask",
+  shelf: "shelves",
+  bed: "bedding",
+  flasks: "flasks",
+  table: "table",
+  barrel: "barrel",
+  sack: "sacks",
+  rack: "rack",
+  glint: "things",
+  wood: "firewood",
+  fountain: "fountain"
+};
+function groupOf(m) {
+  return G.mons.filter(q => q.gid === m.gid && q.hp > 0);
+}
+// the peaceful group that would see you take or break this (or null)
+function ownersOf(o) {
+  if (o.owner) {
+    const g = G.mons.filter(q => q.gid === o.owner && calmFolk(q));
+    return g.length ? g : null;
+  }
+  if (!STUFF[o.type] || o.gift) return null;
+  const r = roomOf(o.x, o.y);
+  const m = G.mons.find(
+    q =>
+      calmFolk(q) &&
+      talkingFolk(q) &&
+      ((r && roomOf(q.x, q.y) === r) || (cheb(q, o) <= 4 && los(q.x, q.y, o.x, o.y)))
+  );
+  return m ? groupOf(m).filter(calmFolk) : null;
+}
+const groupName = g => (g.length > 1 ? `${g[0].name.toLowerCase().replace(/s$/, "")}s` : g[0].name.toLowerCase());
+// a warning first, so you know what you're starting; true if you go ahead
+async function crossThem(g, what) {
+  const c = await choose(
+    `${what} belongs to the ${groupName(g)}, and they're watching. Touch it and ${g.length > 1 ? "they'll all" : "they'll"} attack.`,
+    [{ t: "DO IT ANYWAY", sub: `The ${groupName(g)} will fight you` }, { t: "LEAVE IT" }]
+  );
+  $("tBox").hidden = true;
+  return c === 0;
+}
+function angerGroup(g, why) {
+  for (const q of G.mons.filter(q => q.gid === g[0].gid && q.hp > 0)) {
+    q.peace = false;
+    q.parley = 0;
+    q.state = "hunt";
+    q.bubble = now() + 900;
+  }
+  for (const q of G.quests || []) if (q.gid === g[0].gid && !q.claimed) q.failed = true;
+  log(why || `The ${esc(groupName(g))} turn on you!`, "hurt");
+  busy = false;
+  startCombat({ by: g });
+}
+{
+  const base = interact;
+  interact = async function (o) {
+    if (o && o.qid && o.qtarget) return questTarget(o);
+    if (o && o.qreward && !o.opened) {
+      const q = (G.quests || []).find(z => z.id === o.qid);
+      // yours once the job's done, or once nobody's left to stop you
+      if (q && (q.claimed || !ownersOf(o))) return openReward(o, q);
+    }
+    if (o && o.type !== "fountain" && !(o.type === "chest" && o.opened)) {
+      const g = ownersOf(o);
+      if (g) {
+        if (!(await crossThem(g, o.qreward ? "The reward chest" : `The ${STUFF[o.type] || o.type}`))) return;
+        angerGroup(g, `You help yourself to the ${esc(groupName(g))}' things. They draw their weapons!`);
+        return;
+      }
+    }
+    return base(o);
+  };
+}
+{
+  const base = pushMenu;
+  pushMenu = async function (o, dx, dy) {
+    const g = o && o.type === "barrel" ? ownersOf(o) : null;
+    if (g) {
+      if (!(await crossThem(g, "The barrel"))) return;
+      angerGroup(g);
+      return;
+    }
+    return base(o, dx, dy);
+  };
+}
+// drinking from their fountain is fine; fishing out the coins is not
+if (typeof D2_ACT !== "undefined" && D2_ACT.fountain) {
+  const base = D2_ACT.fountain;
+  D2_ACT.fountain = async o => {
+    const g = ownersOf(o);
+    if (!g) return base(o);
+    const bc = choose;
+    let angry = false;
+    choose = async function (t, opts, ...rest) {
+      const c = await bc(t, opts, ...rest);
+      if (opts && opts[c] && /FISH OUT THE COINS/.test(opts[c].t)) {
+        $("tBox").hidden = true;
+        if (!(await crossThem(g, "The fountain's coins"))) return opts.length - 1; // LEAVE IT
+        angry = true;
+      }
+      return c;
+    };
+    try {
+      await base(o);
+    } finally {
+      choose = bc;
+    }
+    if (angry) angerGroup(g, `The ${esc(groupName(g))} see you pocket the coins. They attack!`);
+  };
+}
+
+// ---------- jobs: peaceful folk may ask you to do something on this floor, for a reward ----------
+Object.assign(ITEMS, {
+  q_satchel: Object.assign({}, ITEMS.relic, {
+    name: "Stolen Satchel",
+    desc: "Someone on this floor wants this back. Take it to them."
+  }),
+  q_lockbox: Object.assign({}, ITEMS.relic, {
+    name: "Iron Lockbox",
+    desc: "Someone on this floor wants this back. Take it to them."
+  }),
+  q_glowcaps: Object.assign({}, ITEMS.relic, {
+    name: "Sack of Glowcaps",
+    desc: "Someone on this floor asked you to find these. Take it to them."
+  })
+});
+// rewards by how hard (and dangerous) the job is: [item, how many]
+const QREWARD = [
+  [
+    ["arrows", 15],
+    ["oil", 2],
+    ["torch", 3],
+    ["ration", 3],
+    ["antitoxin", 1],
+    ["firewood", 2],
+    ["rope", 1],
+    ["lockpick", 2]
+  ],
+  [
+    ["potion", 2],
+    ["scroll_mm", 1],
+    ["scroll_cure", 1],
+    ["oil", 3],
+    ["flashpowder", 2],
+    ["acid", 2],
+    ["holywater", 2],
+    ["t_javelin", 4]
+  ],
+  [
+    ["potion", 3],
+    ["gpotion", 1],
+    ["scroll_sleep", 1],
+    ["scroll_ray", 1],
+    ["scroll_mistystep", 1],
+    ["almanac_heal", 1],
+    ["almanac_beast", 1],
+    ["shield", 1]
+  ],
+  [["gpotion", 2], ["scroll_fb", 1], ["scroll_holdperson", 1], ["gear", 1], ["gear", 1]]
+];
+function rollReward(tier) {
+  // sometimes they're stingy: the reward isn't always worth the trouble
+  if (tier > 0 && Math.random() < 0.25) tier--;
+  const items = [];
+  const n = tier >= 2 ? 2 : 1;
+  for (let i = 0; i < n; i++) {
+    let [id, k] = pick(QREWARD[tier]);
+    if (id === "gear") {
+      const g = Object.keys(ITEMS).filter(
+        x => ITEMS[x].kind === "gear" && !ITEMS[x].cursed && ITEMS[x].floor <= G.floor && (ITEMS[x].price || 0) < 600
+      );
+      id = g.length ? pick(g) : "gpotion";
+    }
+    if (!ITEMS[id]) continue;
+    const have = items.find(z => z.id === id);
+    if (have) have.n += k;
+    else items.push({ id, n: k });
+  }
+  const gold = [ri(3, 8), ri(8, 15), ri(15, 25), ri(25, 40)][tier] * G.floor;
+  return { gold, items };
+}
+const rewardText = r =>
+  [r.gold ? r.gold + " gold" : null]
+    .concat(r.items.map(z => (z.n > 1 ? `${z.n} × ${itemName(z.id)}` : aN(itemName(z.id)))))
+    .filter(Boolean)
+    .join(" and ");
+function farRoomSpot(from, minD) {
+  const rooms = G.rooms.filter(r => !r.role && cheb(r, from) >= (minD || 10));
+  for (const r of shuffle(rooms.slice())) {
+    const p = interiorFree(r, false);
+    if (p && !seen(p.x, p.y) && !G.mons.some(m => m.x === p.x && m.y === p.y)) return p;
+  }
+  return null;
+}
+// what a group might ask of you
+function makeQuest(m) {
+  const g = groupOf(m);
+  const id = (G.questN = (G.questN || 0) + 1) + G.floor * 100;
+  const opts = [];
+  // kill: a hostile monster or group on this floor
+  const foes = G.mons.filter(
+    q => q.hp > 0 && !q.peace && !q.inCombat && !q.boss && q.gid !== m.gid && !(G.goal && G.goal.target === q)
+  );
+  if (foes.length) {
+    const t = pick(foes);
+    const grp = G.mons.filter(q => q.gid === t.gid && q.hp > 0 && !q.peace);
+    const xp = grp.reduce((a, q) => a + (q.xp || 10), 0);
+    const huge = grp.some(q => ["ogre", "troll"].includes(q.key));
+    const tier = huge ? 3 : xp <= 40 ? 1 : xp <= 120 ? 2 : 3;
+    const what = grp.length > 1 ? `the ${grp.length} ${t.name.toLowerCase().replace(/s$/, "")}s` : `the ${t.name}`;
+    opts.push({
+      type: "kill",
+      tgid: t.gid,
+      tier,
+      desc: `Kill ${what} to the ${dirTo(m, t)}`,
+      ask: `"${pick(["They've been hunting us for days.", "They took our food and two of our friends.", "We can't get past them."])} Deal with ${what} to the ${dirTo(m, t)} and we'll make it worth your while."`
+    });
+  }
+  // fetch: something of theirs, somewhere on this floor
+  const fp = farRoomSpot(m, 10);
+  if (fp) {
+    const item = pick(["q_satchel", "q_lockbox", "q_glowcaps"]);
+    opts.push({
+      type: "fetch",
+      item,
+      at: fp,
+      tier: 1,
+      desc: `Bring the ${ITEMS[item].name} back to the ${groupName(g)}`,
+      ask:
+        item === "q_glowcaps"
+          ? `"We need glowcaps, the mushrooms that shine. There's a sack of them somewhere to the ${dirTo(m, fp)}. Bring it back."`
+          : `"Something stole our ${ITEMS[item].name.split(" ").pop().toLowerCase()}. It's somewhere to the ${dirTo(m, fp)}. Bring it back to us."`
+    });
+  }
+  // destroy: a cursed altar
+  const ap = farRoomSpot(m, 8);
+  if (ap)
+    opts.push({
+      type: "destroy",
+      at: ap,
+      tier: pick([1, 2]),
+      desc: `Smash the dark altar to the ${dirTo(m, ap)}`,
+      ask: `"There's an altar to the ${dirTo(m, ap)}. Something dark answers when you pray at it, and it's getting stronger. Smash it."`
+    });
+  // a specific thing they need
+  const want = pick([
+    ["antitoxin", "One of us is poisoned. Have you any antitoxin?"],
+    ["potion", "Our friend won't last the night without a healing potion."],
+    ["holywater", "The dead walk near our camp. We need holy water."],
+    ["rope", "We lost our rope down a shaft. Can you spare one?"],
+    ["oil", "Our lamps are dry. A flask of oil would save us."]
+  ]);
+  opts.push({ type: "item", item: want[0], tier: 0, desc: `Give the ${groupName(g)} ${aN(itemName(want[0]))}`, ask: `"${want[1]}"` });
+  const q = pick(opts);
+  q.id = id;
+  q.gid = m.gid;
+  q.name = groupName(g);
+  q.reward = rollReward(q.tier);
+  return q;
+}
+function questDone(q) {
+  if (q.type === "kill") return !G.mons.some(z => z.gid === q.tgid && z.hp > 0);
+  if (q.type === "fetch" || q.type === "item") return (G.bag[q.item] || 0) > 0;
+  if (q.type === "destroy") return !!q.smashed;
+  return false;
+}
+function placeQuest(q, m) {
+  if (q.type === "fetch") G.items.push({ x: q.at.x, y: q.at.y, item: q.item });
+  if (q.type === "destroy") G.objs.push({ type: "darkaltar", x: q.at.x, y: q.at.y, deco: true, qid: q.id, qtarget: true });
+  // the reward sits in a chest by them, which they'll open for you when the job's done
+  const p = nearFree(m.x, m.y);
+  if (p)
+    G.objs.push({
+      type: "chest",
+      x: p.x,
+      y: p.y,
+      loot: { gold: 0, items: [] },
+      opened: false,
+      owner: m.gid,
+      qid: q.id,
+      qreward: true
+    });
+  computeLight();
+  fov();
+}
+// tell the party when a job is done (checked whenever the view updates)
+function questCheck() {
+  for (const q of G.quests || []) {
+    if (q.floor !== G.floor || q.claimed || q.failed || q.toldDone || !questDone(q)) continue;
+    q.toldDone = true;
+    toast(`Job done: ${q.desc}. Go back to the ${q.name} for your reward.`);
+    log(`Job done: ${esc(q.desc)}. Return to the ${esc(q.name)}.`, "gold");
+  }
+}
+async function questTarget(o) {
+  const q = (G.quests || []).find(z => z.id === o.qid);
+  const c = await choose(
+    "A crude altar, daubed with old blood. The air around it is cold.",
+    [{ t: "SMASH IT", sub: "Noisy" + (q && !q.failed ? ` · the ${q.name}' job` : "") }, { t: "LEAVE IT" }]
+  );
+  $("tBox").hidden = true;
+  if (c !== 0) return;
+  o.gone = true;
+  G.steps += 3;
+  makeNoise(o.x, o.y, 8);
+  cam.shake = now();
+  if (q) q.smashed = true;
+  await say("The altar cracks and topples. Something far off lets out a thin wail, then silence.", 1300, true);
+  $("tBox").hidden = true;
+  fov();
+}
+async function openReward(o, q) {
+  o.opened = true;
+  const got = [];
+  if (q.reward.gold) {
+    G.gold += q.reward.gold;
+    got.push(q.reward.gold + " gold");
+  }
+  for (const z of q.reward.items) {
+    addItem(z.id, z.n);
+    got.push(z.n > 1 ? `${z.n} × ${itemName(z.id)}` : itemName(z.id));
+  }
+  log(`Reward chest: ${got.map(esc).join(", ")}.`, "gold");
+  await say(`Inside the chest, as promised: ${got.join(", ")}!`, 1600, true);
+  $("tBox").hidden = true;
+  hud();
+}
+// talking to a peaceful group (the A button)
+async function peaceTalk(m) {
+  const g = groupOf(m).filter(q => q.peace);
+  const q = (G.quests || []).find(z => z.gid === m.gid && z.floor === G.floor && !z.failed);
+  const opts = [];
+  const can = talkingFolk(m) && !m.rival;
+  if (q && !q.claimed) {
+    const done = questDone(q);
+    opts.push({
+      t: done ? "CLAIM THE REWARD" : "ABOUT THAT JOB...",
+      sub: done ? rewardText(q.reward) : q.desc,
+      k: done ? "claim" : "job"
+    });
+  } else if (can && !q && !g.some(z => z.asked))
+    opts.push({ t: "ASK ABOUT WORK", sub: "They might need something doing", k: "ask" });
+  opts.push({
+    t: "ATTACK THEM",
+    sub:
+      (m.fooled ? "They think you're friends: they'll be surprised" : "They're watching you: no surprise") +
+      (g.length > 1 ? ` · all ${g.length} will fight` : ""),
+    k: "attack"
+  });
+  opts.push({ t: "LEAVE THEM BE", k: "leave" });
+  const c = await choose(`The ${m.name} watches you warily. They agreed to let you pass.`, opts);
+  $("tBox").hidden = true;
+  const k = opts[c] && opts[c].k;
+  if (k === "attack") {
+    for (const z of G.mons) if (z.gid === m.gid) z.peace = false;
+    for (const z of G.quests || []) if (z.gid === m.gid && !z.claimed) z.failed = true;
+    busy = false;
+    startCombat({ bumped: m, partyFirst: true });
+    return;
+  }
+  if (k === "job") {
+    await say(`"${q.desc}. Then come back, and the chest is yours: ${rewardText(q.reward)}."`, 1600, true);
+    $("tBox").hidden = true;
+    return;
+  }
+  if (k === "claim") {
+    if (q.type === "fetch" || q.type === "item") takeItem(q.item);
+    q.claimed = true;
+    const ch = G.objs.find(o => o.qreward && o.qid === q.id);
+    if (ch) {
+      ch.owner = null;
+      ch.gift = true;
+    }
+    const lv = gainXpNow(10 * (q.tier + 1) * G.floor);
+    approve("rescue");
+    await say(
+      `"You did it. A deal's a deal: the chest is yours." ${ch ? "They step back from it." : ""} (+${10 * (q.tier + 1) * G.floor} XP)`,
+      1500,
+      true
+    );
+    $("tBox").hidden = true;
+    for (const t of lv || []) await say(t, 1300, true);
+    $("tBox").hidden = true;
+    hud();
+    return;
+  }
+  if (k === "ask") {
+    for (const z of g) z.asked = true;
+    if (Math.random() < 0.3) {
+      await say(`The ${m.name} shakes its head. "Nothing for the likes of you. Move along."`, 1200, true);
+      $("tBox").hidden = true;
+      return;
+    }
+    const nq = makeQuest(m);
+    const c2 = await choose(`${nq.ask}\n\nReward: ${rewardText(nq.reward)}, kept in the chest beside them.`, [
+      { t: "ACCEPT", sub: nq.desc },
+      { t: "NO THANKS" }
+    ]);
+    $("tBox").hidden = true;
+    if (c2 !== 0) return;
+    nq.floor = G.floor;
+    G.quests = G.quests || [];
+    G.quests.push(nq);
+    placeQuest(nq, m);
+    toast(`New job: ${nq.desc}.`);
+    log(`Job from the ${esc(nq.name)}: ${esc(nq.desc)}. Reward: ${esc(rewardText(nq.reward))}.`, "gold");
+    questCheck();
+  }
 }
 
 // ================= PC layout: a detailed card for each hero, on the right =================
