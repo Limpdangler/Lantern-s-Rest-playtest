@@ -7933,7 +7933,8 @@ function lineBlocked(x0, y0, x1, y1, a, t) {
     if ((tx === a.x && ty === a.y) || (tx === t.x && ty === t.y)) continue;
     if (blocksSight(tx, ty)) return true;
     const o = objAt(tx, ty);
-    if (o && givesCover(o)) return true;
+    // furniture right next to the attacker doesn't shield the target: they lean out or shoot over it
+    if (o && givesCover(o) && Math.max(Math.abs(tx - a.x), Math.abs(ty - a.y)) > 1) return true;
   }
   return false;
 }
@@ -8102,7 +8103,22 @@ async function attackInner(a, t, w, o) {
   delete t.st.guided;
   delete a.st.hidden;
   const nm = `${a.name}'s ${w.name}`;
-  const how = mode > 0 ? " with advantage" : mode < 0 ? " with disadvantage" : "";
+  // say why: what gave advantage or disadvantage, and what the AC is made of
+  const how =
+    md.adv.length && md.dis.length
+      ? `, advantage (${md.adv.join(", ")}) and disadvantage (${md.dis.join(", ")}) cancel out`
+      : mode > 0
+        ? ` with advantage (${md.adv.length ? md.adv.join(", ") : "a special effect"})`
+        : mode < 0
+          ? ` with disadvantage (${md.dis.length ? md.dis.join(", ") : "a special effect"})`
+          : "";
+  const acTxt = acKnown(t)
+    ? ` vs AC ${md.ac}${md.cover ? ` (${md.ac - md.cover} + ${md.cover === 2 ? "half" : "¾"} cover)` : ""}`
+    : md.cover
+      ? ` (target in ${md.cover === 2 ? "half" : "¾"} cover)`
+      : "";
+  const extraNotes = md.notes.filter(n => !/cover/.test(n));
+  const noteTxt = extraNotes.length ? ` [${extraNotes.join(", ")}]` : "";
   const rl = `${d.r}${sgn(md.bonus)}${bless ? "+" + bless + " bless" : ""}${extraRoll ? "+" + extraRoll : ""} = ${tot}`;
   if (hit) {
     const bh = await fireAsync("beforeHit", { a, t, w, total: tot, ac: md.ac, crit, miss: false, msg: "" });
@@ -8114,7 +8130,7 @@ async function attackInner(a, t, w, o) {
   }
   if (!hit) {
     float(t, "MISS", "#ffffff");
-    await say(`${nm}: ${rl}${acKnown(t) ? " vs AC " + md.ac : ""}${how}. ${d.r === 1 ? "Fumble!" : "Miss!"}`);
+    await say(`${nm}: ${rl}${acTxt}${how}${noteTxt}. ${d.r === 1 ? "Fumble!" : "Miss!"}`);
     await done(false);
     return { hit: false };
   }
@@ -8148,7 +8164,7 @@ async function attackInner(a, t, w, o) {
     total = e.total;
   }
   await say(
-    `${nm}: ${rl}${acKnown(t) ? " vs AC " + md.ac : ""}${how}. ${crit ? "CRITICAL HIT!" : "Hit!"} ${total} ${w.type} damage (${parts.join(" ")}).`,
+    `${nm}: ${rl}${acTxt}${how}${noteTxt}. ${crit ? "CRITICAL HIT!" : "Hit!"} ${total} ${w.type} damage (${parts.join(" ")}).`,
     950
   );
   await dealDamage(t, total, w.type, {
