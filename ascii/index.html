@@ -2355,6 +2355,27 @@ button.gtile {
   height: 24px;
 }
 
+/* the "hold a button for info" reminder next to MOVE: high contrast so nobody misses it */
+.cstat .holdtip {
+  flex-shrink: 0;
+  background: #ffe066;
+  color: #14141c;
+  font-weight: 800;
+  font-size: 11px;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 4px;
+  border: 1px solid #14141c;
+  letter-spacing: 0.2px;
+}
+.cstat .holdtip::before {
+  display: none;
+}
+.app.wide .cstat .holdtip {
+  font-size: 13px;
+  padding: 4px 8px;
+}
+
 </style>
 
 <div class="app" id="app">
@@ -9532,6 +9553,19 @@ async function onTile(x, y) {
       return;
     }
     if (!inReachW(u, m, w)) {
+      if (C.moveLeft > 0 && C.reach && !u.st.restrained && !u.st.grappled) {
+        if (C.sel === m && C.approach) {
+          C.approach = false;
+          await approachFoe(u, m, w);
+          return;
+        }
+        C.sel = m;
+        C.approach = true;
+        prompt(
+          `The ${m.name} is ${cheb(u, m)} squares away: out of reach for your ${w.name}. ${m.hp}/${m.maxHp} HP${acKnown(m) ? ", AC " + m.ac : ""}. Tap it again to walk towards it.`
+        );
+        return;
+      }
       prompt(
         `The ${m.name} is ${cheb(u, m)} squares away: out of reach for your ${w.name} (${w.melee ? "must stand next to it; the coloured squares show where everyone really stands" : "range " + w.range + ", needs a clear line"}). ${m.hp}/${m.maxHp} HP, AC ${m.ac}.`
       );
@@ -9641,6 +9675,76 @@ async function onTile(x, y) {
     prompt(
       C.moveLeft ? "You can't reach that square this turn." : "No movement left. Use ACTIONS ▸ DASH for more."
     );
+}
+// walk as close as this turn allows to an enemy (or into reach of it), stopping short of anywhere that would
+// let another enemy take an opportunity attack
+async function approachFoe(u, m, w) {
+  let best = null,
+    bs = 1e9;
+  for (const [k, v] of C.reach) {
+    if (v.c <= 0 || v.c > C.moveLeft) continue;
+    const x = k % G.W,
+      y = (k / G.W) | 0;
+    if (unitAt(x, y) || !G.explored[y][x]) continue;
+    const at = { x, y };
+    const ok = w.melee ? cheb(at, m) <= (w.reach || 1) : cheb(at, m) <= longRange(w) && los(x, y, m.x, m.y);
+    const sc = (ok ? 0 : 1000 + cheb(at, m) * 10) + v.c + (v.w - v.c) * 0.5;
+    if (sc < bs) {
+      bs = sc;
+      best = k;
+    }
+  }
+  if (best === null) {
+    prompt(`There's nowhere you can move this turn that gets you closer to the ${m.name}.`);
+    return;
+  }
+  const full = pathTo(C.reach, best).filter(k => k !== u.y * G.W + u.x);
+  // stop before the first step that leaves an enemy's reach (opportunity attack)
+  let cut = full.length,
+    px = u.x,
+    py = u.y,
+    who = null;
+  if (!C.disengaged)
+    for (let i = 0; i < full.length && cut === full.length; i++) {
+      const x = full[i] % G.W,
+        y = (full[i] / G.W) | 0;
+      for (const e of foesOf(u))
+        if (
+          cheb(e, { x: px, y: py }) <= ((meleeWeapon(e) || {}).reach || 1) &&
+          cheb(e, { x, y }) > ((meleeWeapon(e) || {}).reach || 1) &&
+          canReact(e) &&
+          canMelee(e) &&
+          !e.fleeing &&
+          !e.st.prone
+        ) {
+          cut = i;
+          who = e;
+          break;
+        }
+      px = x;
+      py = y;
+    }
+  const path = full.slice(0, cut);
+  if (path.length) {
+    busy = true;
+    C.sel = null;
+    buildPanel();
+    const startC = C.reach;
+    await walk(u, path);
+    const done = startC.get(u.y * G.W + u.x);
+    C.moveLeft = Math.max(0, C.moveLeft - (done ? done.c : 0));
+    if (u.st.prone || u.st.restrained) C.moveLeft = 0;
+    fov();
+    const n = joinNew();
+    if (n) await say(n > 1 ? "More enemies join the fight!" : "Another enemy joins the fight!", 900);
+    afterAction();
+  }
+  if (who)
+    prompt(
+      `${path.length ? "You stop here" : "You hold your ground"}: moving on towards the ${m.name} would let the ${who.name} next to you make an opportunity attack. Tap a square to go anyway.`
+    );
+  else if (inReachW(u, m, w)) prompt(`The ${m.name} is in reach. Tap it to attack.`);
+  else if (path.length) prompt(`As close as you can get this turn. The ${m.name} is ${cheb(u, m)} squares away.`);
 }
 function dmgPreview(u, w, t) {
   let s = w.dice;
@@ -24965,7 +25069,7 @@ function buildPanel() {
           .map((v, i) => `<b class="slot" title="Level ${i + 1} slots">${i + 1}:${"◆".repeat(v) || "–"}</b>`)
           .join("")
       : "";
-    st.innerHTML = `<span class="pip a ${C.actions > 0 || C.attacksLeft > 0 ? "" : "spent"}" title="Action">${C.attacksLeft ? C.attacksLeft + "×" : acts > 1 ? acts + "×" : ""}</span><span class="pip bn ${C.bonus ? "" : "spent"}" title="Bonus action"></span><span class="pip re ${u.reaction ? "" : "spent"}" title="Reaction"></span><span class="mv">MOVE ${C.moveLeft}</span>${slots}`;
+    st.innerHTML = `<span class="pip a ${C.actions > 0 || C.attacksLeft > 0 ? "" : "spent"}" title="Action">${C.attacksLeft ? C.attacksLeft + "×" : acts > 1 ? acts + "×" : ""}</span><span class="pip bn ${C.bonus ? "" : "spent"}" title="Bonus action"></span><span class="pip re ${u.reaction ? "" : "spent"}" title="Reaction"></span><span class="mv">MOVE ${C.moveLeft}</span><span class="holdtip">HOLD a button for info</span>${slots}`;
     const fx = effectsOf(u);
     if (fx.length) {
       const w = document.createElement("span");
@@ -44531,7 +44635,14 @@ function tileFromEvent(e) {
   // People are drawn taller than their square (a head pokes into the square above), so a tap there can mean them.
   // But whoever actually stands on the tapped square comes first: otherwise a hero or goblin standing just
   // below an enemy would "steal" taps on the lower part of the enemy's square.
-  const units = G.party.concat(G.mons).filter(u => !u.dead);
+  const units = G.party.concat(G.mons).filter(u => !u.dead && !(u.side === "m" && u.hp <= 0));
+  const tx = Math.floor(wx / TS),
+    ty = Math.floor(wy / TS);
+  const walkable = (() => {
+    if (mode !== "combat" || !C || !C.reach || C.mode !== "move") return false;
+    const r = C.reach.get(ty * G.W + tx);
+    return !!(r && r.c > 0 && r.c <= C.moveLeft && !unitAt(tx, ty));
+  })();
   const box = (u, head) => {
     const e2 = elevAt(u.x, u.y) * 3;
     return (
@@ -44541,8 +44652,8 @@ function tileFromEvent(e) {
       wy < u.y * TS + TS - e2
     );
   };
-  for (const head of [false, true]) for (const u of units) if (box(u, head)) return { x: u.x, y: u.y };
-  return { x: Math.floor(wx / TS), y: Math.floor(wy / TS) };
+  for (const head of walkable ? [false] : [false, true]) for (const u of units) if (box(u, head)) return { x: u.x, y: u.y };
+  return { x: tx, y: ty };
 }
 cv.addEventListener("pointerdown", e => {
   if (!G || G.demo) return;
