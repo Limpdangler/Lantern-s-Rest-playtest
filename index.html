@@ -2184,6 +2184,55 @@ button.gtile {
   line-height: 1;
 }
 
+/* ---------- PC layout: party above the screen, stats along the bottom, menu buttons against the left edge ---------- */
+.app.wide {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  padding-left: 0;
+}
+.app.wide > .top {
+  padding-left: 20px;
+}
+.app.wide #colL {
+  padding-top: 0;
+}
+#wideTop {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 18px;
+  min-height: 50px;
+}
+#wideTop > .party {
+  flex: 0 1 460px;
+  min-width: 0;
+}
+.app.wide #colL #wideTop > .strip {
+  position: static;
+  transform: none;
+  margin: 0;
+  flex: none;
+}
+.app.wide > .hud {
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px clamp(12px, 1.8vw, 26px);
+  white-space: nowrap;
+  font-size: clamp(13px, 1.15vw, 16px);
+  background: var(--shell-dark);
+  border: 2px solid #143032;
+  border-radius: 10px;
+  padding: 6px 16px;
+  margin-left: 20px;
+}
+.app.wide #rail {
+  padding-top: 4px;
+}
+.app.wide .railbtn {
+  border-left: 0;
+  border-radius: 0 10px 10px 0;
+}
+
 </style>
 
 <div class="app" id="app">
@@ -22297,8 +22346,13 @@ function drawHero(h, camX, camY, t) {
     ctx.fillRect(Math.round(sx) + 2, Math.round(sy) - 12, 12, 27);
   }
   statusIcons(h, sx, sy - (h.wild ? 0 : 12), t);
-  if (isCur) {
-    const a = Math.round(sy) - (h.wild ? 7 : 19) - Math.round(Math.abs(Math.sin(t / 200)) * 2);
+  // the bouncing "your turn" arrow over their head (the 3D view leaves it out: stretched upright, it floated
+  // far above the hero and looked like a stray shape; the glow under their feet shows whose turn it is)
+  if (isCur && !noTurnArrow) {
+    // just above the top of the picture actually drawn (the art-pack heroes are shorter than the old ones)
+    const img = h.wild ? wildSpr(h) : heroSpr(h.look || h.id, "f", 0, h.race);
+    const top = (h.wild ? 0 : -12) + sprTopRow(img);
+    const a = Math.round(sy) + top - 6 - Math.round(Math.abs(Math.sin(t / 200)) * 2);
     const bx = Math.round(sx);
     ctx.fillStyle = OUT;
     ctx.fillRect(bx + 4, a - 1, 9, 1);
@@ -22310,6 +22364,39 @@ function drawHero(h, camX, camY, t) {
     ctx.fillRect(bx + 6, a + 1, 5, 1);
     ctx.fillRect(bx + 7, a + 2, 3, 1);
   }
+}
+let noTurnArrow = false;
+// the first row of a picture with anything drawn in it (remembered per picture)
+const sprTopMemo = new WeakMap();
+function sprTopRow(img) {
+  if (!img) return 0;
+  if (sprTopMemo.has(img)) return sprTopMemo.get(img);
+  let top = 0;
+  try {
+    const w = img.width,
+      h = img.height;
+    const d = (
+      img.getContext
+        ? img
+        : (() => {
+            const c = document.createElement("canvas");
+            c.width = w;
+            c.height = h;
+            c.getContext("2d").drawImage(img, 0, 0);
+            return c;
+          })()
+    )
+      .getContext("2d")
+      .getImageData(0, 0, w, h).data;
+    find: for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++)
+        if (d[(y * w + x) * 4 + 3] > 40) {
+          top = y;
+          break find;
+        }
+  } catch (e) {}
+  sprTopMemo.set(img, top);
+  return top;
 }
 function drawMon(m, camX, camY, t) {
   const [ox, oy] = lungeOff(m, t);
@@ -43195,7 +43282,8 @@ const WIDE_TOP = 46,
       const bs = getComputedStyle(bz);
       const padX = parseFloat(bs.paddingLeft) + parseFloat(bs.paddingRight),
         padY = parseFloat(bs.paddingTop) + parseFloat(bs.paddingBottom);
-      const sh = WIDE_TOP + WIDE_BOTTOM;
+      const wt = $("wideTop");
+      const sh = (wt ? wt.offsetHeight + 10 : WIDE_TOP) + WIDE_BOTTOM;
       const w = col.clientWidth - padX,
         h = col.clientHeight - sh - padY;
       let sc = Math.min(w / 240, h / 160);
@@ -43359,7 +43447,8 @@ Object.assign(GLYPHS, {
     colR = mk("colR"),
     colA = mk("colA"),
     colB = mk("colB"),
-    colC = mk("colC");
+    colC = mk("colC"),
+    wideTop = mk("wideTop"); // PC: the party cards (and the turn order in fights) in a row above the screen
   const toggleLog = () => {
     app.classList.toggle("showlog");
     const b = $("railLog");
@@ -43413,8 +43502,8 @@ Object.assign(GLYPHS, {
     // which element goes where, in order
     pc: [
       [rail, []],
-      [colL, ["strip", "bezel", "fxRow", "tglRow", "cPanel", "chPanel"]],
-      [colR, ["party", "hud", "log", "controls"]]
+      [colL, ["bezel", "fxRow", "tglRow", "cPanel", "chPanel"]],
+      [colR, ["log", "controls"]]
     ],
     land: [
       [colA, ["party", "hud", "fxRow"]],
@@ -43442,7 +43531,7 @@ Object.assign(GLYPHS, {
     if (L === cur) return;
     cur = L;
     const firstOv = app.querySelector(".ov");
-    for (const c of [rail, colL, colR, colA, colB, colC, keys]) c.remove();
+    for (const c of [rail, colL, colR, colA, colB, colC, keys, wideTop]) c.remove();
     for (const k in el) if (k !== "top") el[k].remove();
     app.classList.remove("wide", "land", "port");
     app.classList.add(L === "pc" ? "wide" : L);
@@ -43456,9 +43545,12 @@ Object.assign(GLYPHS, {
       app.insertBefore(rail, firstOv);
       app.insertBefore(colL, firstOv);
       app.insertBefore(colR, firstOv);
+      colL.appendChild(wideTop);
+      put(wideTop, ["party", "strip"]);
       put(colL, LAYOUTS.pc[1][1]);
       put(colR, LAYOUTS.pc[2][1]);
       colR.appendChild(keys);
+      put(null, ["hud"]); // stats along the bottom of the page
     } else if (L === "land") {
       for (const c of [colA, colC, colB]) app.insertBefore(c, firstOv);
       put(colA, LAYOUTS.land[0][1]);
@@ -43494,7 +43586,7 @@ Object.assign(GLYPHS, {
   });
   if (window.ResizeObserver) {
     const ro = new ResizeObserver(() => window.dispatchEvent(new Event("resize")));
-    for (const c of [colL, colC]) ro.observe(c);
+    for (const c of [colL, colC, wideTop]) ro.observe(c);
     for (const id of ["strip", "fxRow", "tglRow", "cPanel", "chPanel"]) ro.observe($(id));
   }
 })();
