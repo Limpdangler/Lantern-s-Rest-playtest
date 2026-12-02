@@ -43796,9 +43796,19 @@ async function peaceTalk(m) {
     k: "attack"
   });
   opts.push({ t: "LEAVE THEM BE", k: "leave" });
-  const c = await choose(`The ${m.name} watches you warily. They agreed to let you pass.`, opts);
+  const c = await choose(
+    q && q.kicked
+      ? `"We told you to leave." The ${groupName(g)} glare at you. Say anything more and they'll attack.`
+      : `The ${m.name} watches you warily. They agreed to let you pass.`,
+    opts
+  );
   $("tBox").hidden = true;
   const k = opts[c] && opts[c].k;
+  if (q && q.kicked && k !== "leave") {
+    // they told you to leave, and you came back
+    angerGroup(g, `"We told you to leave!" The ${esc(groupName(g))} reach for their weapons.`);
+    return;
+  }
   if (k === "attack") {
     for (const z of G.mons) if (z.gid === m.gid) z.peace = false;
     for (const z of G.quests || []) if (z.gid === m.gid && !z.claimed) z.failed = true;
@@ -43812,6 +43822,9 @@ async function peaceTalk(m) {
     return;
   }
   if (k === "claim") {
+    // very rarely they won't pay up
+    if (q.refuses === undefined) q.refuses = Math.random() < 0.08;
+    if (q.refuses && !(await refusePay(m, g, q))) return;
     if (q.type === "fetch" || q.type === "item") takeItem(q.item);
     q.claimed = true;
     const ch = G.objs.find(o => o.qreward && o.qid === q.id);
@@ -43854,6 +43867,94 @@ async function peaceTalk(m) {
     log(`Job from the ${esc(nq.name)}: ${esc(nq.desc)}. Reward: ${esc(rewardText(nq.reward))}.`, "gold");
     questCheck();
   }
+}
+
+// ---------- questgivers who won't pay ----------
+// returns true if they end up paying after all
+async function refusePay(m, g, q) {
+  const pe = bestAt("persuasion"),
+    it = bestAt("intimidation");
+  const c = await choose(
+    `The ${m.name} folds its arms. "${pick(["Reward? We never said anything about a reward.", "Times are hard. You'll understand.", "You took your time. The deal's off."])}"`,
+    [
+      { t: "PERSUADE THEM", sub: oddsTag(pe, "persuasion", 14) + " · fail and they'll tell you to leave" },
+      { t: "THREATEN THEM", sub: oddsTag(it, "intimidation", 14) + " · fail and they'll fight" },
+      { t: "ATTACK THEM", sub: "Take it by force" },
+      { t: "WALK AWAY" }
+    ]
+  );
+  $("tBox").hidden = true;
+  if (c === 0) {
+    const r = await check(pe, "persuasion", 14);
+    if (r.ok) {
+      q.refuses = false;
+      await say(`The ${pe.name} reminds them what was agreed. They grumble, but they'll pay. (${r.txt})`, 1400, true);
+      $("tBox").hidden = true;
+      return true;
+    }
+    q.kicked = true;
+    await say(`"Enough talk. Leave, and don't come back." (${r.txt})`, 1400, true);
+    $("tBox").hidden = true;
+    return false;
+  }
+  if (c === 1) {
+    const r = await check(it, "intimidation", 14);
+    if (r.ok) {
+      q.refuses = false;
+      await say(`The ${it.name} leans in close. The ${m.name} swallows hard. "Alright! Alright. Take it." (${r.txt})`, 1400, true);
+      $("tBox").hidden = true;
+      return true;
+    }
+    angerGroup(g, `The ${esc(groupName(g))} aren't scared of you. They attack! (${esc(r.txt)})`);
+    return false;
+  }
+  if (c === 2) {
+    angerGroup(g);
+    return false;
+  }
+  return false;
+}
+
+// ---------- the double-cross: rarely, whoever hired you to kill something turns up right after the fight ----------
+{
+  const base = victory;
+  victory = async function (...a) {
+    const r = await base(...a);
+    try {
+      if (mode === "explore" && G && !G.over) await doubleCross();
+    } catch (e) {}
+    return r;
+  };
+}
+async function doubleCross() {
+  const q = (G.quests || []).find(
+    z => z.type === "kill" && z.floor === G.floor && !z.claimed && !z.failed && !z.crossChecked && questDone(z)
+  );
+  if (!q) return;
+  q.crossChecked = true;
+  if (Math.random() >= 0.12) return;
+  const g = G.mons.filter(z => z.gid === q.gid && calmFolk(z));
+  if (!g.length) return;
+  const L = G.party[0];
+  const spots = shuffle(spawnSpots(L, 3, 7));
+  if (spots.length < g.length) return;
+  g.forEach((z, i) => {
+    z.x = spots[i].x;
+    z.y = spots[i].y;
+    if (z.dx !== undefined) {
+      z.dx = z.x * TS;
+      z.dy = z.y * TS;
+    }
+  });
+  q.failed = true;
+  const line = pick([
+    `"Thanks for softening them up," the ${g[0].name.toLowerCase()} sneers. "Now, about that reward..."`,
+    `"No witnesses," says the ${g[0].name.toLowerCase()}. "Nothing personal."`,
+    `"Why pay you when we can just take what you've got?"`
+  ]);
+  await say(`The ${groupName(g)} who hired you step out of the dark, weapons drawn. ${line}`, 1800, true);
+  $("tBox").hidden = true;
+  angerGroup(g, `The ${esc(groupName(g))} double-cross you!`);
 }
 
 // ================= PC layout: a detailed card for each hero, on the right =================
