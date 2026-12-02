@@ -2538,7 +2538,7 @@ button.gtile {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 02 Dec 2026, 19:30 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 02 Dec 2026, 20:12 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -9201,7 +9201,19 @@ async function startCombat(o) {
       : caught.length
         ? `Ambush! ${caught.join(", ")} ${caught.length > 1 ? "are" : "is"} caught by surprise!`
         : "Enemies spotted! Everyone rolls initiative...";
-  await say(msg, 1400);
+  // say where they are, especially when they can't be seen yet
+  const lead = G.party.find(h => !h.dead && !h.down) || G.party[0];
+  const rel = typeof A3 !== "undefined" && A3.on;
+  const dw = m => dirWord(lead, m);
+  const dirs = [...new Set([...parts].filter(m => !m.neutral).map(dw))];
+  const unseenP = [...parts].filter(m => !m.neutral && !seen(m.x, m.y));
+  for (const m of unseenP.length ? unseenP : [...parts].filter(m => !m.neutral)) attackFrom(m);
+  const where = unseenP.length
+    ? ` They're out of sight, ${rel ? "" : "to the "}${[...new Set(unseenP.map(dw))].join(" and ")}!`
+    : dirs.length
+      ? ` (${rel ? "" : "from the "}${dirs.join(" and ")})`
+      : "";
+  await say(msg + where, 1400);
   {
     const ms = [...parts];
     const cx = Math.round(ms.reduce((a, m) => a + m.x, 0) / ms.length),
@@ -44519,6 +44531,83 @@ function recruitJoins() {
       }
     }
     return r;
+  };
+}
+
+// ---------- where an attack is coming from ----------
+// an arrow at the edge of the screen points at an attacker you can't see (or at a fight starting)
+// in the 3D view, "north" means little: say ahead / behind / left / right of the screen instead
+function dirWord(from, to) {
+  if (typeof A3 === "undefined" || !A3.on) return dirTo(from, to);
+  const q = ((Math.round((A3.yawTo + 90) / 90) % 4) + 4) % 4;
+  let x = Math.sign(to.x - from.x),
+    y = Math.sign(to.y - from.y);
+  for (let i = 0; i < q; i++) [x, y] = [y, -x];
+  const v = y < 0 ? "ahead" : y > 0 ? "behind" : "";
+  const h = x < 0 ? "left" : x > 0 ? "right" : "";
+  return v && h ? `${v} and to the ${h}` : v || h || "close by";
+}
+function attackFrom(m) {
+  if (!m || !G || (typeof A3 !== "undefined" && A3.on)) return;
+  fx.push({ type: "edge", x: m.x, y: m.y, t: now() });
+}
+{
+  const base = drawFx;
+  drawFx = function (t, camX, camY) {
+    const r = base(t, camX, camY);
+    for (const f of fx) {
+      if (f.type !== "edge") continue;
+      const p = t - f.t;
+      if (p > 2000) continue;
+      // where it is on screen, pulled in to the edge if it's off screen
+      const tx = f.x * TS - camX + 8,
+        ty = f.y * TS - camY + 8;
+      const cx = SW / 2,
+        cy = SH / 2;
+      const dx = tx - cx,
+        dy = ty - cy;
+      const onScreen = tx > 10 && tx < SW - 10 && ty > 10 && ty < SH - 10;
+      const k = onScreen ? 1 : Math.min((SW / 2 - 14) / Math.max(1, Math.abs(dx)), (SH / 2 - 14) / Math.max(1, Math.abs(dy)));
+      const ax = cx + dx * k,
+        ay = cy + dy * k;
+      const ang = Math.atan2(dy, dx);
+      const blink = Math.floor(p / 160) % 2 ? 0.55 : 1;
+      ctx.save();
+      ctx.globalAlpha = blink;
+      ctx.translate(Math.round(ax), Math.round(ay));
+      ctx.rotate(ang);
+      ctx.fillStyle = "#1a1014";
+      ctx.beginPath();
+      ctx.moveTo(8, 0);
+      ctx.lineTo(-6, -7);
+      ctx.lineTo(-3, 0);
+      ctx.lineTo(-6, 7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "#ff4a3a";
+      ctx.beginPath();
+      ctx.moveTo(6, 0);
+      ctx.lineTo(-4, -5);
+      ctx.lineTo(-2, 0);
+      ctx.lineTo(-4, 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    return r;
+  };
+}
+// mid-fight: an attack from someone you can't see says where it came from
+{
+  const base = attack;
+  attack = async function (a, t, ...rest) {
+    if (a && t && a.side === "m" && t.side === "h" && C && !seen(a.x, a.y)) {
+      attackFrom(a);
+      const w = dirWord(t, a);
+      log(`An unseen attacker strikes at the ${esc(t.name)} from ${/^(ahead|behind|left|right|close)/.test(w) ? w : "the " + w}!`, "hurt");
+      float(t, `FROM ${w.split(" ")[0].toUpperCase()}!`, "#ff8a6a");
+    }
+    return base(a, t, ...rest);
   };
 }
 
