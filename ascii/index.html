@@ -45792,13 +45792,31 @@ function a3GlInit() {
       cellKey: ""
     });
     A3GL.sprCtx = A3GL.sprCanvas.getContext("2d");
+    {
+      const mx = Math.max(2048, gl.getParameter(gl.MAX_TEXTURE_SIZE) || 2048);
+      A3GL.sprPer = Math.min(32, Math.floor(Math.min(mx, 4096) / 64)); // slots per row
+      A3GL.sprMax = A3GL.sprPer * Math.floor(Math.min(mx, 4096) / 80); // slots in all
+    }
     gl.bindBuffer(gl.ARRAY_BUFFER, A3GL.quad);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    // if the phone resets the graphics card (low on memory, app in the background...), start the 3D view
+    // again on a fresh canvas; after a few resets in a row, use the backup drawing instead
     c.addEventListener("webglcontextlost", e => {
       e.preventDefault();
       A3GL.ready = false;
-      A3GL.failed = true;
+      A3GL.lost = (A3GL.lost || 0) + 1;
+      A3GL.failed = A3GL.lost > 3;
+      setTimeout(() => {
+        if (A3GL.c === c) {
+          c.remove();
+          fxo.remove();
+          A3GL.c = A3GL.fxo = null;
+          A3GL.fontKey = A3GL.cellKey = "";
+          A3GL.colVer = -1;
+          A3GL.mapData = null;
+        }
+      }, 0);
     });
     A3GL.ready = true;
   } catch (e) {
@@ -45862,7 +45880,7 @@ function a3TapGL(e) {
     const py = Math.floor((Y - p.ay) / p.P + 70);
     if (p.mirror) px = 63 - px;
     if (px < 0 || px > 63 || py < 0 || py > 79) continue;
-    if (A3GL.sprCtx.getImageData(p.X0 + px, py, 1, 1).data[3] >= 100)
+    if (A3GL.sprCtx.getImageData(p.X0 + px, (p.Y0 || 0) + py, 1, 1).data[3] >= 100)
       return { x: p.tile % G.W, y: (p.tile / G.W) | 0 };
   }
   const i = Math.floor(X / F.cwD),
@@ -46105,29 +46123,50 @@ function a3RenderGL(F) {
     for (const it of list)
       it.d =
         it.wx * f[0] + it.wy * f[1] + (it.wz + 0.5) * f[2] - (Cc[0] * f[0] + Cc[1] * f[1] + Cc[2] * f[2]);
+    // only what's on (or just off) the screen gets drawn: the explored floor can hold hundreds of things
+    {
+      const mX = 80 * P,
+        mY = 100 * P;
+      for (let k = list.length - 1; k >= 0; k--) {
+        const [qx, qy] = proj(list[k].wx, list[k].wy, list[k].wz);
+        if (qx < -mX || qx > FW + mX || qy < -mY || qy > FH + mY) list.splice(k, 1);
+      }
+    }
     // things lying on the floor first, then everything standing up, far ones first
     list.sort((a, b) => a3LiesFlat(b.p) - a3LiesFlat(a.p) || b.d - a.d);
+    // never more than the sprite sheet can hold (the farthest go first; there are rarely this many)
+    if (list.length > A3GL.sprMax) {
+      const drop = list.length - A3GL.sprMax;
+      const flatN = list.filter(it => a3LiesFlat(it.p)).length;
+      list.splice(Math.min(drop, flatN) ? 0 : flatN, drop);
+    }
     const nFlat = list.filter(it => a3LiesFlat(it.p)).length;
     const NS = list.length;
+    // the sprite sheet: a grid of 64 x 80 slots, A3GL.sprPer to a row (it used to be one long row, which
+    // outgrew what phones' graphics cards accept: pictures got mixed up, then the 3D view went black)
     const sc = A3GL.sprCanvas,
       sx = A3GL.sprCtx;
-    if (sc.width < Math.max(64, NS * 64) || sc.height !== 80) {
-      sc.width = Math.max(64, Math.ceil(NS / 8) * 8 * 64);
-      sc.height = 80;
+    const PER = A3GL.sprPer;
+    const needH = Math.max(1, Math.ceil(NS / PER)) * 80;
+    if (sc.width !== PER * 64 || sc.height < needH || sc.height > needH * 4 + 320) {
+      sc.width = PER * 64;
+      sc.height = Math.max(160, needH);
     }
-    sx.clearRect(0, 0, sc.width, 80);
+    sx.clearRect(0, 0, sc.width, Math.min(sc.height, needH));
     const sv = ctx;
     const verts = new Float32Array(NS * 6 * 8);
     const people = [];
     let nv = 0;
     list.forEach((it, k) => {
       const { p, s } = it;
-      const X0 = k * 64;
+      const X0 = (k % PER) * 64,
+        Y0 = Math.floor(k / PER) * 80;
       ctx = sx;
       sx.save();
       sx.beginPath();
-      sx.rect(X0, 0, 64, 80);
+      sx.rect(X0, Y0, 64, 80);
       sx.clip();
+      sx.translate(0, Y0);
       sx.imageSmoothingEnabled = false;
       try {
         a3DrawThing(p, X0, t);
@@ -46165,7 +46204,7 @@ function a3RenderGL(F) {
           const wx = s.x + (px - 24) / TS,
             wy = s.y + (py - 56) / TS;
           const [X, Y] = proj(wx, wy, z);
-          return [X, Y, X0 + px, py, wx * f[0] + wy * f[1] + z * f[2] - c0];
+          return [X, Y, X0 + px, Y0 + py, wx * f[0] + wy * f[1] + z * f[2] - c0];
         };
         const A = corner(0, 0),
           B = corner(64, 0),
@@ -46189,14 +46228,14 @@ function a3RenderGL(F) {
         verts.set([x, y, uu, vv, it.d, L[0], L[1], L[2]], nv * 8);
         nv++;
       };
-      W(cx0, cy0, u0, 0);
-      W(cx1, cy0, u1, 0);
-      W(cx0, cy1, u0, 80);
-      W(cx1, cy0, u1, 0);
-      W(cx1, cy1, u1, 80);
-      W(cx0, cy1, u0, 80);
+      W(cx0, cy0, u0, Y0);
+      W(cx1, cy0, u1, Y0);
+      W(cx0, cy1, u0, Y0 + 80);
+      W(cx1, cy0, u1, Y0);
+      W(cx1, cy1, u1, Y0 + 80);
+      W(cx0, cy1, u0, Y0 + 80);
       if (p.m || p.h || p.n || p.it)
-        people.push({ x0, x1, y0, y1, ax, ay, P, X0, mirror, d: it.d, tile: s.y * GW + s.x });
+        people.push({ x0, x1, y0, y1, ax, ay, P, X0, Y0, mirror, d: it.d, tile: s.y * GW + s.x });
     });
     A3.glPeople = people;
     if (NS) {
