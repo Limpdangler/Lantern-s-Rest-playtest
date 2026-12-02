@@ -2538,7 +2538,7 @@ button.gtile {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 02 Dec 2026, 20:12 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 02 Dec 2026, 20:36 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -46289,26 +46289,9 @@ setTimeout(() => {
     k.insertAdjacentHTML("beforeend", " · <b>3D view</b> , and . (or [ and ]) turn");
   }
 }, 0);
-// turning the view: the heroes turn with it, so each keeps facing the same way on screen
-function a3KeepFacing(fn) {
-  const q = () => ((Math.round((A3.yawTo + 90) / 90) % 4) + 4) % 4;
-  const q0 = q();
-  const keep = (G && G.party ? G.party : []).map(h => {
-    let x = h.face === "s" ? (h.flip ? -1 : 1) : 0,
-      y = h.face === "b" ? -1 : h.face === "f" ? 1 : 0;
-    for (let i = 0; i < q0; i++) [x, y] = [y, -x]; // map -> screen
-    return [h, x, y];
-  });
-  fn();
-  for (const [h, sx, sy] of keep) {
-    const [x, y] = a3Dir(sx, sy); // screen -> map, for the new view
-    h.face = x ? "s" : y < 0 ? "b" : "f";
-    if (x) h.flip = x < 0;
-  }
-}
 function a3Act(a) {
-  if (a === "l") a3KeepFacing(() => (A3.yawTo += 90));
-  else if (a === "r") a3KeepFacing(() => (A3.yawTo -= 90));
+  if (a === "l") A3.yawTo += 90;
+  else if (a === "r") A3.yawTo -= 90;
   else if (a === "t") A3.tilt = (A3.tilt + 1) % A3_TILTS.length;
 }
 // turning the view: [ and ], or , and . (the keys marked < and >); runs before the game's own keys,
@@ -46486,7 +46469,8 @@ function a3DrawThing(p, X0, t) {
     const h = p.h,
       f0 = h.face,
       fl0 = h.flip;
-    const q = ((Math.round((A3.yawTo + 90) / 90) % 4) + 4) % 4;
+    // (from where the camera is pointing right now, so the picture swaps halfway through a turn, not before it)
+    const q = ((Math.round(((A3.yaw === undefined ? A3.yawTo : A3.yaw) + 90) / 90) % 4) + 4) % 4;
     let x = f0 === "s" ? (fl0 ? -1 : 1) : 0,
       y = f0 === "b" ? -1 : f0 === "f" ? 1 : 0;
     for (let i = 0; i < q; i++) [x, y] = [y, -x];
@@ -47202,6 +47186,8 @@ function a3TileColours() {
           pz = ozw + fz * hitT;
         cDepth[idx] = px * f[0] + py * f[1] + pz * f[2];
         if (!G.explored[iy][ix]) continue;
+        // the side of a wall facing floor you haven't explored stays dark (it would give away a hidden passage)
+        if (side && !(G.explored[iy + ny] && G.explored[iy + ny][ix + nx])) continue;
         const kd = kind[ti];
         const vis = seen(ix, iy);
         // the light here
@@ -47222,7 +47208,8 @@ function a3TileColours() {
         let minL = 0,
           keepCol = false;
         const colH = hgt[ti];
-        const openAt = (x, y) => x < 0 || y < 0 || x >= GW || y >= GH || !solid[y * GW + x];
+        // (only floor you've explored counts, so the outlines never give away unexplored passages)
+        const openAt = (x, y) => x >= 0 && y >= 0 && x < GW && y < GH && !solid[y * GW + x] && !!G.explored[y][x];
         let g,
           br,
           bgK = 0.5,
@@ -47682,6 +47669,12 @@ layout(location = 2) out vec4 o2;
 bool inMap(ivec2 p) { return p.x >= 0 && p.y >= 0 && p.x < uG.x && p.y < uG.y; }
 vec4 mapAt(ivec2 p) { return inMap(p) ? texelFetch(uMap, p, 0) : vec4(0.0); }
 float solidAt(ivec2 p) { return inMap(p) ? texelFetch(uMap, p, 0).g * 2.0 : 9.0; }
+// outlines only go where a wall meets floor you've actually explored, so they never hint at hidden passages
+bool openSeen(ivec2 p) {
+  if (!inMap(p)) return false;
+  vec4 q = texelFetch(uMap, p, 0);
+  return q.g == 0.0 && (int(q.a * 255.0 + 0.5) & 1) != 0;
+}
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 
 // is there a wall between this point and the light?
@@ -47770,6 +47763,8 @@ void main() {
   vec4 m = texelFetch(uMap, c, 0);
   int flags = int(m.a * 255.0 + 0.5);
   if ((flags & 1) == 0) return;
+  // the side of a wall facing floor you haven't explored stays dark (it would give away a hidden passage)
+  if (side && !openSeen(c + ivec2(n)) && (int(texelFetch(uMap, c + ivec2(n), 0).a * 255.0 + 0.5) & 1) == 0) return;
   bool vis = (flags & 2) != 0, lit = (flags & 4) != 0;
   int kb = int(m.b * 255.0 + 0.5), kd = kb / 16, gt = kb - kd * 16;
   vec3 L;
@@ -47827,7 +47822,7 @@ void main() {
       g = 12;
       br = 0.3;
     } else if ((fa < eA || fa > 1.0 - eA) &&
-               solidAt(c + (n.x != 0.0 ? ivec2(0, fa < 0.5 ? -1 : 1) : ivec2(fa < 0.5 ? -1 : 1, 0))) == 0.0) {
+               openSeen(c + (n.x != 0.0 ? ivec2(0, fa < 0.5 ? -1 : 1) : ivec2(fa < 0.5 ? -1 : 1, 0)))) {
       // an outside corner of a wall: outlined too
       g = 13;
       br = 1.25;
@@ -47848,8 +47843,8 @@ void main() {
     // the top of a wall or door, outlined where it meets open floor
     vec2 tq = fract(P.xy);
     float ex = clamp(fpG.x, 0.06, 0.4), ey = clamp(fpG.y, 0.06, 0.4);
-    bool edge = (tq.x < ex && solidAt(c + ivec2(-1, 0)) == 0.0) || (tq.x > 1.0 - ex && solidAt(c + ivec2(1, 0)) == 0.0) ||
-                (tq.y < ey && solidAt(c + ivec2(0, -1)) == 0.0) || (tq.y > 1.0 - ey && solidAt(c + ivec2(0, 1)) == 0.0);
+    bool edge = (tq.x < ex && openSeen(c + ivec2(-1, 0))) || (tq.x > 1.0 - ex && openSeen(c + ivec2(1, 0))) ||
+                (tq.y < ey && openSeen(c + ivec2(0, -1))) || (tq.y > 1.0 - ey && openSeen(c + ivec2(0, 1)));
     if (kd == 2) {
       keepCol = true;
       col = edge ? vec3(236.0, 178.0, 72.0) : vec3(176.0, 112.0, 52.0);
@@ -47868,8 +47863,8 @@ void main() {
   } else {
     vec2 sq = fract(P.xy);
     float sx2 = clamp(fpG.x, 0.06, 0.4), sy2 = clamp(fpG.y, 0.06, 0.4);
-    bool stubEdge = kd == 1 && ((sq.x < sx2 && solidAt(c + ivec2(-1, 0)) == 0.0) || (sq.x > 1.0 - sx2 && solidAt(c + ivec2(1, 0)) == 0.0) ||
-                    (sq.y < sy2 && solidAt(c + ivec2(0, -1)) == 0.0) || (sq.y > 1.0 - sy2 && solidAt(c + ivec2(0, 1)) == 0.0));
+    bool stubEdge = kd == 1 && ((sq.x < sx2 && openSeen(c + ivec2(-1, 0))) || (sq.x > 1.0 - sx2 && openSeen(c + ivec2(1, 0))) ||
+                    (sq.y < sy2 && openSeen(c + ivec2(0, -1))) || (sq.y > 1.0 - sy2 && openSeen(c + ivec2(0, 1))));
     if (stubEdge) {
       // the top of a wall cut down near the camera, outlined like the others
       g = 21;
