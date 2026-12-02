@@ -33137,17 +33137,23 @@ function skHeard(sk) {
     return base();
   };
 }
-function walkPath(L, tx, ty, near) {
+function walkPath(L, tx, ty, near, relax) {
   const W = G.W;
   const start = L.y * W + L.x;
   const prev = new Map([[start, -1]]);
   const q = [start];
-  let goal = -1;
+  let goal = -1,
+    close = start,
+    cd = cheb(L, { x: tx, y: ty });
   while (q.length) {
     const c = q.shift();
     const x = c % W,
       y = (c / W) | 0;
-    if (cheb({ x, y }, { x: tx, y: ty }) <= near && los(x, y, tx, ty)) {
+    if (cheb({ x, y }, { x: tx, y: ty }) < cd) {
+      cd = cheb({ x, y }, { x: tx, y: ty });
+      close = c;
+    }
+    if (cheb({ x, y }, { x: tx, y: ty }) <= near && (relax || los(x, y, tx, ty))) {
       goal = c;
       break;
     }
@@ -33159,20 +33165,21 @@ function walkPath(L, tx, ty, near) {
         prev.has(k) ||
         isWall(nx, ny) ||
         blocksObj(nx, ny) ||
-        (unitAt(nx, ny) && !heroAt(nx, ny)) ||
+        (unitAt(nx, ny) && !heroAt(nx, ny) && !(relax && unitAt(nx, ny).peace)) ||
         (G.stairs && G.stairs.x === nx && G.stairs.y === ny)
       )
         continue;
       const d = doorAt(nx, ny);
       if (d && d.locked) continue;
       const t = trapAt(nx, ny);
-      if (t && !t.done) continue;
-      if (pitAt(nx, ny) || fireAt(nx, ny) || gnd(nx, ny) === GROUND.acid || gnd(nx, ny) === GROUND.oil)
+      if (t && !t.done && (t.found || !relax)) continue;
+      if (pitAt(nx, ny) || fireAt(nx, ny) || gnd(nx, ny) === GROUND.acid || (!relax && gnd(nx, ny) === GROUND.oil))
         continue;
       prev.set(k, c);
       q.push(k);
     }
   }
+  if (goal < 0 && relax === 2 && close !== start) goal = close; // as close as you can get
   if (goal < 0) return null;
   const path = [];
   for (let c = goal; c !== start; c = prev.get(c)) path.unshift(c);
@@ -33195,9 +33202,15 @@ async function autoWalkStep() {
     return;
   }
   const L = G.party[0];
-  const p = walkPath(L, a.x, a.y, 6);
+  // head for whoever is still fighting (they move about), by the safest way there is, or failing that any way
+  const live = skUnits(sk).filter(m => m.hp > 0);
+  const tgt = live.length ? live.sort((m1, m2) => cheb(m1, L) - cheb(m2, L))[0] : a;
+  const p =
+    walkPath(L, tgt.x, tgt.y, 6) || walkPath(L, tgt.x, tgt.y, 4, true) || walkPath(L, tgt.x, tgt.y, 4, 2);
   if (!p || !p.length) {
     G.autoWalk = null;
+    if (!sk.revealed)
+      toast("You can't find a way any closer to the fighting from here. Something must be in the way.");
     return;
   }
   const k = p[0];
