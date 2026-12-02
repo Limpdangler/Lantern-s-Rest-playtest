@@ -43694,6 +43694,9 @@ const A3 = {
   on: false,
   yaw: -90,
   yawTo: -90,
+  turnTo: -90, // a turn in progress: from, to, and when it started
+  turnFrom: -90,
+  turnT0: 0,
   tilt: 1,
   pitch: 48,
   flat: false,
@@ -43721,6 +43724,7 @@ const A3 = {
   gl: !/[?&]cpu\b/.test(location.search)
 };
 const A3_TILTS = [34, 48, 68];
+const A3_TURN_MS = 260; // how long a quarter turn takes
 const A3_WALL = 1.6,
   A3_DOOR = 1.2,
   A3_STUB = 0.16,
@@ -44162,10 +44166,21 @@ function a3TileColours() {
     const { cDepth, cFg, cBg, cGlyph, cTile, cTap } = A3;
 
     // ---- camera turning ----
+    // a quick, smooth quarter-second turn that lands exactly on the new angle (the old slow ease crept
+    // the last few degrees for about a second, and tiny movements make the text characters shimmer)
     const k1 = Math.min(1, (dt / 1000) * 8);
-    A3.yaw += (A3.yawTo - A3.yaw) * k1;
+    if (A3.turnTo !== A3.yawTo) {
+      A3.turnFrom = A3.yaw;
+      A3.turnTo = A3.yawTo;
+      A3.turnT0 = performance.now();
+    }
+    {
+      const p = Math.min(1, (performance.now() - A3.turnT0) / A3_TURN_MS);
+      const e = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+      A3.yaw = p >= 1 ? A3.yawTo : A3.turnFrom + (A3.turnTo - A3.turnFrom) * e;
+    }
     A3.pitch += (A3_TILTS[A3.tilt] - A3.pitch) * k1;
-    if (Math.abs(A3.yawTo - A3.yaw) < 0.05) A3.yaw = A3.yawTo;
+    if (Math.abs(A3_TILTS[A3.tilt] - A3.pitch) < 0.05) A3.pitch = A3_TILTS[A3.tilt];
     const th = (A3.yaw * Math.PI) / 180,
       ph = (A3.pitch * Math.PI) / 180;
     const f = [Math.cos(ph) * Math.cos(th), Math.cos(ph) * Math.sin(th), -Math.sin(ph)];
@@ -45109,6 +45124,14 @@ vec3 lightAt(vec3 p, vec3 n, float amb) {
   }
   return min(L, vec3(1.7));
 }
+// how far one text character reaches across a flat surface facing nn (in map squares, per direction)
+vec3 cellFoot(vec3 nn, float cw, float ch) {
+  float fn = dot(uF, nn);
+  if (abs(fn) < 0.05) return vec3(1.0);
+  vec3 a = uR * cw - uF * (dot(uR, nn) * cw / fn);
+  vec3 b = uU * ch - uF * (dot(uU, nn) * ch / fn);
+  return abs(a) + abs(b);
+}
 const int FL[12] = int[12](1, 1, 2, 3, 4, 5, 0, 6, 1, 0, 0, 1);
 const int BR[4] = int[4](19, 7, 20, 16);
 
@@ -45161,6 +45184,15 @@ void main() {
   float minL = 0.0;
   bool keepCol = false;
   float colH = m.r * 2.0; // how tall this square stands
+  // how much of the map one text character covers: outlines are always at least one character thick,
+  // so they don't flicker in and out as the camera turns
+  float cw = uCell.x / uTileD, ch = uCell.y / uTileD;
+  // (the camera looks straight along f, so one character covers the same patch of any flat surface:
+  //  step one character across and one down, and see how far that moves on the surface)
+  vec3 fpG = cellFoot(vec3(0.0, 0.0, 1.0), cw, ch);
+  vec3 fpS = cellFoot(vec3(n, 0.0), cw, ch);
+  float eA = clamp(n.x != 0.0 ? fpS.y : fpS.x, 0.05, 0.4); // along a wall face
+  float eH = clamp(fpS.z, 0.07, 0.45); // up a wall face
   vec3 col = texelFetch(uCol, c, 0).rgb * 255.0;
   int g;
   float br;
@@ -45170,7 +45202,7 @@ void main() {
     if (kd == 2) {
       // a closed door: warm wooden planks in a bright frame, glowing a little so it's easy to spot
       keepCol = true;
-      if (fa < 0.1 || fa > 0.9 || P.z > colH - 0.12) {
+      if (fa < max(0.1, eA) || fa > 1.0 - max(0.1, eA) || P.z > colH - max(0.12, eH)) {
         col = vec3(236.0, 178.0, 72.0);
         g = 21;
         br = 1.15;
@@ -45183,17 +45215,21 @@ void main() {
         // the handle
         if (abs(fa - 0.72) < 0.06 && abs(P.z - colH * 0.45) < 0.08) { col = vec3(255.0, 220.0, 120.0); g = 20; minL = 0.9; }
       }
-    } else if (P.z > colH - 0.07) {
+    } else if (colH <= uStub + 0.01) {
+      // a wall cut down near the camera: its short side is plain (its top gets the outline)
+      g = 12;
+      br = 0.45;
+    } else if (P.z > colH - eH) {
       // the top edge of a wall: a pale outline, so walls stand out from the floor at a glance
       g = 21;
       br = 1.25;
       col = max(col, vec3(150.0, 150.0, 160.0));
       minL = 0.5;
-    } else if (P.z < 0.05) {
+    } else if (P.z < max(0.05, eH * 0.7)) {
       // where the wall meets the floor: a dark line
       g = 12;
       br = 0.3;
-    } else if ((fa < 0.05 || fa > 0.95) &&
+    } else if ((fa < eA || fa > 1.0 - eA) &&
                solidAt(c + (n.x != 0.0 ? ivec2(0, fa < 0.5 ? -1 : 1) : ivec2(fa < 0.5 ? -1 : 1, 0))) == 0.0) {
       // an outside corner of a wall: outlined too
       g = 13;
@@ -45214,8 +45250,9 @@ void main() {
   } else if (kd > 0 && P.z > uStub + 0.01) {
     // the top of a wall or door, outlined where it meets open floor
     vec2 tq = fract(P.xy);
-    bool edge = (tq.x < 0.08 && solidAt(c + ivec2(-1, 0)) == 0.0) || (tq.x > 0.92 && solidAt(c + ivec2(1, 0)) == 0.0) ||
-                (tq.y < 0.08 && solidAt(c + ivec2(0, -1)) == 0.0) || (tq.y > 0.92 && solidAt(c + ivec2(0, 1)) == 0.0);
+    float ex = clamp(fpG.x, 0.06, 0.4), ey = clamp(fpG.y, 0.06, 0.4);
+    bool edge = (tq.x < ex && solidAt(c + ivec2(-1, 0)) == 0.0) || (tq.x > 1.0 - ex && solidAt(c + ivec2(1, 0)) == 0.0) ||
+                (tq.y < ey && solidAt(c + ivec2(0, -1)) == 0.0) || (tq.y > 1.0 - ey && solidAt(c + ivec2(0, 1)) == 0.0);
     if (kd == 2) {
       keepCol = true;
       col = edge ? vec3(236.0, 178.0, 72.0) : vec3(176.0, 112.0, 52.0);
@@ -45232,7 +45269,17 @@ void main() {
       br = 0.75;
     }
   } else {
-    if (gt == 1 || gt == uDeep) {
+    vec2 sq = fract(P.xy);
+    float sx2 = clamp(fpG.x, 0.06, 0.4), sy2 = clamp(fpG.y, 0.06, 0.4);
+    bool stubEdge = kd == 1 && ((sq.x < sx2 && solidAt(c + ivec2(-1, 0)) == 0.0) || (sq.x > 1.0 - sx2 && solidAt(c + ivec2(1, 0)) == 0.0) ||
+                    (sq.y < sy2 && solidAt(c + ivec2(0, -1)) == 0.0) || (sq.y > 1.0 - sy2 && solidAt(c + ivec2(0, 1)) == 0.0));
+    if (stubEdge) {
+      // the top of a wall cut down near the camera, outlined like the others
+      g = 21;
+      br = 1.1;
+      col = max(col, vec3(150.0, 150.0, 160.0));
+      minL = 0.45;
+    } else if (gt == 1 || gt == uDeep) {
       // water
       float w = sin(P.x * 3.2 + P.y * 1.8 + uTime * 2.2) + sin(P.y * 4.1 - uTime * 1.4) * 0.5;
       g = w > 0.75 ? 10 : w > -0.3 ? 9 : 11;
