@@ -9591,7 +9591,7 @@ async function onTile(x, y) {
       C.sel = m;
       const md = attackMods(u, m, w);
       prompt(
-        `${w.name} vs ${m.name}: ${pctTxt(md, m)} to hit, ${dmgPreview(u, w, m)} damage${modsText(md)}. Tap again to attack.`
+        `${w.name} vs ${m.name}: ${dmgPreview(u, w, m)} damage${modsText(md)}. Tap again to attack.`
       );
       return;
     }
@@ -23002,14 +23002,6 @@ function drawCombatMarkers(t, camX, camY) {
     const sx = m.dx - camX,
       sy = m.dy - camY - elevAt(m.x, m.y) * 3;
     brackets(sx, sy, m === C.sel ? "#ffe060" : "#ff4a3a", t);
-    const md = attackMods(u, m, w);
-    ctx.textAlign = "left";
-    outlined(
-      pctTxt(md, m),
-      sx + (m.boss ? 18 : 15),
-      sy + 11,
-      m === C.sel ? "#ffe060" : md.mode > 0 ? "#8aff7a" : md.mode < 0 ? "#ffb0a0" : "#ffffff"
-    );
   }
 }
 function drawFx(t, camX, camY) {
@@ -25219,7 +25211,7 @@ function tapAtk() {
   const t = foesOf(u).filter(f => inReachW(u, f, w));
   prompt(
     t.length
-      ? "Tap a marked enemy to see your chance to hit, then tap it again to attack."
+      ? "Tap a marked enemy to see what you'd roll, then tap it again to attack."
       : `No enemy in reach of your ${w.name}. Move closer first.`
   );
 }
@@ -44131,6 +44123,274 @@ ITEMS.water = {
       if (Array.isArray(lines)) lines.push(l);
     }
     return lines;
+  };
+}
+
+// ================= undoing a move on your turn =================
+// You can take back this turn's movement (since your last action) as long as nothing happened on the way:
+// no damage from a trap or hazard, no opportunity attack, no fall. It puts you back where you started moving.
+const turnSig = u => [C.actions, C.bonus ? 1 : 0, C.attacksLeft, u.reaction ? 1 : 0, (u.slots || []).join("."), u.hp].join("|");
+function canUndoMove(u) {
+  const s = C && C.undoSnap;
+  return !!(
+    s &&
+    s.u === u &&
+    C.cur === u &&
+    !s.blocked &&
+    (u.x !== s.x || u.y !== s.y) &&
+    turnSig(u) === s.sig &&
+    !u.down &&
+    !u.st.prone &&
+    !u.st.restrained &&
+    !unitAt2(s.x, s.y, u)
+  );
+}
+const unitAt2 = (x, y, me) => {
+  const o = unitAt(x, y);
+  return o && o !== me;
+};
+{
+  const base = walk;
+  walk = async function (u, path, o) {
+    if (!(C && mode === "combat" && C.cur === u && u.side === "h")) return base(u, path, o);
+    // a fresh starting point if this is the first move since the turn began or since the last action
+    if (!C.undoSnap || C.undoSnap.u !== u || C.undoSnap.sig !== turnSig(u) || C.undoSnap.blocked)
+      C.undoSnap = { u, x: u.x, y: u.y, face: u.face, flip: u.flip, moveLeft: C.moveLeft, sig: turnSig(u) };
+    const hp0 = u.hp;
+    G.walker = u;
+    C.oaOnWalk = false;
+    let r;
+    try {
+      r = await base(u, path, o);
+    } finally {
+      G.walker = null;
+    }
+    if (C && C.undoSnap && (u.hp < hp0 || C.oaOnWalk || u.down || u.st.prone)) C.undoSnap.blocked = true;
+    return r;
+  };
+}
+{
+  const base = attack;
+  attack = async function (a, t, ...rest) {
+    if (G && G.walker && t === G.walker && a !== t && C) C.oaOnWalk = true;
+    return base(a, t, ...rest);
+  };
+}
+async function undoMove(u) {
+  const s = C.undoSnap;
+  if (!canUndoMove(u)) return;
+  u.x = s.x;
+  u.y = s.y;
+  u.dx = u.x * TS;
+  u.dy = u.y * TS;
+  u.face = s.face;
+  u.flip = s.flip;
+  C.moveLeft = s.moveLeft;
+  C.undoSnap = null;
+  C.sel = null;
+  C.pending = null;
+  fov();
+  toast(`The ${u.name} steps back to where they started.`);
+  afterAction();
+}
+{
+  const base = actionButtons;
+  actionButtons = function (u) {
+    const B = base(u);
+    if (C && C.cur === u && canUndoMove(u))
+      B.unshift({
+        t: "UNDO MOVE",
+        sub: "Go back to where you started moving (only if nothing hit you on the way)",
+        f: () => undoMove(u)
+      });
+    return B;
+  };
+}
+// a new turn starts with nothing to undo
+{
+  const base = nextTurn;
+  nextTurn = function (...a) {
+    if (C) C.undoSnap = null;
+    return base(...a);
+  };
+}
+
+// ================= bystanders when a fight breaks out: light from fires, merchants who run, would-be recruits who help =================
+
+// ---------- anything burning gives light (and stops when it goes out) ----------
+{
+  const base = lightSources;
+  lightSources = function () {
+    const s = base();
+    if (!G) return s;
+    for (const o of G.objs) {
+      if (o.gone) continue;
+      if (o.burn) s.push({ x: o.x, y: o.y, r: 4 }); // a burning door, table, shelf...
+      else if (o.type === "darkaltar" && o.lit) s.push({ x: o.x, y: o.y, r: 2 }); // its candles
+      else if (o.type === "campfire" && typeof o.lit === "number" && G.steps - o.lit < 120)
+        s.push({ x: o.x, y: o.y, r: 3 }); // embers still glowing
+    }
+    for (const m of G.mons) if (m.torch && m.hp > 0) s.push({ x: m.x, y: m.y, r: 3 }); // someone carrying a torch
+    return s;
+  };
+}
+
+// ---------- what happens to bystanders when a fight starts ----------
+const fightFoes = () => (C ? C.units.filter(u => u.side === "m" && u.hp > 0 && u.inCombat && !u.neutral) : []);
+const nearFight = p => {
+  const r = roomOf(p.x, p.y);
+  return fightFoes().some(m => (r && roomOf(m.x, m.y) === r) || (cheb(m, p) <= 6 && los(m.x, m.y, p.x, p.y)));
+};
+// merchants run for the nearest room with nobody hostile in it
+function merchantsFlee() {
+  for (const o of G.objs) {
+    if (o.type !== "merchant" || o.gone || !nearFight(o)) continue;
+    const here = roomOf(o.x, o.y);
+    const rooms = G.rooms
+      .filter(
+        r =>
+          r !== here &&
+          r.role !== "start" &&
+          !G.mons.some(m => m.hp > 0 && !m.peace && !m.neutral && roomOf(m.x, m.y) === r)
+      )
+      .sort((a, b) => cheb({ x: a.cx, y: a.cy }, o) - cheb({ x: b.cx, y: b.cy }, o));
+    for (const r of rooms) {
+      const p = interiorFree(r, false);
+      if (!p) continue;
+      const saw = seen(o.x, o.y);
+      fx.push({ type: "poof", x: o.x, y: o.y, t: now() });
+      o.x = p.x;
+      o.y = p.y;
+      if (saw) {
+        toast(`The merchant flees from the fight!`);
+        log(`The merchant grabs their pack and flees from the fight, off to the ${dirTo(G.party[0], o)}.`, "gold");
+      }
+      break;
+    }
+  }
+}
+// a lost adventurer caught up in the fight joins in on your side, taking their own turns
+function recruitJoins() {
+  const n = G.npc;
+  if (!n || !n.def || !nearFight(n)) return;
+  const h = mkHero(n.def, n.race || "human");
+  const w = weaponOf(h, "main");
+  const b = dmgBonus(h, w);
+  const t = {
+    name: `Lost ${n.def.name}`,
+    hp: h.maxHp,
+    ac: acOf(h),
+    hit: atkBonus(h, w),
+    dmg: `${w.dice}${b ? sgn(b) : ""}`,
+    range: w.melee ? w.reach || 1 : w.range || 8,
+    speed: 6,
+    xp: 0,
+    from: 1,
+    sprite: n.def.id
+  };
+  const m = mkMon(t, n.x, n.y);
+  m.tr = Object.assign({}, rivalTraits(n.def.id), { morale: false });
+  m.team = "pc";
+  m.neutral = true;
+  m.recruitUnit = true;
+  m.npcDef = n;
+  m.race = n.race;
+  m.gid = 88000 + G.floor;
+  m.heals = ["cleric", "druid", "paladin"].includes(n.def.id) ? 2 : 0;
+  m.inCombat = true;
+  m.state = "combat";
+  m.peace = false;
+  rollInit(m, abm(h, "dex"));
+  G.npcHeld = n;
+  G.npc = null;
+  G.mons.push(m);
+  C.units.push(m);
+  C.units.sort(initOrder);
+  renderStrip();
+  log(`The lost ${esc(n.def.name.toLowerCase())} draws a weapon and joins the fight on your side!`, "gold");
+}
+{
+  const base = loreCheck;
+  loreCheck = async function (...a) {
+    if (C && mode === "combat" && !C.bystandersDone) {
+      C.bystandersDone = true;
+      try {
+        merchantsFlee();
+        recruitJoins();
+        if (fightFoes().length && G.mons.some(m => m.recruitUnit && m.inCombat))
+          await say(`The lost adventurer joins the fight on your side!`, 1000);
+      } catch (e) {}
+    }
+    return base(...a);
+  };
+}
+// they patch up whoever is hurt, if they can
+{
+  const base = monsterPreTurn;
+  monsterPreTurn = async function (m) {
+    if (m && m.recruitUnit && C && m.hp > 0 && m.heals > 0) {
+      const hurt = heroesUp()
+        .concat(G.party.filter(h => h.down && !h.dead))
+        .filter(h => cheb(h, m) <= 6 && (h.down || h.hp <= h.maxHp * 0.5))
+        .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+      if (hurt) {
+        m.heals--;
+        const n = roll("1d8+2").total;
+        heal(hurt, n);
+        await say(`The ${m.name} calls out a prayer and heals the ${hurt.name} for ${n}!`, 950);
+        return true;
+      }
+    }
+    return base(m);
+  };
+}
+// you can't attack them by tapping
+{
+  const base = onTile;
+  onTile = async function (x, y) {
+    const m = monAt(x, y);
+    if (m && m.recruitUnit && C && C.mode !== "target") {
+      prompt(`${m.name}: ${m.hp}/${m.maxHp} HP. They're fighting on your side.`);
+      return;
+    }
+    return base(x, y);
+  };
+}
+// afterwards: they ask to come along
+{
+  const base = victory;
+  victory = async function (...a) {
+    const rec = G.mons.filter(m => m.recruitUnit);
+    if (C && C.neutralLeft) C.neutralLeft = C.neutralLeft.filter(m => !m.recruitUnit);
+    const r = await base(...a);
+    for (const m of rec) {
+      const k = G.mons.indexOf(m);
+      if (k >= 0) G.mons.splice(k, 1);
+      const n = G.npcHeld;
+      G.npcHeld = null;
+      if (!n) continue;
+      if (m.hp <= 0) {
+        log(`The ${esc(n.def.name.toLowerCase())} who fought beside you has fallen.`, "hurt");
+        continue;
+      }
+      n.x = m.x;
+      n.y = m.y;
+      G.npc = n;
+      if (mode !== "explore" || G.over) continue;
+      const c = await choose(
+        `The ${n.def.name.toLowerCase()} wipes their blade, breathing hard. "${pick(["We make a good team. Mind if I stick with you?", "I wouldn't last a minute down here alone. Can I come with you?", "Safer together, I reckon. Room for one more?"])}"`,
+        [{ t: "WELCOME THEM", sub: "They join the party" }, { t: "NOT NOW", sub: "They'll wait here" }]
+      );
+      $("tBox").hidden = true;
+      if (c === 0) {
+        const frac = m.hp / m.maxHp;
+        await recruit();
+        const h = G.party[G.party.length - 1];
+        if (h && h.def === n.def) h.hp = Math.max(1, Math.round(h.maxHp * frac));
+        hud();
+      }
+    }
+    return r;
   };
 }
 
