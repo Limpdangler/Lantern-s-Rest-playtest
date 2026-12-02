@@ -2538,7 +2538,7 @@ button.gtile {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 02 Dec 2026, 18:47 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 02 Dec 2026, 19:30 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -23767,6 +23767,9 @@ function alertMenu(t) {
   el.querySelectorAll(".msg").forEach(m => m.remove());
   el.insertAdjacentHTML("afterbegin", `<p class="msg">${esc(t)}</p>`);
 }
+// everyday supplies aren't worth a trader's time; healing potions only fetch a few coins
+const NO_SELL = { torch: 1, bottle: 1, firewood: 1, ration: 1, antitoxin: 1, oil: 1, arrows: 1, rope: 1 };
+const SELL_FIXED = { potion: 5 };
 let bagNote = null; // the last identify attempt, shown on that item's card
 function drawIconTo(canvas, id) {
   const c2 = canvas.getContext("2d");
@@ -23953,10 +23956,10 @@ function renderShop() {
     );
   });
   el.insertAdjacentHTML("beforeend", "<h3>SELL</h3>");
-  const ids = Object.keys(G.bag).filter(id => ITEMS[id].price > 0);
+  const ids = Object.keys(G.bag).filter(id => ITEMS[id].price > 0 && !NO_SELL[id]);
   if (!ids.length) el.insertAdjacentHTML("beforeend", "<p class='help'>Nothing to sell.</p>");
   for (const id of ids) {
-    const p = Math.floor(ITEMS[id].price / 2);
+    const p = SELL_FIXED[id] !== undefined ? SELL_FIXED[id] : Math.floor(ITEMS[id].price / 2);
     row(id, p, `SELL (${G.bag[id]})`, () => {
       noBottle = true;
       takeItem(id);
@@ -37533,7 +37536,8 @@ function itemValue(id) {
   }
   return (ITEMS[id] && ITEMS[id].price) || 0;
 }
-const sellValue = id => Math.max(1, Math.floor(itemValue(id) * 0.5)); // the trader pays half what things are worth
+const sellValue = id =>
+  SELL_FIXED[id] !== undefined ? SELL_FIXED[id] : Math.max(1, Math.floor(itemValue(id) * 0.5)); // the trader pays half what things are worth
 // ---------- stock: common goods stay the same; the special shelf is rerolled every visit ----------
 function ladderStock() {
   const S0 = [];
@@ -37834,9 +37838,9 @@ function renderLadderShop() {
       );
     }
   }
-  P(`<h3>SELL</h3><p class="help">The trader pays a little under what things are worth.</p>`);
+  P(`<h3>SELL</h3><p class="help">The trader pays a little under what things are worth, and won't take everyday supplies (torches, oil, rope, arrows, food, firewood, bottles, antitoxin).</p>`);
   const ids = Object.keys(G.bag).filter(
-    id => G.bag[id] > 0 && itemValue(id) > 0 && ITEMS[id].kind !== "quest" && id !== "key"
+    id => G.bag[id] > 0 && itemValue(id) > 0 && ITEMS[id].kind !== "quest" && id !== "key" && !NO_SELL[id]
   );
   if (!ids.length) P("<p class='help'>Nothing to sell.</p>");
   for (const id of ids) {
@@ -44515,6 +44519,140 @@ function recruitJoins() {
       }
     }
     return r;
+  };
+}
+
+// ================= acid pools (look, bottle some, coat a blade, jump it) and mushrooms you cook at a rest =================
+
+// ---------- acid pools ----------
+// pressing A at (or tapping) a pool of acid explains what it is instead of walking into it
+async function acidMenu(x, y) {
+  const L = G.party[0];
+  G.acidTaken = G.acidTaken || {};
+  const k = y * G.W + x;
+  const bottles = G.bag.bottle || 0;
+  const taken = !!G.acidTaken[k];
+  const coaters = heroesUp().filter(h => !h.coat && (h.id === "rogue" || h.id === "ranger") && !h.wild);
+  const opts = [
+    {
+      t: "COLLECT SOME ACID",
+      sub: taken
+        ? "Too shallow here now: try another part of the pool"
+        : bottles
+          ? "Fill an empty bottle: an Acid Flask to throw"
+          : "You need an empty bottle to carry it",
+      dis: taken || !bottles || noHands(),
+      k: "collect"
+    }
+  ];
+  for (const h of coaters) opts.push({ t: `COAT: ${h.name.toUpperCase()}`, sub: `Dip the ${weaponOf(h, "main").name} (one attack)`, k: "coat", h });
+  opts.push({ t: "JUMP OVER IT", sub: "Everyone makes an Athletics check (DC 10)", k: "jump" });
+  opts.push({ t: "LEAVE IT", k: "leave" });
+  const c = await choose(
+    `A pool of acid. It hisses and eats through flesh, leather and wood: don't step in it.${bottles ? "" : " (Acid can be collected in an empty bottle.)"}`,
+    opts
+  );
+  $("tBox").hidden = true;
+  const o = opts[c];
+  if (!o || o.k === "leave") return;
+  if (o.k === "collect") {
+    takeItem("bottle");
+    addItem("acid");
+    G.acidTaken[k] = 1;
+    G.steps += 2;
+    toast(`The ${L.name} carefully scoops acid into a bottle: +1 Acid Flask.`);
+    hud();
+    return;
+  }
+  if (o.k === "coat") {
+    o.h.coat = { name: "acid", type: "acid", dice: "2d4" };
+    toast(`The ${o.h.name}'s weapon hisses with acid. It'll last for one attack.`);
+    return;
+  }
+  if (o.k === "jump") await jumpOver(Math.sign(x - L.x), Math.sign(y - L.y));
+}
+const acidAhead = (x, y) => gnd(x, y) === GROUND.acid && !monAt(x, y) && !objAt(x, y);
+{
+  const base = stepBasics;
+  stepBasics = async function (dx, dy, act) {
+    const L = G && G.party && G.party[0];
+    if (act && L && mode === "explore" && acidAhead(L.x + dx, L.y + dy)) {
+      L.face = dy < 0 ? "b" : dy > 0 ? "f" : "s";
+      if (dx) L.flip = dx < 0;
+      return acidMenu(L.x + dx, L.y + dy);
+    }
+    return base(dx, dy, act);
+  };
+}
+{
+  const base = exploreTap;
+  exploreTap = async function (x, y) {
+    if (G && mode === "explore" && !choosing && acidAhead(x, y) && cheb(G.party[0], { x, y }) <= 1) {
+      const was = busy;
+      busy = true;
+      try {
+        await acidMenu(x, y);
+      } finally {
+        busy = was && mode === "explore" ? was : false;
+      }
+      return;
+    }
+    return base(x, y);
+  };
+}
+
+// ---------- edible mushrooms: picked now, cooked into rations at the next rest ----------
+ITEMS.mushrooms = {
+  name: "Edible Mushrooms",
+  kind: "supply",
+  price: 2,
+  floor: 99,
+  w: 0,
+  wt: 0.5,
+  desc: "Cave oyster mushrooms, safe to eat. At a short or long rest they're cooked into rations (one bunch makes one ration)."
+};
+// identifying the good kind now gives a bunch of mushrooms to cook, instead of a ration on the spot
+{
+  const base = D2_ACT.fungus;
+  D2_ACT.fungus = async o => {
+    const r0 = G.bag.ration || 0;
+    const m0 = G.bag.mushrooms || 0;
+    await base(o);
+    const got = (G.bag.ration || 0) - r0;
+    if (o.picked && o.kind !== "poison" && o.kind !== "heal" && o.kind !== "mystery" && got > 0 && (G.bag.mushrooms || 0) === m0) {
+      takeItem("ration", got);
+      const n = got + (Math.random() < 0.5 ? 1 : 0);
+      addItem("mushrooms", n);
+      toast(`You gather ${n > 1 ? n + " bunches" : "a bunch"} of edible mushrooms. Cook them into rations at your next rest.`);
+      hud();
+    }
+  };
+}
+function cookMushrooms() {
+  const n = G.bag.mushrooms || 0;
+  if (!n) return null;
+  delete G.bag.mushrooms;
+  addItem("ration", n);
+  const l = `The mushrooms are cooked into ${n} ration${n > 1 ? "s" : ""}.`;
+  log(l, "lv");
+  return l;
+}
+{
+  const base = shortRestBasics;
+  shortRestBasics = async function (...a) {
+    const l = cookMushrooms();
+    const r = await base(...a);
+    if (l) toast(l);
+    return r;
+  };
+}
+{
+  const base = longRestBasics;
+  longRestBasics = async function (...a) {
+    const l = cookMushrooms(); // cooked first, so they count as the night's food
+    const lines = await base(...a);
+    if (l && Array.isArray(lines)) lines.unshift(l);
+    return lines;
   };
 }
 
