@@ -2581,7 +2581,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 03 Dec 2026, 08:33 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 03 Dec 2026, 08:59 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -47600,7 +47600,7 @@ function a3TileColours() {
     for (let y = ys[0]; y !== ys[1]; y += ys[2])
       for (let x = xs[0]; x !== xs[1]; x += xs[2]) {
         const i = y * GW + x;
-        if (!kind[i] || hgt[i] <= 0 || (x + 0.5 - A3.cx) * fhx + (y + 0.5 - A3.cy) * fhy >= -0.7) continue;
+        if (!kind[i] || hgt[i] <= 0) continue; // (always, wherever the hero is: no walls popping up and down as you walk)
         const x1 = x + fsx,
           y1 = y + fsy;
         if (!inM(x1, y1)) continue;
@@ -48252,6 +48252,35 @@ function a3TileColours() {
     a3DrawUprightFx(o, proj, P);
   };
 }
+
+// ---- walls at corners: a wall touching floor you've explored counts as explored too ----
+// (otherwise the diagonal corner pieces stayed unexplored and showed as gaps between wall segments)
+{
+  const base = fov;
+  fov = function (...a) {
+    const r = base(...a);
+    try {
+      if (G && G.explored) {
+        const L = G.party.find(h => !h.dead) || G.party[0];
+        const R = 14;
+        for (let y = Math.max(1, L.y - R); y < Math.min(G.H - 1, L.y + R); y++)
+          for (let x = Math.max(1, L.x - R); x < Math.min(G.W - 1, L.x + R); x++) {
+            if (G.t[y][x] !== 1 || G.explored[y][x]) continue;
+            let near = false;
+            for (let dy = -1; dy <= 1 && !near; dy++)
+              for (let dx = -1; dx <= 1; dx++)
+                if (G.t[y + dy][x + dx] !== 1 && G.explored[y + dy][x + dx]) {
+                  near = true;
+                  break;
+                }
+            if (near) G.explored[y][x] = 1;
+          }
+      }
+    } catch (e) {}
+    return r;
+  };
+}
+
 
 // ---------- 3D ASCII view, graphics-card version (WebGL2): ONLY in the "3D ASCII test" build ----------
 // The same picture as the backup version in ascii3d.js, but the graphics card works out every text cell at once:
