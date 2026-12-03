@@ -2590,7 +2590,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 03 Dec 2026, 15:12 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 03 Dec 2026, 15:21 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -19211,9 +19211,12 @@ async function monsterPreTurnBasics(m) {
     const c = await choose(
       `The ${m.name} throws down its weapon. "${tongue || !MLANG[m.key] ? "Mercy! I yield! I'll tell you things!" : "(It babbles in " + MLANG[m.key] + ", hands raised.)"}"`,
       [
-        { t: "SPARE & QUESTION", sub: "Full XP. It tells you what it knows, then runs" },
+        {
+          t: "SPARE & QUESTION",
+          sub: `Half XP. It tells you what it knows, then runs${!MLANG[m.key] || tongue ? "" : ` · Nobody in the party speaks ${MLANG[m.key]}: you won't understand a word`}`
+        },
         { t: "FINISH IT", sub: "Full XP" },
-        { t: "LET IT GO", sub: "Full XP, no questions" }
+        { t: "LET IT GO", sub: "Half XP, no questions · the kind-hearted in the party approve" }
       ]
     );
     if (c === 1) {
@@ -19225,7 +19228,7 @@ async function monsterPreTurnBasics(m) {
     approve("spare");
     m.inCombat = false;
     m.peace = true;
-    C.xp += m.xp;
+    C.xp += Math.floor(m.xp / 2); // mercy costs you: half the XP of finishing it
     const k = G.mons.indexOf(m);
     if (k >= 0) G.mons.splice(k, 1);
     if (c === 0) {
@@ -43807,6 +43810,14 @@ function bolthole(m) {
             m.fleeing = false;
             continue;
           }
+          // still within someone's reach: it has to run past them first (and take the opportunity attack)
+          if (
+            heroesUp().some(
+              h => canReact(h) && canMelee(h) && !h.st.prone && cheb(h, m) <= ((meleeWeapon(h) || {}).reach || 1)
+            ) &&
+            !m.disengaged
+          )
+            continue;
           if (seenByParty(m)) {
             const p = bolthole(m);
             if (!p) {
