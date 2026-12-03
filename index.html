@@ -2577,7 +2577,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 03 Dec 2026, 01:48 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 03 Dec 2026, 02:14 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -13672,7 +13672,7 @@ function areaKey(x, y) {
   return "c" + Math.floor(x / 6) + "," + Math.floor(y / 6);
 }
 
-// ---------- exhaustion (−2 to every d20 roll and −1 square of speed per level) ----------
+// ---------- exhaustion (−1 to every d20 roll and −1 square of speed per level) ----------
 // Nobody dies of it here. Level 5 brings a warning; at level 6 the hero collapses, and the party has to stop
 // for a short rest (with the usual chance of an ambush). They wake at level 5.
 const EXH_CAP = 6;
@@ -14258,8 +14258,16 @@ async function longRestBasics(camp) {
       h.hp = h.maxHp;
       const gain = heavy ? Math.max(1, Math.floor(h.hdMax / 4)) : Math.max(1, Math.floor(h.hdMax / 2));
       h.hdLeft = Math.min(h.hdMax, (h.hdLeft || 0) + gain);
+      const e0 = h.exh || 0;
       if (!heavy && food) reduceExh(h);
+      if (e0)
+        lines.push(
+          h.exh < e0
+            ? `${h.name}'s exhaustion eases: level ${e0} → ${h.exh}${h.exh ? " (one level per long rest)" : ""}.`
+            : `${h.name} is still exhausted (level ${e0}): ${heavy ? "sleeping in heavy armour" : "no food"} means no recovery.`
+        );
     } else {
+      if (h.exh) lines.push(`${h.name} is still exhausted (level ${h.exh}): a cold camp doesn't ease exhaustion.`);
       h.hp = Math.max(h.hp, Math.ceil(h.maxHp / 2), 1);
     }
     h.relentlessUsed = false;
@@ -22229,7 +22237,12 @@ function hud() {
     $("caT").textContent = `${ld}/${cp}`;
     $("caT").style.color = ld > cp ? "#ff8a6a" : "";
   }
-  $("faT").textContent = fat;
+  // sleepiness (Fresh / Tired / Weary) is the whole party's; exhaustion is each hero's own, so show both
+  {
+    const ex = G.party.filter(h => !h.dead && h.exh);
+    $("faT").textContent = fat + (ex.length ? ` · EXH ${Math.max(...ex.map(h => h.exh))}` : "");
+    $("faT").title = `Sleepiness: ${fat || "off"}.${ex.length ? " Exhausted: " + ex.map(h => `${h.name} level ${h.exh}`).join(", ") + "." : ""} Exhaustion is separate (each hero's own): −1 to every d20 roll per level; a long rest by a fire, with food, takes one level away.`;
+  }
   $("faW").hidden = !S.rules.fatigue;
 }
 const logEl = $("log");
@@ -25012,7 +25025,7 @@ function liveEffects(h) {
       "exh",
       "EXH " + h.exh,
       `Exhaustion ${h.exh}`,
-      `−${2 * h.exh} to every d20 roll and −${h.exh} speed. A long rest helps.`
+      `−${h.exh} to every d20 roll and −${h.exh} speed. Each long rest by a fire, with food, removes one level.`
     );
   return L;
 }
