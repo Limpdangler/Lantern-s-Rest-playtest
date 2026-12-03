@@ -2581,7 +2581,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 03 Dec 2026, 13:03 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 03 Dec 2026, 14:25 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -11847,7 +11847,7 @@ async function stepBasics(dx, dy, act) {
   }
   if (G.npc && G.npc.x === nx && G.npc.y === ny) {
     if (!act) {
-      hintA("A lost adventurer.");
+      hintA(G.npc.saved ? "Someone resting by the fire." : "A lost adventurer.");
       return;
     }
     await recruit();
@@ -12272,7 +12272,7 @@ async function recruitInner() {
   log(`The ${esc(h.name)} joins your party!`, "lv");
   hud();
   await say(
-    `${n.fought ? `${h.nick}, the ${RACES[h.race].name} ${h.name} who fought beside you, grins and falls in with the party. "Lead on."` : `"A light, at last! Mind if I come along?" ${h.nick}, a ${RACES[h.race].name} ${h.name}, joins your party.`} (${TRAITS[h.trait].name}: likes ${TRAITS[h.trait].likes}; dislikes ${TRAITS[h.trait].dislikes}.)`,
+    `${n.saved ? `${h.nick}, the ${RACES[h.race].name} ${h.name}, shoulders their pack, waves goodbye to Hyrum and Ricky, and falls in with the party. "Right. Let's go."` : n.fought ? `${h.nick}, the ${RACES[h.race].name} ${h.name} who fought beside you, grins and falls in with the party. "Lead on."` : `"A light, at last! Mind if I come along?" ${h.nick}, a ${RACES[h.race].name} ${h.name}, joins your party.`} (${TRAITS[h.trait].name}: likes ${TRAITS[h.trait].likes}; dislikes ${TRAITS[h.trait].dislikes}.)`,
     2000,
     true
   );
@@ -19141,6 +19141,9 @@ async function monsterPreTurn(m) {
   if (!C || m.hp <= 0 || m.st.asleep || m.hp <= m.maxHp * 0.35) return false;
   return monsterFire(m);
 }
+// which "side" a monster is on, for calling for help
+const kindOf = m => m.fac || (m.rival || m.banditPet ? "rival" : m.tr && m.tr.undead ? "undead" : m.key);
+const sameKind = (a, b) => kindOf(a) === kindOf(b);
 // calling for help, morale and talking: the original start-of-turn rules
 async function monsterPreTurnBasics(m) {
   if (!C || m.hp <= 0) return false;
@@ -19151,10 +19154,11 @@ async function monsterPreTurnBasics(m) {
     (m.hp < m.maxHp || C.units.some(u => u.side === "m" && u.gid === m.gid && u.hp <= 0))
   ) {
     m.called = true; // one chance per monster, not one every turn
+    // only their own kind answers: goblins don't come running for kobolds, orcs or bandits (or the other way round)
     const near = G.mons
-      .filter(q => q.hp > 0 && !q.inCombat && !q.peace && q.gid !== m.gid && cheb(q, m) <= 14)
+      .filter(q => q.hp > 0 && !q.inCombat && !q.peace && q.gid !== m.gid && cheb(q, m) <= 14 && sameKind(q, m))
       .sort((a, b) => cheb(a, m) - cheb(b, m));
-    if (near.length && Math.random() < 0.3) {
+    if (near.length && Math.random() < 0.2) {
       const gid = near[0].gid;
       const come = near.filter(q => q.gid === gid);
       float(m, "HELP!", "#ffe060");
@@ -23069,13 +23073,16 @@ function drawMon(m, camX, camY, t) {
       if (hum) ctx.drawImage(heroSpr(m.sprite, "f"), -14, -8);
       else ctx.drawImage(monSpr(m.sprite), -8, -8);
       ctx.restore();
-    } else if (hum) drawImg(heroSpr(m.sprite, mdir, walkFrame(m)), sx, sy - 12, mdir === "s" && !flip);
+    } else if (hum && m.giant)
+      // a giant (the bandits' giant barbarian): twice the size, feet on its square, like a troll
+      drawImg(heroSpr(m.sprite, mdir, walkFrame(m)), sx - 8, sy - 12 + CH_H - 2 * CH_H, mdir === "s" && !flip, 32, 2 * CH_H);
+    else if (hum) drawImg(heroSpr(m.sprite, mdir, walkFrame(m)), sx, sy - 12, mdir === "s" && !flip);
     else if (m.big) drawImg(monSpr(m.sprite), sx, sy - 8, flip, 32, 32);
     else if (m.boss) drawImg(monSpr(m.sprite), sx - 8, sy - 16, flip, 32, 32);
     else drawImg(monSpr(m.sprite), sx, sy - (moving && Math.floor(t / 120) % 2 ? 1 : 0), flip);
   }
   if (m.inCombat && mode !== "explore") {
-    const top = Math.round(sy) - (m.boss ? 19 : hum ? 16 : 4);
+    const top = Math.round(sy) - (m.giant ? 44 : m.boss ? 19 : hum ? 16 : 4);
     ctx.fillStyle = OUT;
     ctx.fillRect(Math.round(sx) + 1, top, 14, 3);
     ctx.fillStyle = "#a83a30";
@@ -27784,7 +27791,9 @@ function spawnRivals() {
   }
   const n = (G.floor >= 4 ? ri(3, 4) : ri(2, 3)) + (co.stance === "revenge" ? 1 : 0);
   let k = 0;
-  for (const cls of shuffle(pool).slice(0, n)) {
+  // an out-and-out bandit gang comes in one of several set make-ups (bandit-gangs.js)
+  if (co.hostile && typeof placeBanditGang === "function") k = placeBanditGang(co, r);
+  else for (const cls of shuffle(pool).slice(0, n)) {
     const p = interiorFree(r, false);
     if (!p) continue;
     const m = makeRival(cls, co, p.x, p.y);
@@ -45704,7 +45713,7 @@ D2_ACT.smith = async o => {
     { t: "SEE HIS WARES", sub: "Dwarf-forged magic weapons and armour", k: "shop" },
     {
       t: "UPGRADE A WEAPON",
-      sub: o.upgraded ? "He's done his one favour" : "He'll rework one weapon to be +1 better. Only once.",
+      sub: o.upgraded ? "He's done his one job like that" : "He'll rework one weapon to be +1 better, for a steep price (300+ gold). Only once.",
       dis: !!o.upgraded,
       k: "up"
     },
@@ -45733,6 +45742,8 @@ D2_ACT.smith = async o => {
     );
   }
 };
+// what the reforging costs: dear, and dearer the better the weapon already is (more if you broke his door)
+const upCost = (o, id) => Math.round([300, 700, 1200][parseWeapon(id).plus] * (o.mult || 1));
 // his one favour: any weapon the party carries (in hand or in the bag) gets one better, up to +3
 const upId = id => {
   const p = parseWeapon(id);
@@ -45765,17 +45776,21 @@ async function smithUpgrade(o) {
   const opts = list
     .map(q => {
       registerWeapon(upId(q.id));
+      q.cost = upCost(o, q.id);
       return {
         t: ITEMS[q.id].name.toUpperCase(),
-        sub: `${q.bag ? "in the bag" : q.h.name + "'s " + (q.sl === "main" ? "main" : "second") + " weapon"} → ${ITEMS[upId(q.id)].name}`
+        sub: `${q.cost} gold · ${q.bag ? "in the bag" : q.h.name + "'s " + (q.sl === "main" ? "main" : "second") + " weapon"} → ${ITEMS[upId(q.id)].name}${G.gold < q.cost ? ` · you have ${G.gold}` : ""}`,
+        dis: G.gold < q.cost
       };
     })
     .slice(0, 8)
     .concat([{ t: "NEVER MIND" }]);
-  const c = await choose(`"One. I'll do one. Choose."`, opts);
+  const c = await choose(`"One. I'll do one, and it'll cost you. Choose."`, opts);
   $("tBox").hidden = true;
   const q = list[c];
   if (c < 0 || !q || c >= opts.length - 1) return;
+  if (G.gold < q.cost) return;
+  G.gold -= q.cost;
   const nid = upId(q.id);
   registerWeapon(nid);
   if (q.bag) {
@@ -46340,6 +46355,22 @@ function putDuo(p, scene, extra) {
   G.objs.push(Object.assign({ type: "duo", who: "hyrum", x: sp[0].x, y: sp[0].y, deco: true, scene }, extra || {}));
   G.objs.push(Object.assign({ type: "duo", who: "ricky", x: sp[1].x, y: sp[1].y, deco: true, scene }, extra || {}));
   G.duoHere = scene;
+  // a cage in the same room: they've already broken it open. Its prisoner is resting by their fire (if there is one)
+  const r = roomOf(sp[0].x, sp[0].y);
+  for (const o of G.objs)
+    if (o.type === "cage" && !o.open && r && roomOf(o.x, o.y) === r) {
+      o.open = true;
+      o.freedBy = "duo";
+      if (scene === "camp" && !G.npc) duoSaved(p, S.classes.find(c => c.id === o.def), o.race, "cage");
+    }
+  return true;
+}
+// someone they saved, resting with them: they'd like to come along with you
+function duoSaved(p, def, race, how) {
+  const sp = duoSpotsNear(p, 3).filter(q => !G.objs.some(o => o.x === q.x && o.y === q.y));
+  if (!sp.length || G.npc) return false;
+  const q = sp[sp.length - 1];
+  G.npc = { side: "n", def: def || pick(S.classes), race: race || pick(RACE_KEYS), x: q.x, y: q.y, saved: how || "rescued" };
   return true;
 }
 function placeDuo() {
@@ -46364,28 +46395,44 @@ function placeDuo() {
       if (f) G.objs.splice(G.objs.indexOf(f), 1);
     }
     if (sc === "camp" || sc === "bodies") {
+      const inR = (r, m) => m.x >= r.x && m.x < r.x + r.w && m.y >= r.y && m.y < r.y + r.h;
+      const cageIn = r => G.objs.find(o => o.type === "cage" && !o.open && roomOf(o.x, o.y) === r);
+      // an empty room, or one where the only ones about are a caged fighter's jailers (whom they've just dealt with)
       const rooms = shuffle(
-        G.rooms.filter(
-          r =>
-            !r.role &&
-            !r.shape &&
-            !G.mons.some(m => m.x >= r.x && m.x < r.x + r.w && m.y >= r.y && m.y < r.y + r.h) &&
-            (sc === "camp" || r.w * r.h >= 30)
-        )
-      );
+        G.rooms.filter(r => {
+          if (r.role || r.shape || (sc === "bodies" && r.w * r.h < 30)) return false;
+          const here = G.mons.filter(m => inR(r, m));
+          const cg = cageIn(r);
+          return !here.length || (cg && here.every(m => m.gid === cg.gid && !m.boss && !(G.goal && G.goal.target === m) && !m.hasKey));
+        })
+      ).sort((a, b) => (cageIn(b) ? 1 : 0) - (cageIn(a) ? 1 : 0));
       for (const r of rooms) {
         const c = interiorFree(r, false);
         if (!c) continue;
+        // the jailers lie dead where Hyrum and Ricky left them
+        let jailKey = null;
+        if (cageIn(r)) {
+          for (const m of G.mons.filter(m => inR(r, m))) {
+            jailKey = m.key;
+            m.hp = 0;
+            corpseBasics(m);
+          }
+          G.mons = G.mons.filter(m => !(inR(r, m) && m.hp <= 0));
+        }
         if (sc === "camp") {
           const fire = { type: "campfire", x: c.x, y: c.y, lit: 1e9, duoFire: true, deco: true, seen: true };
           G.objs.push(fire);
-          if (putDuo(c, "camp")) return;
+          if (putDuo(c, "camp")) {
+            // sometimes they've just saved someone, who's resting with them
+            if (!G.npc && Math.random() < 0.4) duoSaved(c, pick(S.classes), pick(RACE_KEYS), pick(["wolves", "a pit", "goblins", "a trap"]));
+            return;
+          }
           G.objs.splice(G.objs.indexOf(fire), 1);
         } else {
           if (!putDuo({ x: r.cx, y: r.cy }, "bodies")) continue;
           // what they fought: 6-10 of one kind, lying where they fell
           const kinds = S.monsters.filter(m => (m.from || 1) <= G.floor && !m.boss && !m.big && m.sprite !== "mimic");
-          const T = pick(kinds);
+          const T = (jailKey && monByKey(jailKey)) || pick(kinds);
           const n = ri(6, 10);
           let k = 0;
           for (let i = 0; i < 60 && k < n; i++) {
@@ -46523,8 +46570,11 @@ D2_ACT.duo = async o => {
         true
       );
       revealSecret();
-    } else if (sc === "camp")
+    } else if (sc === "camp") {
       await say(`"Pull up a rock," Hyrum says, nodding at the fire. "You look like you could use a rest."`, 1400, true);
+      const n = G.npc && G.npc.saved ? G.npc : null;
+      if (n) await say(`Ricky nods at the ${n.def.name.toLowerCase()} by the fire. ${savedHow(n)}`, 1600, true);
+    }
     await duoAdvice(where);
   }
   const opts = [];
@@ -46532,12 +46582,15 @@ D2_ACT.duo = async o => {
     opts.push({ t: "SHORT REST WITH THEM", sub: "Free: their supplies · they keep watch, no ambush", k: "short" });
     opts.push({ t: "LONG REST WITH THEM", sub: "Free: their food and firewood · they keep watch, no ambush", k: "long" });
   }
+  if (G.npc && G.npc.saved && cheb(G.npc, o) <= 4)
+    opts.push({ t: `TALK TO THE ${G.npc.def.name.toUpperCase()}`, sub: "The one they saved. They'd like to come with you", k: "saved" });
   opts.push({ t: "ASK FOR ADVICE", sub: G.stairs ? "Where's the way down?" : "", k: "ask" });
   opts.push({ t: "SAY GOODBYE" });
   const c = await choose(`Hyrum and Ricky.`, opts);
   const k = opts[c] && opts[c].k;
   $("tBox").hidden = true;
-  if (k === "short" || k === "long") await duoRest(k === "long");
+  if (k === "saved") await recruit();
+  else if (k === "short" || k === "long") await duoRest(k === "long");
   else if (k === "ask") {
     if (G.stairs) {
       revealAround(G.stairs.x, G.stairs.y, 2);
@@ -46895,6 +46948,134 @@ async function duoShoot(m, t, w, opts) {
     }
     return r;
   };
+}
+
+// ---------- the people they saved ----------
+function savedHow(n) {
+  const how = n.saved;
+  return how === "cage"
+    ? `"Found this one locked in a cage, kept for sport. Broke them out."`
+    : `"Found this one ${how === "wolves" ? "up a ledge with wolves circling" : how === "a pit" ? "at the bottom of a pit, half-starved" : how === "goblins" ? "trussed up by goblins, about to be dinner" : "caught in a trap, bleeding out"}. Patched them up."`;
+}
+// they ask to join you in their own words, rather than the usual "a light, at last!"
+{
+  const base = recruit;
+  recruit = async function (...a) {
+    const n = G.npc;
+    if (n && n.saved && !n.asked) {
+      const c = await choose(
+        `"I'd be dead if not for those two," the ${RACES[n.race] ? RACES[n.race].name.toLowerCase() + " " : ""}${n.def.name.toLowerCase()} says, nodding at Hyrum and Ricky. "But they're setting off again soon, and they go places I can't follow. Mind if I come with you instead?"`,
+        [
+          { t: "WELCOME THEM", sub: "They join the party" },
+          { t: "NOT YET", sub: "They'll wait by the fire" }
+        ]
+      );
+      $("tBox").hidden = true;
+      if (c !== 0) return;
+      n.asked = true;
+    }
+    return base(...a);
+  };
+}
+
+// ================= bandit gangs: set make-ups, scaled to the party =================
+// (How often bandits turn up hasn't changed: this only decides who's in the gang when they do.)
+const BANDIT_GANGS = {
+  necro: "a necromancer and the dead it raised",
+  rogues: "a knot of cutthroats",
+  druid: "a druid and its beasts",
+  giant: "one enormous barbarian",
+  rangers: "two rangers and a fighter",
+  wolves: "a pack of wolves",
+  mixed: "rogues and rangers",
+  barbs: "a band of barbarians"
+};
+// how strong the party is: their level, and how many of them there are
+function banditScale() {
+  const heroes = G.party.filter(h => !h.dead && h.id !== "beast").length;
+  return { lv: Math.max(G.floor, G.level || 1), size: heroes, more: heroes >= 4 ? 1 : 0, less: heroes <= 2 ? 1 : 0 };
+}
+// a gang member who's a person (uses the rival-adventurer stats, nudged up if the party has out-levelled the floor)
+function banditPerson(cls, co, p, sc) {
+  const m = makeRival(cls, co, p.x, p.y);
+  const up = Math.max(0, sc.lv - G.floor);
+  if (up) {
+    m.hp = m.maxHp = m.maxHp + up * 4;
+    m.hit += Math.ceil(up / 2);
+    m.xp += up * 4;
+  }
+  return m;
+}
+// a gang member who's a creature (undead, a beast): its own stats from the bestiary
+function banditBeast(key, co, p, sc) {
+  let T = monByKey(key);
+  if (key === "bear")
+    T = { name: "Brown Bear", hp: 34, ac: 11, hit: 6, dmg: "2d6+4", range: 1, speed: 6, xp: 40, from: 1, sprite: "duobear" };
+  if (!T) T = monByKey("wolf");
+  const m = mkMon(T, p.x, p.y);
+  if (key === "bear") m.tr = Object.assign({}, MTRAITS.wolf || m.tr, { atk: "Claws", type: "slashing" });
+  const up = Math.max(0, sc.lv - (T.from || 1) - 1);
+  if (up) {
+    m.hp = m.maxHp = m.maxHp + up * 3;
+    m.hit += Math.floor(up / 2);
+  }
+  m.banditPet = co.id;
+  m.fac = "rival";
+  m.gid = co.gid;
+  return m;
+}
+function placeBanditGang(co, r) {
+  const sc = banditScale();
+  const kind = pick(Object.keys(BANDIT_GANGS));
+  const list = []; // [kind, what]
+  const n = (a, b) => Math.max(1, ri(a, b) + sc.more - sc.less);
+  if (kind === "necro") {
+    list.push(["p", "wizard"]);
+    for (let i = 0; i < Math.max(2, n(2, 3)); i++) list.push(["b", pick(["skeleton", "skeleton", "bonearcher", "ghoul"])]);
+  } else if (kind === "rogues") for (let i = 0; i < Math.max(2, n(2, 4)); i++) list.push(["p", "rogue"]);
+  else if (kind === "druid") {
+    list.push(["p", "druid"]);
+    for (let i = 0; i < Math.max(2, n(2, 3)); i++) list.push(["b", pick(["wolf", "wolf", "spider", "bear", "rat"])]);
+  } else if (kind === "giant") list.push(["p", "barbarian"]);
+  else if (kind === "rangers") {
+    list.push(["p", "ranger"], ["p", "ranger"], ["p", "fighter"]);
+    if (sc.more) list.push(["p", "ranger"]);
+  } else if (kind === "wolves") for (let i = 0; i < Math.max(3, n(3, 5)); i++) list.push(["b", "wolf"]);
+  else if (kind === "mixed") for (let i = 0; i < Math.max(3, n(3, 4)); i++) list.push(["p", pick(["rogue", "ranger"])]);
+  else for (let i = 0; i < Math.max(2, n(3, 4)); i++) list.push(["p", "barbarian"]);
+  co.gang = kind;
+  if (kind === "wolves") {
+    co.name = "a pack of wolves";
+    co.short = "Wolf";
+  }
+  let k = 0;
+  for (const [t, what] of list) {
+    const p = interiorFree(r, false);
+    if (!p) continue;
+    const m = t === "p" ? banditPerson(what, co, p, sc) : banditBeast(what, co, p, sc);
+    if (kind === "necro" && t === "p") {
+      m.name = "Bandit Necromancer";
+      m.tr = Object.assign({}, m.tr, { atk: "Chill Touch", type: "necrotic" });
+    }
+    if (kind === "druid" && t === "p") m.name = "Bandit Druid";
+    if (kind === "giant") {
+      // as big as a troll, and hits like one
+      const f = G.floor + Math.max(0, sc.lv - G.floor);
+      m.name = "Giant Barbarian";
+      m.giant = true;
+      m.hp = m.maxHp = Math.round(m.maxHp * (sc.size >= 4 ? 4 : sc.size >= 3 ? 3.4 : 2.8));
+      m.dmg = `2d12+${3 + (f >> 1)}`;
+      m.hit += 1;
+      m.ac = 14;
+      m.xp *= 4;
+      m.tr = Object.assign({}, m.tr, { atk: "Greataxe" });
+    }
+    if (!k++) m.leader = true;
+    m.peace = false;
+    m.state = Math.random() < 0.5 ? "idle" : "patrol";
+    G.mons.push(m);
+  }
+  return k;
 }
 
 // ================= PC layout: a detailed card for each hero, on the right =================
