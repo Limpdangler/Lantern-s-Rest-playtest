@@ -2538,7 +2538,7 @@ button.gtile {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 02 Dec 2026, 20:43 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 03 Dec 2026, 01:28 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -6398,7 +6398,11 @@ function monByKey(k) {
   return S.monsters.find(m => m.sprite === k);
 }
 function blob(r, code, n) {
-  const p = interiorFree(r, false);
+  let p = null;
+  for (let k = 0; k < 8 && !p; k++) {
+    const q = interiorFree(r, false);
+    if (q && !nearDoorway(q.x, q.y) && !doorAt(q.x, q.y)) p = q; // never in or right beside a doorway
+  }
   if (!p) return;
   const cells = [p];
   G.ground[p.y][p.x] = code;
@@ -6407,7 +6411,7 @@ function blob(r, code, n) {
     const [dx, dy] = pick(DIRS4);
     const x = c.x + dx,
       y = c.y + dy;
-    if (!inRoom(r, x, y) || reserved(x, y) || elevAt(x, y) || nearDoorway(x, y)) continue;
+    if (!inRoom(r, x, y) || reserved(x, y) || elevAt(x, y) || nearDoorway(x, y) || doorAt(x, y)) continue;
     G.ground[y][x] = code;
     cells.push({ x, y });
   }
@@ -25869,7 +25873,7 @@ const FURNISH = {
     if (b) add("alchemy", b.x, b.y);
     for (let i = 0; i < ri(1, 2); i++) {
       const q = interiorFree(r, false);
-      if (q) G.ground[q.y][q.x] = GROUND.acid;
+      if (q && !nearDoorway(q.x, q.y)) G.ground[q.y][q.x] = GROUND.acid; // never in a doorway
     }
   },
   storage(r, add) {
@@ -44776,6 +44780,125 @@ function cookMushrooms() {
     const lines = await base(...a);
     if (l && Array.isArray(lines)) lines.unshift(l);
     return lines;
+  };
+}
+
+// ================= striking first: start a fight from exploring with the hero of your choice acting first =================
+// Pick who opens the fight; they go first in the turn order and can use any attack or spell (melee, ranged,
+// cantrips, spells...) from the usual fight menu. Monsters that hadn't noticed you are still surprised.
+function strikeFirst(h, m) {
+  G.opener = { h, m };
+  busy = false;
+  startCombat({ bumped: m, partyFirst: true });
+}
+// put the opener at the top of the turn order (checked just before the first turn starts)
+{
+  const base = loreCheck;
+  loreCheck = async function (...a) {
+    if (C && mode === "combat" && G.opener && !C.openerDone) {
+      C.openerDone = true;
+      const { h, m } = G.opener;
+      G.opener = null;
+      const i = C.units.indexOf(h);
+      if (i > 0 && !h.dead && !h.down) {
+        C.units.splice(i, 1);
+        C.units.unshift(h);
+        C.opener = { h, m };
+        renderStrip();
+        log(`The ${esc(h.name)} strikes first!`, "gold");
+      }
+    }
+    return base(...a);
+  };
+}
+// on the opener's first turn: say what to do, and pick a sensible weapon for the distance
+{
+  const base = buildPanel;
+  buildPanel = function (...a) {
+    const r = base(...a);
+    const o = C && C.opener;
+    if (o && C.cur === o.h && C.round === 1 && !o.told && C.mode === "move") {
+      o.told = true;
+      const h = o.h,
+        m = o.m;
+      const main = weaponOf(h, "main"),
+        alt = weaponOf(h, "alt");
+      if (m.hp > 0 && main && main.melee && cheb(h, m) > 1 && alt && !alt.melee) C.weapon = "alt";
+      setTimeout(
+        () =>
+          prompt(
+            `The ${h.name} strikes first! Pick any attack or spell from the menu, then tap the ${m.name}${cheb(h, m) > 1 ? ` (${cheb(h, m)} squares away)` : ""}.`
+          ),
+        50
+      );
+    }
+    return r;
+  };
+}
+// tapping a monster while exploring: choose who strikes first
+{
+  const base = exploreTap;
+  exploreTap = async function (x, y) {
+    const m = G && mode === "explore" && !busy && !choosing ? monAt(x, y) : null;
+    if (!m || !seen(x, y) || isHiddenMon(m) || m.peace || m.recruitUnit) return base(x, y);
+    const unaware = monsterSurprised(m);
+    const rg = heroesUp().find(q => q.id === "rogue" && cheb(q, m) <= 1);
+    const canPick = rg && unaware && !m.picked;
+    const ups = heroesUp();
+    const opts = ups.map(q => ({
+      t: ups.length > 1 ? `${q.name.toUpperCase()} STRIKES FIRST` : "ATTACK!",
+      sub: `Goes first, with any attack or spell${cheb(q, m) > 1 ? ` · ${cheb(q, m)} squares away` : ""}`,
+      k: "first",
+      h: q
+    }));
+    if (canPick)
+      opts.push({
+        t: "PICKPOCKET",
+        sub: `${oddsTag(rg, "sleight", monPassive(m) - (m.state === "sleep" ? 5 : 0))} · if it notices, it attacks`,
+        k: "pick"
+      });
+    opts.push({ t: "NOT NOW", k: "no" });
+    busy = true;
+    let c;
+    try {
+      c = await choose(
+        `Attack the ${m.name}? ${m.state === "sleep" ? "It's asleep: it'll be surprised." : unaware ? "It hasn't noticed you: it'll be surprised." : "No surprise: you'd need to be sneaking up on it."}${loreBrief(m)}`,
+        opts
+      );
+    } finally {
+      busy = false;
+    }
+    const o = opts[c];
+    if (o && o.k === "first") return strikeFirst(o.h, m);
+    if (o && o.k === "pick") {
+      busy = true;
+      try {
+        await pickpocket(rg, m);
+      } finally {
+        busy = false;
+      }
+      return;
+    }
+    $("tBox").hidden = true;
+  };
+}
+// and from ABILITIES: any hero can start a fight with the nearest enemy they can see
+{
+  const base = classActions;
+  classActions = function (h) {
+    const A = base(h);
+    if (!G || mode !== "explore" || h.dead || h.down) return A;
+    const foes = G.mons
+      .filter(m => m.hp > 0 && !m.peace && !m.recruitUnit && seen(m.x, m.y) && !isHiddenMon(m))
+      .sort((a, b) => cheb(a, h) - cheb(b, h));
+    if (!foes.length) return A;
+    const m = foes[0];
+    A.push({
+      t: "STRIKE FIRST",
+      sub: `Start a fight with the ${m.name} (${cheb(h, m)} squares away): go first with any attack or spell`,
+      f: async () => strikeFirst(h, m)
+    });
+    return A;
   };
 }
 
