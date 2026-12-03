@@ -2590,7 +2590,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 03 Dec 2026, 15:21 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 03 Dec 2026, 16:25 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -49442,7 +49442,13 @@ function a3TileColours() {
           y1 = y + fsy;
         if (!inM(x1, y1)) continue;
         const j = y1 * GW + x1;
-        if (!kind[j] || Math.abs(hgt[j] - A3_STUB) < 0.01) hgt[i] = A3_STUB;
+        if (!kind[j]) hgt[i] = A3_STUB;
+        else if (Math.abs(hgt[j] - A3_STUB) < 0.01) {
+          // carry the cut on through solid rock only: a wall with open floor beside it is the side of a corridor
+          // or room, and stays full height (or a whole corridor wall would be cut down to its far end)
+          const side = (a, b) => inM(a, b) && !kind[b * GW + a];
+          if (!side(x - fsy, y + fsx) && !side(x + fsy, y - fsx)) hgt[i] = A3_STUB;
+        }
       }
     const HMAX = A3_WALL + 0.01;
 
@@ -49785,6 +49791,7 @@ function a3TileColours() {
           } else {
             g = a3hash(Math.floor(px * 5), Math.floor(py * 5)) < 0.5 ? "#" : "=";
             br = 0.75;
+            minL = 0.3; // (a wall's top reads as a top from every side, lit or not)
           }
         } else {
           // the floor: flagstones, or water
@@ -50385,6 +50392,9 @@ void main() {
     } else {
       g = hash(floor(P.xy * 5.0)) < 0.5 ? 17 : 18;
       br = 0.75;
+      // the lantern can't light a wall's top, but it should still read as a top from every side the camera
+      // turns to (not only on walls facing it, where the pale top edge of the face shows)
+      minL = 0.3;
     }
   } else {
     vec2 sq = fract(P.xy);
