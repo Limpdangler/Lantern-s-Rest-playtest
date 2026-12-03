@@ -2574,7 +2574,7 @@ button.mklead:focus-visible {
   </div>
 
   <div class="ov" id="ovMenu" hidden>
-    <div class="tabs"><button class="tab" id="tab-party" type="button">PARTY</button><button class="tab" id="tab-bag" type="button">BAG</button><button class="tab" id="tab-notes" type="button">NOTES</button><button class="tab" id="tab-rest" type="button">REST</button><button class="chip" id="menuClose" type="button">CLOSE</button></div>
+    <div class="tabs"><button class="tab" id="tab-party" type="button">PARTY</button><button class="tab" id="tab-bag" type="button">BAG</button><button class="tab" id="tab-notes" type="button">NOTES</button><button class="tab" id="tab-rest" type="button">REST</button><button class="chip" id="menuSave" type="button">SAVE</button><button class="chip" id="menuClose" type="button">CLOSE</button></div>
     <div id="menuBody"></div>
   </div>
 
@@ -2590,7 +2590,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 03 Dec 2026, 16:25 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 03 Dec 2026, 20:03 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -16240,7 +16240,13 @@ function renderTown(msg) {
   const sv = peekRun();
   const cb = $("btnContinue");
   cb.hidden = !sv;
-  if (sv) cb.innerHTML = `CONTINUE RUN<br><small>${esc(runSummary(sv))}</small>`;
+  if (sv) {
+    let sum = "";
+    try {
+      sum = runSummary(sv); // (a damaged save mustn't stop the title screen appearing)
+    } catch (e) {}
+    cb.innerHTML = `CONTINUE RUN${sum ? `<br><small>${esc(sum)}</small>` : ""}`;
+  }
   $("btnSetOut").textContent = sv ? "NEW RUN (abandons the saved one)" : "SET OUT";
   el.insertAdjacentHTML(
     "beforeend",
@@ -17849,7 +17855,7 @@ function packRun() {
     }
   }
   out.palName = Object.keys(PALS).find(k => PALS[k] === G.pal) || "earth";
-  return { v: SAVE_VERSION, when: Date.now(), G: out };
+  return { v: SAVE_VERSION, when: Date.now(), sid: SAVE_SID, G: out };
 }
 function unpackRun(data) {
   const raw = data.G;
@@ -17905,12 +17911,35 @@ function unpackRun(data) {
   delete g.palName;
   return g;
 }
-function saveRun(anyway) {
-  if (!G || G.demo || G.over || mode !== "explore" || (busy && !anyway)) return false;
+// Each open copy of the game (a tab, or the normal and 3D versions side by side) has its own id. An automatic save
+// from a copy that's been left behind must never write over a newer save made by another copy: that's how a run
+// could jump back a long way when the game was reopened.
+const SAVE_SID = Math.random().toString(36).slice(2) + Date.now().toString(36);
+let mySaveTime = 0; // when this copy last saved or loaded the run
+let saveErr = "";
+function saveRun(anyway, manual) {
+  saveErr = "";
+  if (!G || G.demo || G.over) return false;
+  if (mode !== "explore") {
+    saveErr = "mid-fight";
+    return false;
+  }
+  if (busy && !anyway) return false;
   try {
-    localStorage.setItem(RUN_KEY, JSON.stringify(packRun()));
+    if (!manual) {
+      const cur = peekRun();
+      if (cur && cur.sid && cur.sid !== SAVE_SID && cur.when > mySaveTime) {
+        saveErr = "newer";
+        return false; // another copy of the game has saved since: leave its save alone
+      }
+    }
+    const d = packRun();
+    localStorage.setItem(RUN_KEY, JSON.stringify(d));
+    mySaveTime = d.when;
     return true;
   } catch (e) {
+    console.warn(e);
+    saveErr = String((e && e.name) || e);
     return false;
   }
 }
@@ -17944,6 +17973,8 @@ function resumeRun() {
   G = g;
   C = null;
   mode = "explore";
+  mySaveTime = Date.now(); // this copy now owns the run
+  lastSaveStep = G.steps;
   busy = false;
   camFocus = null;
   G.vis = new Set();
@@ -17969,16 +18000,32 @@ function runSummary(d) {
     .filter(h => !h.dead)
     .map(h => h.nick || h.name)
     .join(", ");
-  return `Floor ${g.floor} · level ${g.level} · ${p}`;
+  return `Floor ${g.floor} · level ${g.level} · ${p}${d.when ? ` · saved ${agoText(d.when)}` : ""}`;
 }
 // save automatically: every few steps, on every new floor, after rests, and whenever the page is hidden or closed
 let lastSaveStep = -1;
 // saves even mid-step (the end of a move is a safe point), so a refresh puts you back where you were
 function autoSave(force) {
   if (!G || G.demo || G.over) return;
-  if (!force && G.steps - lastSaveStep < 4) return;
+  // (steps can go backwards: a new run, or an older save loaded, so compare either way)
+  if (!force && Math.abs(G.steps - lastSaveStep) < 4) return;
   if (saveRun(true)) lastSaveStep = G.steps;
 }
+// the SAVE button: save right now, and say so
+function saveNow() {
+  if (!G || G.demo || G.over) return;
+  if (saveRun(true, true)) {
+    lastSaveStep = G.steps;
+    toast(`Game saved: floor ${G.floor}. CONTINUE on the title screen picks up from here.`);
+    const b = $("menuSave");
+    if (b) b.textContent = "SAVED ✓";
+  } else if (saveErr === "mid-fight") toast("You can't save in the middle of a fight. It saves by itself as soon as the fight is over.");
+  else toast(`Couldn't save${saveErr ? " (" + saveErr + ")" : ""}. Your browser may be out of storage space.`);
+}
+const agoText = t => {
+  const m = Math.round((Date.now() - t) / 60000);
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 60 * 24 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+};
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) autoSave(true);
 });
@@ -23586,6 +23633,7 @@ function openMenu(tab, tries, hero) {
   }
   menuTab = tab || menuTab;
   menuHero = hero === undefined ? null : hero;
+  if ($("menuSave")) $("menuSave").textContent = "SAVE";
   renderMenu();
   show("ovMenu");
 }
@@ -48016,6 +48064,7 @@ $("btnSave").addEventListener("click", () => {
   })
 );
 $("menuClose").addEventListener("click", closeMenu);
+$("menuSave").addEventListener("click", saveNow);
 // PARTY at a shop: look at the character sheets (and bag) without leaving, then come back
 $("shopParty").addEventListener("click", () => {
   if (!G) return;
