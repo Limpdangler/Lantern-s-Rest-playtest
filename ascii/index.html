@@ -2497,6 +2497,15 @@ button.mklead:focus-visible {
   bottom: 4px;
 }
 
+/* AC on the small party cards (bright green while an effect is boosting it) */
+.pc .bns .acb {
+  font-size: 9px;
+  color: var(--txt, #e8e0d0);
+  font-weight: 600;
+  margin-right: 2px;
+  white-space: nowrap;
+}
+
 </style>
 
 <div class="app" id="app">
@@ -2581,7 +2590,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 03 Dec 2026, 14:37 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 03 Dec 2026, 15:12 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -7757,6 +7766,16 @@ function acBasics(u) {
     curse
   );
 }
+// AC without the temporary boosts (Shield, Shield of Faith, a raised shield, Barkskin, Mage Armour, a rest task):
+// the party cards show AC in bright green while something is boosting it
+function acUnboosted(u) {
+  if (!u || u.side !== "h") return acOf(u);
+  const st = Object.assign({}, u.st);
+  for (const k of ["shieldSpell", "sof", "shieldOfFaith", "raised", "barkskin"]) delete st[k];
+  return acOf(Object.assign({}, u, { st, mageArmor: false, task: u.task === "kit" ? null : u.task }));
+}
+const acBoosted = u => acOf(u) > acUnboosted(u);
+const acHtml = u => (acBoosted(u) ? `<span style="color:#7dff5a">${acOf(u)}</span>` : `${acOf(u)}`);
 function speedOf(u) {
   if (u.side === "m") return u.speed;
   if (overloaded() && !u.wild) return Math.max(1, speedOf2(u) - 2);
@@ -22313,12 +22332,13 @@ function hud() {
         : `${h.thp && !h.wild ? `<span style="color:#7dff5a">${hp + h.thp}</span>` : hp}/${mx}${h.wild ? " 🐺" : ""}`;
     d.addEventListener("click", () => portraitTap(i));
     // the newest bonus or problem, as a small tag in the card's top-left corner (all of them are on the sheet)
+    // the bottom row: AC (bright green while an effect is boosting it), then any bonuses and problems
     const fxs = cardEffects(h, 3);
-    if (fxs.length) {
-      d.classList.add("hasbn");
+    {
+      if (fxs.length) d.classList.add("hasbn");
       d.insertAdjacentHTML(
         "beforeend",
-        `<span class="bns">${fxs
+        `<span class="bns"><span class="acb" title="Armour Class${acBoosted(h) ? ": boosted by an effect right now" : ""}">AC ${acHtml(h)}</span>${fxs
           .map(e => `<span class="bn${e.good ? "" : " bad"}" title="${esc(e.name + ": " + e.desc)}">${esc(e.tag)}</span>`)
           .join("")}</span>`
       );
@@ -47147,7 +47167,7 @@ function renderPartyDetail() {
     const sub = typeof subOf === "function" && subOf(h) ? " · " + subOf(h).name : "";
     out.push(
       `<div class="pd${C && C.cur === h ? " cur" : ""}${h.down || h.dead ? " down" : ""}" data-i="${i}" title="Tap for ${esc(h.name)}'s full character sheet">` +
-        `<div class="pdh"><canvas width="16" height="${CH_H}" data-i="${i}"></canvas><div class="pdn"><b>${esc(h.nick || h.name)}</b><small>${esc((RACES[h.race || "human"] || {}).name || "")} ${esc(h.name)}${esc(sub)} · Lv ${G.level}</small></div><div class="ac">AC<i>${acOf(h)}</i></div></div>` +
+        `<div class="pdh"><canvas width="16" height="${CH_H}" data-i="${i}"></canvas><div class="pdn"><b>${esc(h.nick || h.name)}</b><small>${esc((RACES[h.race || "human"] || {}).name || "")} ${esc(h.name)}${esc(sub)} · Lv ${G.level}</small></div><div class="ac" title="${acBoosted(h) ? "Boosted by an effect right now" : "Armour Class"}">AC<i>${acHtml(h)}</i></div></div>` +
         `<div class="hb"><i style="width:${p * 100}%;background:${p > 0.5 ? "var(--good)" : p > 0.25 ? "var(--warn)" : "var(--bad)"}"></i></div>` +
         `<div class="pdl">${st}</div>` +
         lines.map(l => `<div class="pdl">${l}</div>`).join("") +
