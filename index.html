@@ -2454,6 +2454,45 @@ button.gtile {
   color: #ffd8d0;
 }
 
+/* the crown on party cards: gold on the leader, a dim button on everyone else (tap to make them leader) */
+.pc .mklead,
+.pd .mklead {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  padding: 3px;
+  margin: 0;
+  border: 0;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.35);
+  line-height: 0;
+  cursor: pointer;
+}
+.pc .mklead canvas,
+.pd .mklead canvas {
+  width: 22px;
+  height: 16px;
+  image-rendering: pixelated;
+  grid-row: auto;
+}
+.pc .mklead.on,
+.pd .mklead.on {
+  background: none;
+  cursor: default;
+  pointer-events: none;
+}
+button.mklead:hover,
+button.mklead:focus-visible {
+  background: rgba(255, 211, 74, 0.25);
+}
+.pd {
+  position: relative;
+}
+.pd .mklead {
+  top: auto;
+  bottom: 4px;
+}
+
 </style>
 
 <div class="app" id="app">
@@ -2538,7 +2577,7 @@ button.gtile {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 03 Dec 2026, 01:28 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 03 Dec 2026, 01:48 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -6350,6 +6389,7 @@ function genFloorInner() {
     if (isWall(x, y) || reserved(x, y) || doorAt(x, y) || elevAt(x, y)) continue;
     const rr = roomOf(x, y);
     if (rr && rr.role === "start") continue;
+    if (rr && G.traps.some(t => roomOf(t.x, t.y) === rr)) continue; // one trap to a room at most
     if (cheb({ x, y }, start) < 4) continue;
     if (G.stairs && cheb({ x, y }, G.stairs) <= 1) continue;
     if (trapNearby(x, y)) continue;
@@ -16231,6 +16271,7 @@ function floorExtras(last) {
         continue;
       const rr = roomOf(x, y);
       if (rr && rr.role === "start") continue;
+      if (rr && G.traps.some(t => roomOf(t.x, t.y) === rr)) continue; // one trap to a room at most
       if (cheb({ x, y }, G.party[0]) < 5) continue;
       const ty = pick(tw);
       if (ty === "pit" && nearDoor(x, y)) continue;
@@ -43205,6 +43246,8 @@ function fixTrapSpots() {
           if (!inB(x, y) || isWall(x, y) || doorAt(x, y) || objAt(x, y) || elevAt(x, y)) continue;
           if (G.stairs && cheb({ x, y }, G.stairs) <= 1) continue;
           if (G.traps.some(q => q !== t && cheb(q, { x, y }) < 3)) continue;
+          const rr = roomOf(x, y);
+          if (rr && G.traps.some(q => q !== t && roomOf(q.x, q.y) === rr)) continue; // one trap to a room
           const g = gnd(x, y);
           if (g === GROUND.acid || g === GROUND.deep) continue;
           t.x = x;
@@ -45213,6 +45256,103 @@ function hudIcon(kind) {
     span.classList.add("hasic");
   }
 })();
+
+// ================= a small "make leader" button on every party card (phone and PC, both versions) =================
+// The leader's card shows a gold crown; everyone else's card has a dim crown button that makes them the leader.
+function makeLeader(i) {
+  if (!G || mode !== "explore" || busy || choosing || i <= 0 || !G.party[i]) return;
+  const h = G.party[i];
+  // move them to the front of the marching order, swapping places along the way
+  for (let k = i; k > 0; k--) {
+    const A = G.party[k],
+      B = G.party[k - 1];
+    [A.x, B.x] = [B.x, A.x];
+    [A.y, B.y] = [B.y, A.y];
+    [A.dx, B.dx] = [B.dx, A.dx];
+    [A.dy, B.dy] = [B.dy, A.dy];
+    G.party[k] = B;
+    G.party[k - 1] = A;
+  }
+  toast(`The ${h.name} now leads the party.`);
+  fov();
+  hud();
+  if (!$("ovMenu").hidden) renderMenu();
+}
+const crownPic = (() => {
+  const cache = {};
+  // a 9x6 pixel crown with a dark outline
+  const rows = ["c...c...c", "cc.ccc.cc", "ccccccccc", "ggggggggg"];
+  return on => {
+    if (cache[on]) return cache[on];
+    const W = rows[0].length + 2,
+      H = rows.length + 2;
+    const c = document.createElement("canvas");
+    c.width = W;
+    c.height = H;
+    const x = c.getContext("2d");
+    const pal = on ? { c: "#ffd34a", g: "#c8901c" } : { c: "#a8b4bc", g: "#748088" };
+    const solid = (i, j) => j >= 0 && j < rows.length && i >= 0 && i < rows[0].length && rows[j][i] !== ".";
+    x.fillStyle = "#1a1410";
+    for (let j = -1; j <= rows.length; j++)
+      for (let i = -1; i <= rows[0].length; i++)
+        if (!solid(i, j) && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => solid(i + a, j + b)))
+          x.fillRect(i + 1, j + 1, 1, 1);
+    for (let j = 0; j < rows.length; j++)
+      for (let i = 0; i < rows[0].length; i++)
+        if (solid(i, j)) {
+          x.fillStyle = pal[rows[j][i]];
+          x.fillRect(i + 1, j + 1, 1, 1);
+        }
+    return (cache[on] = c);
+  };
+})();
+function leaderBadge(i) {
+  const b = document.createElement(i === 0 ? "span" : "button");
+  b.className = "mklead" + (i === 0 ? " on" : "");
+  const pic = crownPic(i === 0);
+  const c = document.createElement("canvas");
+  c.width = pic.width;
+  c.height = pic.height;
+  c.getContext("2d").drawImage(pic, 0, 0);
+  b.appendChild(c);
+  if (i === 0) {
+    b.title = "Party leader";
+    b.setAttribute("aria-label", "Party leader");
+  } else {
+    b.type = "button";
+    b.title = "Make leader";
+    b.setAttribute("aria-label", `Make ${G.party[i].name} the leader`);
+    const stop = e => e.stopPropagation();
+    b.addEventListener("pointerdown", stop);
+    b.addEventListener("click", e => {
+      e.stopPropagation();
+      e.preventDefault();
+      makeLeader(i);
+    });
+  }
+  return b;
+}
+{
+  const base = hud;
+  hud = function (...a) {
+    const r = base(...a);
+    try {
+      if (G && !G.demo && mode === "explore" && G.party.length > 1) {
+        const cards = [...document.querySelectorAll("#party .pc:not(.empty)")];
+        cards.forEach((d, i) => {
+          const h = G.party[i];
+          if (h && !h.dead) d.appendChild(leaderBadge(i));
+        });
+        for (const d of document.querySelectorAll("#partyDet .pd")) {
+          const i = +d.dataset.i;
+          const h = G.party[i];
+          if (h && !h.dead) d.appendChild(leaderBadge(i));
+        }
+      }
+    } catch (e) {}
+    return r;
+  };
+}
 
 // ================= settings storage, controls, start-up =================
 const KEY = "lantern-crawl-settings-v4";
