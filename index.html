@@ -2528,7 +2528,7 @@ button.mklead:focus-visible {
   </div>
   <div class="strip" id="strip" hidden></div>
   <div class="party" id="party"></div>
-  <div class="hud"><span>FLOOR <b id="flT">–</b></span><span>LV <b id="lvT">–</b></span><span id="faW">FATIGUE <b id="faT">–</b></span><span>GOLD <b id="goT">–</b></span><span>RATIONS <b id="fdT">–</b></span><span>WOOD <b id="wdT">–</b></span><span>LIGHT <b id="liT">–</b></span><span>OIL <b id="oiT">–</b></span><span id="caW">CARRY <b id="caT">–</b></span><span class="goalW">GOAL <b id="glT">–</b></span></div>
+  <div class="hud"><span>FLOOR <b id="flT">–</b></span><span>LV <b id="lvT">–</b></span><span id="faW">EXHAUSTION <b id="faT">–</b></span><span>GOLD <b id="goT">–</b></span><span>RATIONS <b id="fdT">–</b></span><span>WOOD <b id="wdT">–</b></span><span>LIGHT <b id="liT">–</b></span><span>OIL <b id="oiT">–</b></span><span id="caW">CARRY <b id="caT">–</b></span><span class="goalW">GOAL <b id="glT">–</b></span></div>
   <div class="fxrow" id="fxRow" hidden></div>
   <div class="tgl" id="tglRow"><button class="chip" id="tgSneak" type="button">SNEAK</button><button class="chip" id="tgLight" type="button">LIGHT ON</button><button class="chip" id="tgSearch" type="button">SEARCH</button><button class="chip" id="tgSkills" type="button">ABILITIES</button></div>
   <div class="log" id="log" aria-live="polite"></div>
@@ -2590,7 +2590,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 03 Dec 2026, 20:03 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 03 Dec 2026, 22:45 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -13760,10 +13760,10 @@ function reduceExh(h) {
 async function partyWeary() {
   // called when weariness (G.fatigue) goes up
   if (!S.rules.fatigue) return;
-  if (G.fatigue === 3) toast("The party is Tired. You can make camp for a long rest now.");
+  if (G.fatigue === 3) toast("The party is Drowsy. You can make camp for a long rest now.");
   if (G.fatigue >= 6) {
     for (const h of G.party) if (!h.dead) await addExh(h, 1, "pushing on without sleep");
-    toast("You've gone too long without sleep. Everyone gains a level of exhaustion!");
+    toast("You've gone too long without sleep: everyone is one level more Exhausted!");
   }
 }
 
@@ -14351,7 +14351,7 @@ async function doRest(long) {
     return;
   }
   if (long && S.rules.fatigue && G.fatigue < 3) {
-    toast("The party isn't tired enough to sleep yet.");
+    toast("The party isn't Drowsy yet: explore a while longer before you can sleep.");
     return;
   }
   {
@@ -22399,7 +22399,6 @@ function hud() {
     );
     box.appendChild(d);
   }
-  const fat = !S.rules.fatigue ? "" : G.fatigue >= 6 ? "Weary!" : G.fatigue >= 3 ? "Tired" : "Fresh";
   $("glT").textContent = G.goal ? (G.goal.done ? "✓ " : G.goal.failed ? "✗ " : "") + G.goal.desc : "–";
   $("fdT").textContent = G.bag.ration || 0;
   $("wdT").textContent = G.bag.firewood || 0;
@@ -22418,13 +22417,10 @@ function hud() {
     $("caT").textContent = `${ld}/${cp}`;
     $("caT").style.color = ld > cp ? "#ff8a6a" : "";
   }
-  // sleepiness (Fresh / Tired / Weary) is the whole party's; exhaustion is each hero's own, so show both
-  {
-    const ex = G.party.filter(h => !h.dead && h.exh);
-    $("faT").textContent = fat + (ex.length ? ` · EXH ${Math.max(...ex.map(h => h.exh))}` : "");
-    $("faT").title = `Sleepiness: ${fat || "off"}.${ex.length ? " Exhausted: " + ex.map(h => `${h.name} level ${h.exh}`).join(", ") + "." : ""} Exhaustion is separate (each hero's own): −1 to every d20 roll per level; a long rest by a fire, with food, takes one level away.`;
-  }
-  $("faW").hidden = !S.rules.fatigue;
+  // one ladder, one word: Rested → Drowsy (you can camp) → Exhausted 1, 2, 3... (−1 to rolls per level)
+  $("faT").textContent = exhState();
+  $("faT").title = exhHelp();
+  $("faW").hidden = false;
 }
 const logEl = $("log");
 function log(html, cls) {
@@ -23654,6 +23650,17 @@ setInterval(() => {
   if (!shopPeek || !$("ovMenu").hidden || choosing || !$("tBox").hidden) return;
   backToShop();
 }, 250);
+// the one exhaustion ladder: Rested → Drowsy → Exhausted n (the worst-off hero)
+function exhState() {
+  const n = Math.max(0, ...G.party.filter(h => !h.dead).map(h => h.exh || 0));
+  if (n) return `Exhausted ${n}`;
+  if (S.rules.fatigue && G.fatigue >= 3) return "Drowsy";
+  return "Rested";
+}
+function exhHelp() {
+  const ex = G.party.filter(h => !h.dead && h.exh);
+  return `Exhaustion: ${exhState()}.${ex.length ? " " + ex.map(h => `${h.name}: level ${h.exh} (−${h.exh} to every d20 roll)`).join(", ") + "." : ""} Rested → Drowsy (you can camp for a long rest) → Exhausted 1, 2, 3… A long rest by a fire, with food, takes you back to Rested and removes one Exhausted level.`;
+}
 function renderMenu() {
   const el = $("menuBody");
   ["party", "bag", "notes", "rest"].forEach(t => $("tab-" + t).classList.toggle("on", menuTab === t));
@@ -24010,22 +24017,16 @@ function renderMenu() {
     }
   }
   if (menuTab === "rest") {
-    const fat =
-      G.fatigue >= 6
-        ? "Weary: everyone gains exhaustion as you push on"
-        : G.fatigue >= 3
-          ? "Tired: you can make camp"
-          : "Fresh";
     const ex = G.party
       .filter(h => !h.dead && h.exh)
       .map(h => `${esc(h.name)} ${h.exh}`)
       .join(", ");
     el.insertAdjacentHTML(
       "beforeend",
-      `<p><b>Fatigue:</b> ${S.rules.fatigue ? fat : "off in settings"} · <b>Exhaustion:</b> ${ex || "none"}</p>
+      `<p><b>Exhaustion:</b> ${exhState()}${ex && G.party.filter(h => !h.dead && h.exh).length > 1 ? ` (${ex})` : ""}${S.rules.fatigue && G.fatigue >= 3 && !ex ? ": you can make camp" : ""}</p>
       <p><b>Supplies:</b> ${G.bag.ration || 0} rations · ${G.bag.firewood || 0} firewood · lantern ${G.light && G.fuel > 0 ? Math.ceil((G.fuel / FUEL_MAX) * 100) + "% oil" : "off"} · ${G.bag.oil || 0} oil flasks</p>
-      <p class="help"><b>Short rest</b> (2 between long rests): spend Hit Dice to heal, recharge short-rest skills. <b>Long rest</b> (only when Tired): eat a ration, then either a <b>fire camp</b> (needs firewood: full HP, half your Hit Dice back, −1 exhaustion, but the fire draws monsters) or a <b>cold camp</b> (safer, but HP only back to half and no Hit Dice or exhaustion recovered; two cold nights in a row cause exhaustion). Pick a watch: their Passive Perception decides if an ambush is spotted. On a cleared floor nobody comes. The ladder down is always safe.</p>
-      <p class="help"><b>Exhaustion:</b> each level is −1 to every d20 roll (only half that on skills and saves you're proficient in) and −1 square of speed. You can't rest again straight after resting. Level 6 is death. A fed fire camp removes one level.</p>`
+      <p class="help"><b>Short rest</b> (2 between long rests): spend Hit Dice to heal, recharge short-rest skills. <b>Long rest</b> (only once you're Drowsy): eat a ration, then either a <b>fire camp</b> (needs firewood: full HP, half your Hit Dice back, −1 exhaustion, but the fire draws monsters) or a <b>cold camp</b> (safer, but HP only back to half and no Hit Dice or exhaustion recovered; two cold nights in a row cause exhaustion). Pick a watch: their Passive Perception decides if an ambush is spotted. On a cleared floor nobody comes. The ladder down is always safe.</p>
+      <p class="help"><b>Exhaustion</b> is one ladder: <b>Rested</b> → <b>Drowsy</b> (time to camp: you can now take a long rest) → <b>Exhausted 1, 2, 3…</b> Walking and fights move you along it. Push on while Drowsy for too long and everyone becomes Exhausted, one more level the longer you go. A cold night after another cold night, or a barbarian's frenzy wearing off, adds a level too. Each level is −1 to every d20 roll and −1 square of speed. At level 6 the hero collapses. A long rest by a fire, with food, takes you back to Rested and takes one Exhausted level away.</p>`
     );
     const mk = (t, sub, f, dis) => {
       const b = document.createElement("button");
@@ -24045,7 +24046,7 @@ function renderMenu() {
     );
     mk(
       "MAKE CAMP (LONG REST)",
-      `${S.rules.fatigue && G.fatigue < 3 ? "Only when Tired" : cl ? "Floor cleared: safe" : "Fire " + Math.round(campRisk("fire") * 100) + "% / cold " + Math.round(campRisk("cold") * 100) + "% ambush risk"}`,
+      `${S.rules.fatigue && G.fatigue < 3 ? "Only once you're Drowsy" : cl ? "Floor cleared: safe" : "Fire " + Math.round(campRisk("fire") * 100) + "% / cold " + Math.round(campRisk("cold") * 100) + "% ambush risk"}`,
       () => doRest(true),
       (S.rules.fatigue && G.fatigue < 3) || restTooSoon(true) > 0
     );
@@ -24312,7 +24313,7 @@ const RFIELDS = [
     "Darkness",
     "Unlit areas hide things and give disadvantage to attacks against targets in the dark."
   ],
-  ["fatigue", "Fatigue", "Fights and walking tire the party. Long rests need you to be Tired."]
+  ["fatigue", "Exhaustion from time awake", "Walking and fights move the party from Rested to Drowsy (you can camp for a long rest) and then, if you push on, to Exhausted. Off: you can long rest any time and time awake never exhausts you."]
 ];
 const CCOLS = [
   ["name", "NAME", "t"],
@@ -47449,7 +47450,7 @@ function hudIcon(kind) {
   if (!hud) return;
   const map = [
     ["flT", "floor", "Floor"],
-    ["faT", "fatigue", "Fatigue"],
+    ["faT", "fatigue", "Exhaustion"],
     ["goT", "gold", "Gold"],
     ["fdT", "rations", "Rations"],
     ["wdT", "wood", "Firewood"],
