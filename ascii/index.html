@@ -2581,7 +2581,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 03 Dec 2026, 02:47 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 03 Dec 2026, 08:33 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -47588,11 +47588,24 @@ function a3TileColours() {
         kind[i] = 2;
         hgt[i] = G.explored[d.y][d.x] ? A3_DOOR : 0;
       }
-    for (let y = 0; y < GH; y++)
-      for (let x = 0; x < GW; x++) {
+    // Only walls that would hide open floor further from the camera are cut (a wall with open floor just beyond it,
+    // or one more wall and then floor). Walls that run towards the camera (the sides of a room or corridor) stay
+    // full height all the way down, so there's no break in them that moves along with the hero.
+    const fsx = Math.abs(fhx) >= Math.abs(fhy) ? Math.sign(fhx) : 0,
+      fsy = Math.abs(fhx) >= Math.abs(fhy) ? 0 : Math.sign(fhy);
+    const inM = (x, y) => x >= 0 && y >= 0 && x < GW && y < GH;
+    // walk from the far side towards the camera, so a thick wall in front of a cut one is cut too
+    const xs = fsx > 0 ? [GW - 1, -1, -1] : [0, GW, 1],
+      ys = fsy > 0 ? [GH - 1, -1, -1] : [0, GH, 1];
+    for (let y = ys[0]; y !== ys[1]; y += ys[2])
+      for (let x = xs[0]; x !== xs[1]; x += xs[2]) {
         const i = y * GW + x;
-        if (kind[i] && hgt[i] > 0 && (x + 0.5 - A3.cx) * fhx + (y + 0.5 - A3.cy) * fhy < -0.7)
-          hgt[i] = A3_STUB;
+        if (!kind[i] || hgt[i] <= 0 || (x + 0.5 - A3.cx) * fhx + (y + 0.5 - A3.cy) * fhy >= -0.7) continue;
+        const x1 = x + fsx,
+          y1 = y + fsy;
+        if (!inM(x1, y1)) continue;
+        const j = y1 * GW + x1;
+        if (!kind[j] || Math.abs(hgt[j] - A3_STUB) < 0.01) hgt[i] = A3_STUB;
       }
     const HMAX = A3_WALL + 0.01;
 
