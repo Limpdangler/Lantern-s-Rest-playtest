@@ -219,10 +219,16 @@ canvas#screen {
 .pc {
   position: relative;
 }
+.pc .bns {
+  grid-column: 1 / -1;
+  order: 9;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px 4px;
+  margin-top: 2px;
+  pointer-events: none;
+}
 .pc .bn {
-  position: absolute;
-  top: 3px;
-  left: 5px;
   font-size: 8px;
   font-weight: 700;
   line-height: 1;
@@ -250,9 +256,7 @@ canvas#screen {
 .fxlist .none {
   opacity: 0.7;
 }
-.pc.hasbn .nm {
-  padding-left: 12px;
-}
+
 .pc .nm {
   font-size: 13px;
   font-weight: 600;
@@ -2577,7 +2581,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 03 Dec 2026, 02:14 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 03 Dec 2026, 02:47 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -6576,7 +6580,7 @@ function shopStock() {
   if (G.party.some(h => h.sub === "gunslinger")) s.push("bullets", "bullets");
   if (!(G.lore && G.lore.forage) && Math.random() < 0.5) s.push("almanac");
   if (G.floor >= 3) s.push("gpotion", "scroll_fb");
-  const gear = Object.keys(ITEMS).filter(k => ITEMS[k].kind === "gear" && ITEMS[k].floor <= G.floor);
+  const gear = Object.keys(ITEMS).filter(k => ITEMS[k].kind === "gear" && !ITEMS[k].cursed && ITEMS[k].floor <= G.floor);
   shuffle(gear);
   return s.concat(gear.slice(0, 2));
 }
@@ -9443,7 +9447,10 @@ async function nextTurn() {
         await deathSave(u);
       }
       delete u.st.surprised;
-      continue;
+      // a natural 20 brings them back up: they take this turn (from the floor)
+      if (u.down || u.dead) continue;
+      u.st.prone = true;
+      busy = false;
     }
     if (u.st.surprised) {
       delete u.st.surprised;
@@ -11607,7 +11614,7 @@ function newRun(ci, race) {
   G = {
     seed,
     party: [],
-    bag: { potion: 2, antitoxin: 1, torch: 1, oil: 1, ration: 3, rope: 1, firewood: 2, arrows: 20 },
+    bag: { potion: 2, antitoxin: 1, torch: 1, oil: 1, ration: 3, rope: 1, firewood: 2, arrows: 20, firearrows: 3 },
     gold: 0,
     floor: 1,
     level: 1,
@@ -12265,7 +12272,7 @@ async function recruitInner() {
   log(`The ${esc(h.name)} joins your party!`, "lv");
   hud();
   await say(
-    `"A light, at last! Mind if I come along?" ${h.nick}, a ${RACES[h.race].name} ${h.name}, joins your party. (${TRAITS[h.trait].name}: likes ${TRAITS[h.trait].likes}; dislikes ${TRAITS[h.trait].dislikes}.)`,
+    `${n.fought ? `${h.nick}, the ${RACES[h.race].name} ${h.name} who fought beside you, grins and falls in with the party. "Lead on."` : `"A light, at last! Mind if I come along?" ${h.nick}, a ${RACES[h.race].name} ${h.name}, joins your party.`} (${TRAITS[h.trait].name}: likes ${TRAITS[h.trait].likes}; dislikes ${TRAITS[h.trait].dislikes}.)`,
     2000,
     true
   );
@@ -14047,8 +14054,32 @@ async function tendTheDying() {
   }
   for (const h of G.party) {
     if (!h.down || h.dead) continue;
+    // first, the chance to pour a healing potion down their throat (that brings them straight back)
+    const pot = ["potion", "gpotion"].find(id => (G.bag[id] || 0) > 0);
+    const helper = heroesUp().find(x => x !== h && !x.wild);
+    if (pot && helper && !h.stable) {
+      const c = await choose(
+        `The ${h.name} is dying! (${h.ds.s} ✓ / ${Math.min(3, h.ds.f)} ✗)`,
+        [
+          { t: `GIVE A ${ITEMS[pot].name.toUpperCase()}`, sub: `${ITEMS[pot].name}: they wake up straight away` },
+          { t: "STABILISE THEM", sub: "Medicine DC 10, and they rest a while" }
+        ]
+      );
+      $("tBox").hidden = true;
+      if (c === 0) {
+        takeItem(pot);
+        const n = roll(pot === "gpotion" ? "4d4+4" : "2d4+2").total;
+        h.down = false;
+        h.stable = false;
+        h.hp = Math.min(h.maxHp, n);
+        h.ds = { s: 0, f: 0 };
+        await say(`The ${helper.name} tips the potion between the ${h.name}'s lips. They gasp awake with ${h.hp} HP!`, 1300, true);
+        continue;
+      }
+    }
     let guard = 0;
-    while (!h.stable && !h.dead && guard++ < 12) {
+    // (stop as soon as they're back up: a natural 20 on a death save wakes them, and then there's nothing to roll)
+    while (h.down && !h.stable && !h.dead && guard++ < 12) {
       const medic = heroesUp()
         .filter(x => x !== h && !x.wild)
         .sort((a, b) => skillBonus(b, "medicine") - skillBonus(a, "medicine"))[0];
@@ -17636,11 +17667,11 @@ function classCombatButtons(u) {
         })
     });
   const rw = ["main", "alt"].map(k => weaponOf(u, k)).find(w => !w.melee && !w.spell && !w.thrown);
-  if (rw && (G.bag.oil || 0) > 0)
+  if (rw && (G.bag.firearrows || 0) > 0)
     B.push({
       t: "FLAMING ARROW",
       hitW: rw,
-      sub: `Action · uses an oil flask · ${rw.name}: +1d6 fire and sets the spot alight (webs, oil, wood)`,
+      sub: `Action · uses a flaming arrow (${G.bag.firearrows} left) · ${rw.name}: +1d6 fire and sets the spot alight (webs, oil, wood)`,
       dis: !act,
       f: () =>
         targetMode({
@@ -17649,12 +17680,12 @@ function classCombatButtons(u) {
           label: "Tap an enemy or a spot to set alight.",
           onPick: async (x, y) => {
             C.actions--;
-            takeItem("oil");
+            takeItem("firearrows");
             busy = true;
             const t = monAt(x, y);
             let land = { x, y };
             if (t && t.inCombat) {
-              const r = await attack(u, t, Object.assign({}, rw, { name: "Flaming " + rw.name }), {
+              const r = await attack(u, t, Object.assign({}, rw, { name: "Flaming " + rw.name, fireAmmo: true }), {
                 onHit: async tt => {
                   if (tt.hp > 0) await dealDamage(tt, roll("1d6").total, "fire", { src: u });
                 }
@@ -18300,7 +18331,7 @@ effect("longRange", "Ranged weapons can shoot past their normal range at disadva
   }
 });
 function needsArrow(a, w) {
-  return a.side === "h" && isBow(w);
+  return a.side === "h" && isBow(w) && !w.fireAmmo; // (a flaming arrow is its own ammunition)
 }
 effect("arrows", "Bows use arrows; half can be recovered after a fight", {
   afterAttack: async c => {
@@ -18319,15 +18350,76 @@ async function recoverArrows() {
   }
 }
 // ---------- Ready action ----------
+// things you can ready to throw (used up only when the throw actually happens)
+const READY_THROWS = {
+  torch: { name: "Torch", range: 4 },
+  oil: { name: "Oil Flask", range: 5 },
+  acid: { name: "Acid Flask", range: 4 },
+  holywater: { name: "Holy Water", range: 5 },
+  poisonvial: { name: "Poison Vial", range: 4 }
+};
+const readyThrowOf = h => (h.readied && typeof h.readied === "object" && h.readied.throw) || null;
+async function readiedThrow(h, m, k) {
+  const fxCol = { torch: "#ffb040", oil: "#c8a050", acid: "#8aff4a", holywater: "#f0f0ff", poisonvial: "#6ad04a" }[k];
+  noBottle = k === "holywater";
+  takeItem(k);
+  noBottle = false;
+  if (k === "oil") {
+    await throwOil(m.x, m.y, h);
+    return;
+  }
+  if (k === "holywater") {
+    fx.push({ type: "shot", from: { x: h.x, y: h.y }, to: { x: m.x, y: m.y }, t: now(), col: fxCol });
+    await wait(220);
+    if (m.tr && (m.tr.undead || m.tr.fiend)) {
+      float(m, "SIZZLE!", "#fff6b0");
+      await say(`The holy water splashes the ${m.name} and burns like acid!`, 800);
+      await dealDamage(m, roll("2d6").total, "radiant", { src: h });
+    } else await say(`The holy water splashes over the ${m.name}. It's just wet now.`, 800);
+    return;
+  }
+  const W = {
+    torch: { name: "Thrown Torch", dice: "1d4", type: "fire" },
+    acid: { name: "Acid Flask", dice: "1d6+3", type: "acid", acidFlask: true },
+    poisonvial: { name: "Poison Vial", dice: "2d4", type: "poison" }
+  }[k];
+  await attack(
+    h,
+    m,
+    Object.assign({ range: READY_THROWS[k].range, melee: false, thrown: true, abil: "dex", improv: true, noMod: true }, W),
+    {}
+  );
+  if (k === "torch") {
+    if (gnd(m.x, m.y) === GROUND.oil) {
+      igniteAt(m.x, m.y);
+      await scorch();
+    } else G.dropLights.push({ x: m.x, y: m.y });
+    fov();
+  }
+}
 async function readiedStrike(m) {
   for (const h of heroesUp()) {
     if (!h.readied || !canReact(h) || m.hp <= 0) continue;
-    const w = weaponOf(h, h.readied);
-    if (!inReachW(h, m, w)) continue;
+    const k = readyThrowOf(h);
+    if (k) {
+      if (!(G.bag[k] > 0)) {
+        h.readied = null;
+        continue;
+      }
+      if (cheb(h, m) > READY_THROWS[k].range || !los(h.x, h.y, m.x, m.y)) continue;
+    } else if (!inReachW(h, m, weaponOf(h, h.readied))) continue;
+    // a readied action waits for something you can actually see: an enemy in the dark (to this hero) doesn't set it off
+    if (!canSee(h, m)) continue;
+    const w = k ? null : weaponOf(h, h.readied);
     h.readied = null;
     h.reaction = false;
-    await say(`The ${h.name}'s readied attack fires as the ${m.name} comes into reach!`, 850);
-    await attack(h, m, w, {});
+    if (k) {
+      await say(`The ${h.name}'s readied ${READY_THROWS[k].name.toLowerCase()} flies as the ${m.name} comes into sight!`, 850);
+      await readiedThrow(h, m, k);
+    } else {
+      await say(`The ${h.name}'s readied attack fires as the ${m.name} comes into reach!`, 850);
+      await attack(h, m, w, {});
+    }
     if (m.hp <= 0) return true;
   }
   return false;
@@ -18431,23 +18523,36 @@ function rules2Buttons(u) {
         k => !(k === "alt" && u.info.alt && u.info.alt.save)
       );
       const ws = ks.map(k => weaponOf(u, k));
-      const c = await choose(
-        "Ready which action?",
-        ws
-          .map(w => ({
-            t: w.name.toUpperCase(),
-            sub: `${w.dice} ${w.type} · ${w.melee ? "fires when an enemy steps into reach" : `fires when an enemy comes within ${w.range} squares and in sight`}`
+      const throws = u.wild ? [] : Object.keys(READY_THROWS).filter(k => G.bag[k] > 0);
+      const opts = ws
+        .map((w, i) => ({
+          t: w.name.toUpperCase(),
+          sub: `${w.dice} ${w.type} · ${w.melee ? "fires when an enemy steps into reach" : `fires when an enemy comes within ${w.range} squares, where you can see it`}`,
+          k: ks[i]
+        }))
+        .concat(
+          throws.map(k => ({
+            t: `THROW ${READY_THROWS[k].name.toUpperCase()}`,
+            sub: `Thrown when an enemy comes within ${READY_THROWS[k].range} squares, where you can see it · ${G.bag[k]} left`,
+            k: { throw: k }
           }))
-          .concat([{ t: "NEVER MIND" }])
-      );
-      if (c < 0 || c >= ks.length) {
+        )
+        .concat([{ t: "NEVER MIND" }]);
+      const c = await choose("Ready which action? (It only goes off at an enemy you can see: in the light, or in darkvision range.)", opts);
+      if (c < 0 || !opts[c] || !opts[c].k) {
         buildPanel();
         return;
       }
       busy = true;
       C.actions--;
-      u.readied = ks[c];
-      await say(`The ${u.name} readies their ${weaponOf(u, u.readied).name}, waiting...`, 800);
+      u.readied = opts[c].k;
+      const tk = readyThrowOf(u);
+      await say(
+        tk
+          ? `The ${u.name} readies a ${READY_THROWS[tk].name.toLowerCase()} to throw, waiting...`
+          : `The ${u.name} readies their ${weaponOf(u, u.readied).name}, waiting...`,
+        800
+      );
       afterAction();
     }
   });
@@ -20413,7 +20518,7 @@ function aimButtons(h) {
   if ((G.bag.torch || 0) > 0)
     A.push({
       t: "THROW A TORCH",
-      sub: `Light up a spot up to 6 squares away; sets oil, wood and webs alight · ${G.bag.torch} left`,
+      sub: `Light up a spot up to 6 squares away (or hurl it at a creature: 1d4 fire, and the fight starts); sets oil, wood and webs alight · ${G.bag.torch} left`,
       f: () => {
         G.aim = { kind: "torch", by: h };
         closeMenu();
@@ -22204,12 +22309,14 @@ function hud() {
         : `${h.thp && !h.wild ? `<span style="color:#7dff5a">${hp + h.thp}</span>` : hp}/${mx}${h.wild ? " 🐺" : ""}`;
     d.addEventListener("click", () => portraitTap(i));
     // the newest bonus or problem, as a small tag in the card's top-left corner (all of them are on the sheet)
-    const ne = newestEffect(h);
-    if (ne) {
+    const fxs = cardEffects(h, 3);
+    if (fxs.length) {
       d.classList.add("hasbn");
       d.insertAdjacentHTML(
         "beforeend",
-        `<span class="bn${ne.good ? "" : " bad"}" title="${esc(ne.name + ": " + ne.desc)}">${esc(ne.tag)}</span>`
+        `<span class="bns">${fxs
+          .map(e => `<span class="bn${e.good ? "" : " bad"}" title="${esc(e.name + ": " + e.desc)}">${esc(e.tag)}</span>`)
+          .join("")}</span>`
       );
     }
     d.insertAdjacentHTML(
@@ -23872,6 +23979,13 @@ function alertMenu(t) {
   el.insertAdjacentHTML("afterbegin", `<p class="msg">${esc(t)}</p>`);
 }
 // everyday supplies aren't worth a trader's time; healing potions only fetch a few coins
+// cursed things (or anything with a minus on it): no shop sells them, and no shopkeeper will buy them
+const badMagic = id => {
+  const it = ITEMS[id];
+  if (!it) return false;
+  if (it.cursed) return true;
+  return !!(it.fx && Object.values(it.fx).some(v => typeof v === "number" && v < 0));
+};
 const NO_SELL = { torch: 1, bottle: 1, firewood: 1, ration: 1, antitoxin: 1, oil: 1, arrows: 1, rope: 1 };
 const SELL_FIXED = { potion: 5 };
 let bagNote = null; // the last identify attempt, shown on that item's card
@@ -24043,6 +24157,7 @@ function renderShop() {
     el.appendChild(hb);
   }
   shopObj.stock.forEach((id, i) => {
+    if (badMagic(id)) return;
     const pr = shopPrice(id);
     row(
       id,
@@ -24060,7 +24175,7 @@ function renderShop() {
     );
   });
   el.insertAdjacentHTML("beforeend", "<h3>SELL</h3>");
-  const ids = Object.keys(G.bag).filter(id => ITEMS[id].price > 0 && !NO_SELL[id]);
+  const ids = Object.keys(G.bag).filter(id => ITEMS[id].price > 0 && !NO_SELL[id] && !badMagic(id));
   if (!ids.length) el.insertAdjacentHTML("beforeend", "<p class='help'>Nothing to sell.</p>");
   for (const id of ids) {
     const p = SELL_FIXED[id] !== undefined ? SELL_FIXED[id] : Math.floor(ITEMS[id].price / 2);
@@ -25041,6 +25156,15 @@ function newestEffect(h) {
   let best = null;
   for (const e of list) if (!best || m.get(e.k) > m.get(best.k)) best = e;
   return best;
+}
+// what a party card shows: every problem (poison, prone, fear...) first, then the newest bonus if there's room
+function cardEffects(h, max) {
+  const list = liveEffects(h);
+  const bad = list.filter(e => !e.good);
+  const ne = newestEffect(h);
+  const out = bad.slice();
+  if (ne && ne.good) out.push(ne);
+  return out.slice(0, max || 3);
 }
 // the list for the character sheet
 function effectsListHTML(h) {
@@ -37802,6 +37926,7 @@ function renderLadderShop() {
   };
   let sec = null;
   for (const s of lshop.stock) {
+    if (badMagic(s.id)) continue;
     if (s.n <= 0) continue;
     if (s.sec !== sec) {
       sec = s.sec;
@@ -37944,7 +38069,7 @@ function renderLadderShop() {
   }
   P(`<h3>SELL</h3><p class="help">The trader pays a little under what things are worth, and won't take everyday supplies (torches, oil, rope, arrows, food, firewood, bottles, antitoxin).</p>`);
   const ids = Object.keys(G.bag).filter(
-    id => G.bag[id] > 0 && itemValue(id) > 0 && ITEMS[id].kind !== "quest" && id !== "key" && !NO_SELL[id]
+    id => G.bag[id] > 0 && itemValue(id) > 0 && ITEMS[id].kind !== "quest" && id !== "key" && !NO_SELL[id] && !badMagic(id)
   );
   if (!ids.length) P("<p class='help'>Nothing to sell.</p>");
   for (const id of ids) {
@@ -44610,6 +44735,7 @@ function recruitJoins() {
       n.x = m.x;
       n.y = m.y;
       G.npc = n;
+      n.fought = true; // so their welcome follows on from the fight, not a fresh "hello"
       if (mode !== "explore" || G.over) continue;
       const c = await choose(
         `The ${n.def.name.toLowerCase()} wipes their blade, breathing hard. "${pick(["We make a good team. Mind if I stick with you?", "I wouldn't last a minute down here alone. Can I come with you?", "Safer together, I reckon. Room for one more?"])}"`,
@@ -44770,7 +44896,7 @@ const acidAhead = (x, y) => gnd(x, y) === GROUND.acid && !monAt(x, y) && !objAt(
 {
   const base = exploreTap;
   exploreTap = async function (x, y) {
-    if (G && mode === "explore" && !choosing && acidAhead(x, y) && cheb(G.party[0], { x, y }) <= 1) {
+    if (G && mode === "explore" && !choosing && !G.aim && acidAhead(x, y) && cheb(G.party[0], { x, y }) <= 1) {
       const was = busy;
       busy = true;
       try {
@@ -44839,6 +44965,67 @@ function cookMushrooms() {
   };
 }
 
+// ---------- nobody starts out standing in acid ----------
+function offAcid(x, y, skip) {
+  if (!G || !G.ground || gnd(x, y) !== GROUND.acid) return null;
+  const seenK = new Set([y * G.W + x]);
+  let q = [[x, y]];
+  while (q.length) {
+    const nq = [];
+    for (const [a, b] of q)
+      for (const [dx, dy] of DIRS8) {
+        const nx = a + dx,
+          ny = b + dy,
+          k = ny * G.W + nx;
+        if (!inB(nx, ny) || seenK.has(k)) continue;
+        seenK.add(k);
+        if (isWall(nx, ny)) continue;
+        if (gnd(nx, ny) !== GROUND.acid && gnd(nx, ny) !== GROUND.deep && !blocksObj(nx, ny)) {
+          const u = unitAt(nx, ny);
+          if (!u || u === skip) return { x: nx, y: ny };
+        }
+        nq.push([nx, ny]);
+      }
+    q = nq;
+    if (seenK.size > 400) break;
+  }
+  return null;
+}
+{
+  const base = mkMon;
+  mkMon = function (t, x, y, ...rest) {
+    const p = offAcid(x, y);
+    return p ? base(t, p.x, p.y, ...rest) : base(t, x, y, ...rest);
+  };
+}
+{
+  const base = genFloor;
+  genFloor = function (...a) {
+    const r = base(...a);
+    try {
+      for (const m of G.mons) {
+        const p = offAcid(m.x, m.y, m);
+        if (p) {
+          m.x = p.x;
+          m.y = p.y;
+          m.dx = p.x * TS;
+          m.dy = p.y * TS;
+        }
+      }
+      if (G.npc) {
+        const p = offAcid(G.npc.x, G.npc.y);
+        if (p) Object.assign(G.npc, p);
+      }
+      for (const o of G.objs)
+        if (o.type === "merchant" && !o.gone) {
+          const p = offAcid(o.x, o.y);
+          if (p) Object.assign(o, p);
+        }
+    } catch (e) {}
+    return r;
+  };
+}
+
 // ================= striking first: start a fight from exploring with the hero of your choice acting first =================
 // Pick who opens the fight; they go first in the turn order and can use any attack or spell (melee, ranged,
 // cantrips, spells...) from the usual fight menu. Monsters that hadn't noticed you are still surprised.
@@ -44895,7 +45082,7 @@ function strikeFirst(h, m) {
 {
   const base = exploreTap;
   exploreTap = async function (x, y) {
-    const m = G && mode === "explore" && !busy && !choosing ? monAt(x, y) : null;
+    const m = G && mode === "explore" && !busy && !choosing && !G.aim && !G.pebble && !G.scout ? monAt(x, y) : null;
     if (!m || !seen(x, y) || isHiddenMon(m) || m.peace || m.recruitUnit) return base(x, y);
     const unaware = monsterSurprised(m);
     const rg = heroesUp().find(q => q.id === "rogue" && cheb(q, m) <= 1);
@@ -44953,6 +45140,133 @@ function strikeFirst(h, m) {
       t: "STRIKE FIRST",
       sub: `Start a fight with the ${m.name} (${cheb(h, m)} squares away): go first with any attack or spell`,
       f: async () => strikeFirst(h, m)
+    });
+    return A;
+  };
+}
+
+// ================= throwing things at monsters while exploring =================
+// A torch can be thrown at a creature (not just the floor). Whatever you throw:
+//  - if it hurts anything, the fight starts at once, and monsters that hadn't spotted you are surprised;
+//  - if it doesn't, the monsters nearby start hunting around for whoever threw it.
+const unawareOf = m => m.state === "sleep" || (m.state !== "hunt" && !m.inCombat && !noticesParty(m));
+{
+  const base = aimAt;
+  aimAt = async function (x, y) {
+    const a = G.aim;
+    if (!a || mode !== "explore" || !["oil", "torch", "firebolt"].includes(a.kind)) return base(x, y);
+    const h = a.by;
+    const live = G.mons.filter(m => m.hp > 0 && !m.peace && !m.recruitUnit);
+    const before = new Map(live.map(m => [m, m.hp]));
+    const unaware = new Set(live.filter(unawareOf));
+    const tgt = monAt(x, y);
+    // a torch at a creature: an improvised thrown weapon (1d4 fire), easier against someone who hasn't seen you
+    if (a.kind === "torch" && tgt && !tgt.peace && !tgt.recruitUnit && (G.bag.torch || 0) > 0) {
+      if (cheb(h, tgt) > 6 || !los(h.x, h.y, x, y)) {
+        toast("You can't throw that far.");
+        G.aim = null;
+        return;
+      }
+      G.aim = null;
+      busy = true;
+      try {
+        takeItem("torch");
+        fx.push({ type: "shot", from: { x: h.x, y: h.y }, to: { x, y }, t: now(), col: "#ffb040" });
+        await wait(250);
+        const adv = unaware.has(tgt);
+        const r1 = rnd(20),
+          r2 = rnd(20);
+        const nat = adv ? Math.max(r1, r2) : r1;
+        const tot = nat + abm(h, "dex") + prof();
+        const hit = nat === 20 || (nat !== 1 && tot >= tgt.ac);
+        G.dropLights.push({ x, y });
+        if (hit) {
+          const n = roll(nat === 20 ? "2d4" : "1d4").total;
+          await say(
+            `The ${h.name} hurls a burning torch at the ${tgt.name}${adv ? " (it never saw it coming: advantage)" : ""}: ${tot} vs AC ${tgt.ac}, a hit! ${n} fire damage.`,
+            1200,
+            true
+          );
+          await dealDamage(tgt, n, "fire", {});
+        } else
+          await say(
+            `The ${h.name} hurls a burning torch at the ${tgt.name}${adv ? " (advantage)" : ""}: ${tot} vs AC ${tgt.ac}, a miss. It lands at its feet.`,
+            1200,
+            true
+          );
+        await fireOnTile(x, y, h);
+      } finally {
+        busy = false;
+      }
+    } else await base(x, y);
+    if (mode !== "explore" || !G || G.over) return;
+    const hurt = live.filter(m => m.hp > 0 && m.hp < before.get(m));
+    if (hurt.length) {
+      // keep the surprise for anyone who hadn't spotted the party before the throw
+      for (const m of unaware) if (m.hp > 0) m.fooled = true;
+      $("tBox").hidden = true;
+      busy = false;
+      startCombat({ extra: hurt, partyFirst: true });
+      return;
+    }
+    // nothing hurt: whoever was close enough to notice goes looking for the thrower
+    const near = live.filter(
+      m => m.hp > 0 && !m.inCombat && m.state !== "hunt" && (cheb(m, { x, y }) <= 5 || los(m.x, m.y, x, y))
+    );
+    let saw = 0;
+    for (const m of near) {
+      if (m.state === "sleep" && cheb(m, { x, y }) > 2) continue;
+      m.state = "investigate";
+      m.inv = { x: h.x, y: h.y };
+      m.searching = true;
+      m.lurk = false;
+      m.bubble = now() + 900;
+      if (seen(m.x, m.y)) saw++;
+    }
+    if (saw) {
+      log(`${saw > 1 ? "The monsters" : "It"} start${saw > 1 ? "" : "s"} searching for whoever threw that!`, "hurt");
+      toast(`${saw > 1 ? "They're" : "It's"} searching for you!`);
+    }
+  };
+}
+
+// ================= flaming arrows: you start with 3, and can make more from an oil flask and 3 arrows =================
+ITEMS.firearrows = {
+  name: "Flaming Arrows",
+  kind: "supply",
+  price: 0,
+  floor: 99,
+  w: 0,
+  desc: "Arrows wrapped in oil-soaked rag. Shoot one with a bow (FLAMING ARROW in a fight): +1d6 fire, and it sets the spot alight. Make 3 more from an oil flask and 3 arrows."
+};
+NO_SELL.firearrows = 1;
+{
+  const base = classActions;
+  classActions = function (h) {
+    const A = base(h);
+    if (!G || mode !== "explore") return A;
+    // one hero offers it (whoever's first and able), so it isn't listed once per hero
+    const maker = G.party.find(q => !q.dead && !q.down && !q.wild && q.id !== "beast");
+    if (h !== maker) return A;
+    const oil = G.bag.oil || 0,
+      arrows = G.bag.arrows || 0;
+    if (!oil && !arrows) return A;
+    A.push({
+      t: "MAKE FLAMING ARROWS",
+      sub:
+        oil && arrows >= 3
+          ? `Use 1 oil flask and 3 arrows: +3 Flaming Arrows (you have ${G.bag.firearrows || 0})`
+          : `Needs 1 oil flask and 3 arrows (you have ${oil} oil, ${arrows} arrows)`,
+      dis: !(oil && arrows >= 3),
+      f: async () => {
+        if (!((G.bag.oil || 0) && (G.bag.arrows || 0) >= 3)) return;
+        takeItem("oil");
+        takeItem("arrows", 3);
+        addItem("firearrows", 3);
+        G.steps += 2;
+        toast(`The ${h.name} wraps three arrows in oil-soaked rag: +3 Flaming Arrows.`);
+        hud();
+      }
     });
     return A;
   };
@@ -45019,8 +45333,11 @@ function renderPartyDetail() {
           h.slots.map((v, k) => `L${k + 1} ${pdPips(v, m[k])}`).join(" &nbsp;")
       );
     }
-    const ne = typeof newestEffect === "function" ? newestEffect(h) : null;
-    if (ne) lines.push(`<span style="color:${ne.good ? "#9fe08a" : "#ff8a7a"}">${esc(ne.name)}</span>`);
+    const fxs = typeof cardEffects === "function" ? cardEffects(h, 4) : [];
+    if (fxs.length)
+      lines.push(
+        fxs.map(e => `<span style="color:${e.good ? "#9fe08a" : "#ff8a7a"}" title="${esc(e.desc)}">${esc(e.name)}</span>`).join(" · ")
+      );
     const sub = typeof subOf === "function" && subOf(h) ? " · " + subOf(h).name : "";
     out.push(
       `<div class="pd${C && C.cur === h ? " cur" : ""}${h.down || h.dead ? " down" : ""}" data-i="${i}" title="Tap for ${esc(h.name)}'s full character sheet">` +
