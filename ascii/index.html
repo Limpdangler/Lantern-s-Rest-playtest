@@ -2590,7 +2590,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 04 Dec 2026, 00:04 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 04 Dec 2026, 00:34 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -17530,6 +17530,13 @@ async function douse(u, x, y) {
   );
 }
 // ---------- reactions: automatic, or ask the player ----------
+// spending a spell slot or ki on a hit (Divine Smite, Stunning Strike) is never a reaction: always ask first,
+// even with automatic reactions on
+async function askSpend(h, text) {
+  const c = await choose(`${text}`, [{ t: "YES" }, { t: "NO, JUST THE HIT" }]);
+  $("tBox").hidden = true;
+  return c === 0;
+}
 async function askReact(h, text) {
   if (S.rules.autoReact) return true;
   const c = await choose(`${text}`, [{ t: "YES, REACT" }, { t: "NO, SAVE IT" }]);
@@ -20086,7 +20093,7 @@ effect("monkCombat", "Monk: Shadow Step advantage, stunned targets, Open Hand fl
       t.side === "m" &&
       C &&
       !C.stunTried &&
-      (await askReact(a, `Stunning Strike on the ${t.name}? (1 ki: CON save or it loses its next turn)`))
+      (await askSpend(a, `Stunning Strike on the ${t.name}? (1 ki: CON save or it loses its next turn)`))
     ) {
       C.stunTried = true;
       a.res.ki--;
@@ -21585,9 +21592,9 @@ effect("paladin", "Paladin: Divine Smite, Sacred Weapon, Vow of Enmity, recited 
     const undead = t.fac === "undead";
     const dice = `${Math.min(5, 1 + lvl + (undead ? 1 : 0))}d8`;
     if (
-      !(await askReact(
+      !(await askSpend(
         a,
-        `Divine Smite? Spend a level ${lvl} slot for +${dice} radiant damage${undead ? " (more against undead)" : ""}.`
+        `The ${a.name} hits! Divine Smite? Spend a level ${lvl} spell slot (${a.slots.reduce((x, y) => x + y, 0)} left) for +${dice} radiant damage${undead ? " (more against undead)" : ""}${c.crit ? ". It's a critical hit, so the smite dice count double" : ""}.`
       ))
     )
       return;
