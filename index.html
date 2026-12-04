@@ -2590,7 +2590,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 04 Dec 2026, 00:34 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 04 Dec 2026, 09:43 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -14350,7 +14350,7 @@ async function doRest(long) {
     toast("You've used up your short rests. You need a long rest.");
     return;
   }
-  if (long && S.rules.fatigue && G.fatigue < 3) {
+  if (long && !canSleep()) {
     toast("The party isn't Drowsy yet: explore a while longer before you can sleep.");
     return;
   }
@@ -23657,6 +23657,8 @@ setInterval(() => {
   if (!shopPeek || !$("ovMenu").hidden || choosing || !$("tBox").hidden) return;
   backToShop();
 }, 250);
+// can the party sleep (long rest)? once Drowsy, or any time someone is Exhausted (exhausted people can always sleep)
+const canSleep = () => !S.rules.fatigue || G.fatigue >= 3 || G.party.some(h => !h.dead && h.exh);
 // the one exhaustion ladder: Rested → Drowsy → Exhausted n (the worst-off hero)
 function exhState() {
   const n = Math.max(0, ...G.party.filter(h => !h.dead).map(h => h.exh || 0));
@@ -24030,10 +24032,10 @@ function renderMenu() {
       .join(", ");
     el.insertAdjacentHTML(
       "beforeend",
-      `<p><b>Exhaustion:</b> ${exhState()}${ex && G.party.filter(h => !h.dead && h.exh).length > 1 ? ` (${ex})` : ""}${S.rules.fatigue && G.fatigue >= 3 && !ex ? ": you can make camp" : ""}</p>
+      `<p><b>Exhaustion:</b> ${exhState()}${ex && G.party.filter(h => !h.dead && h.exh).length > 1 ? ` (${ex})` : ""}${S.rules.fatigue && canSleep() ? ": you can make camp" : ""}</p>
       <p><b>Supplies:</b> ${G.bag.ration || 0} rations · ${G.bag.firewood || 0} firewood · lantern ${G.light && G.fuel > 0 ? Math.ceil((G.fuel / FUEL_MAX) * 100) + "% oil" : "off"} · ${G.bag.oil || 0} oil flasks</p>
       <p class="help"><b>Short rest</b> (2 between long rests): spend Hit Dice to heal, recharge short-rest skills. <b>Long rest</b> (only once you're Drowsy): eat a ration, then either a <b>fire camp</b> (needs firewood: full HP, half your Hit Dice back, −1 exhaustion, but the fire draws monsters) or a <b>cold camp</b> (safer, but HP only back to half and no Hit Dice or exhaustion recovered; two cold nights in a row cause exhaustion). Pick a watch: their Passive Perception decides if an ambush is spotted. On a cleared floor nobody comes. The ladder down is always safe.</p>
-      <p class="help"><b>Exhaustion</b> is one ladder: <b>Rested</b> → <b>Drowsy</b> (time to camp: you can now take a long rest) → <b>Exhausted 1, 2, 3…</b> Walking and fights move you along it. Push on while Drowsy for too long and everyone becomes Exhausted, one more level the longer you go. A cold night after another cold night, or a barbarian's frenzy wearing off, adds a level too. Each level is −1 to every d20 roll and −1 square of speed. At level 6 the hero collapses. A long rest by a fire, with food, takes you back to Rested and takes one Exhausted level away.</p>`
+      <p class="help"><b>Exhaustion</b> is one ladder: <b>Rested</b> → <b>Drowsy</b> (time to camp: you can now take a long rest) → <b>Exhausted 1, 2, 3…</b> Walking and fights move you along it. Push on while Drowsy for too long and everyone becomes Exhausted, one more level the longer you go. A cold night after another cold night, or a barbarian's frenzy wearing off, adds a level too. Each level is −1 to every d20 roll and −1 square of speed. At level 6 the hero collapses. A long rest by a fire, with food (and armour off), takes you back to Rested and takes one Exhausted level away. If anyone is Exhausted you can make camp any time (a short while after your last sleep), so you can rest it off night after night.</p>`
     );
     const mk = (t, sub, f, dis) => {
       const b = document.createElement("button");
@@ -24053,9 +24055,9 @@ function renderMenu() {
     );
     mk(
       "MAKE CAMP (LONG REST)",
-      `${S.rules.fatigue && G.fatigue < 3 ? "Only once you're Drowsy" : cl ? "Floor cleared: safe" : "Fire " + Math.round(campRisk("fire") * 100) + "% / cold " + Math.round(campRisk("cold") * 100) + "% ambush risk"}`,
+      `${!canSleep() ? "Only once you're Drowsy (or anyone is Exhausted)" : cl ? "Floor cleared: safe" : "Fire " + Math.round(campRisk("fire") * 100) + "% / cold " + Math.round(campRisk("cold") * 100) + "% ambush risk"}`,
       () => doRest(true),
-      (S.rules.fatigue && G.fatigue < 3) || restTooSoon(true) > 0
+      !canSleep() || restTooSoon(true) > 0
     );
   }
 }
