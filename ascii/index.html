@@ -2427,6 +2427,10 @@ button.gtile {
   font-size: 13px;
   line-height: 1.3;
 }
+.item.bagcard .wt {
+  font-size: 11px;
+  color: #c8b27a;
+}
 .item.bagcard .sm {
   font-size: 11.5px;
   line-height: 1.3;
@@ -2590,7 +2594,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 04 Dec 2026, 14:59 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 04 Dec 2026, 22:35 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -3592,7 +3596,7 @@ const ITEMS = {
     price: 5,
     floor: 1,
     w: 0,
-    desc: "A day's food for the whole party. Eaten at every long rest; sleeping hungry causes exhaustion."
+    desc: "A day's food for the whole party. Eaten at every long rest; going to bed hungry means no healing that night."
   },
   firewood: {
     name: "Firewood",
@@ -14155,7 +14159,7 @@ async function campFlow(atLadder) {
       },
       {
         t: "COLD CAMP",
-        sub: `No fire: HP only back to half, no Hit Dice or exhaustion recovered${G.coldUsed ? " · ALREADY COLD-CAMPED: everyone gains exhaustion" : ""}${atLadder ? "" : " · " + Math.round(campRisk("cold") * 100) + "% ambush"}${hungry}`
+        sub: `No fire: HP only back to half, no Hit Dice recovered${atLadder ? "" : " · " + Math.round(campRisk("cold") * 100) + "% ambush"}${hungry}`
       },
       { t: atLadder ? "DON'T REST" : "CANCEL", sub: atLadder ? "Carry straight on" : "" }
     ]
@@ -14191,7 +14195,7 @@ async function campFlow(atLadder) {
   if (G.party.some(armoured)) {
     const c3 = await choose("Sleep in armour? Medium and heavy armour make for a poor rest.", [
       { t: "TAKE IT OFF", sub: "Rest properly, but lower AC if attacked tonight" },
-      { t: "KEEP IT ON", sub: "Armoured heroes regain fewer Hit Dice and no exhaustion" }
+      { t: "KEEP IT ON", sub: "Armoured heroes regain fewer Hit Dice" }
     ]);
     camp.armourOff = c3 !== 1;
   }
@@ -14308,18 +14312,12 @@ async function longRestBasics(camp) {
       h.hp = h.maxHp;
       const gain = heavy ? Math.max(1, Math.floor(h.hdMax / 4)) : Math.max(1, Math.floor(h.hdMax / 2));
       h.hdLeft = Math.min(h.hdMax, (h.hdLeft || 0) + gain);
-      const e0 = h.exh || 0;
-      if (!heavy && food) reduceExh(h);
-      if (e0)
-        lines.push(
-          h.exh < e0
-            ? `${h.name}'s exhaustion eases: level ${e0} → ${h.exh}${h.exh ? " (one level per long rest)" : ""}.`
-            : `${h.name} is still exhausted (level ${e0}): ${heavy ? "sleeping in heavy armour" : "no food"} means no recovery.`
-        );
     } else {
-      if (h.exh) lines.push(`${h.name} is still exhausted (level ${h.exh}): a cold camp doesn't ease exhaustion.`);
       h.hp = Math.max(h.hp, Math.ceil(h.maxHp / 2), 1);
     }
+    // any long rest clears all exhaustion
+    if (h.exh) lines.push(`${h.name} sleeps off their exhaustion (level ${h.exh} → rested).`);
+    h.exh = 0;
     h.relentlessUsed = false;
     if (camp.sanct) h.hdLeft = Math.min(h.hdMax, h.hdLeft + 1);
   }
@@ -14327,13 +14325,7 @@ async function longRestBasics(camp) {
     if (h.sub === "beastmaster" && !h.dead && !G.party.some(b => b.id === "beast" && !b.dead)) summonBeast(h);
   G.party = G.party.filter(h => !(h.id === "beast" && h.dead));
   // (going to bed hungry is handled in dungeon2.js: no healing, and it starts to hurt)
-  if (camp.type === "cold") {
-    if (G.coldUsed) {
-      for (const h of G.party) if (!h.dead) await addExh(h, 1, "another cold, miserable night");
-      lines.push("A second cold night in a row: everyone gains exhaustion.");
-    }
-    G.coldUsed = true;
-  } else G.coldUsed = false;
+  G.coldUsed = camp.type === "cold";
   G.fatigue = 0;
   G.shortRests = 0;
   if (G.idTried) G.idTried.clear();
@@ -23658,6 +23650,19 @@ setInterval(() => {
   backToShop();
 }, 250);
 // can the party sleep (long rest)? once Drowsy, or any time someone is Exhausted (exhausted people can always sleep)
+// how much an item weighs, for its card in the bag: "Weight 1 each · 5 in all"
+function wtText(id, n) {
+  const w = itemWeight(id);
+  const f = v => {
+    v = Math.round(v * 100) / 100;
+    const whole = Math.floor(v),
+      half = Math.abs(v - whole - 0.5) < 0.001;
+    return half ? (whole ? whole + "½" : "½") : String(v);
+  };
+  if (!w) return "Weighs nothing";
+  if (w < 0.25) return `Weight 1 per ${Math.round(1 / w)}${n > 1 ? ` · ${f(w * n)} in all` : ""}`;
+  return n > 1 ? `Weight ${f(w)} each · ${f(w * n)} in all` : `Weight ${f(w)}`;
+}
 const canSleep = () => !S.rules.fatigue || G.fatigue >= 3 || G.party.some(h => !h.dead && h.exh);
 // the one exhaustion ladder: Rested → Drowsy → Exhausted n (the worst-off hero)
 function exhState() {
@@ -23668,7 +23673,7 @@ function exhState() {
 }
 function exhHelp() {
   const ex = G.party.filter(h => !h.dead && h.exh);
-  return `Exhaustion: ${exhState()}.${ex.length ? " " + ex.map(h => `${h.name}: level ${h.exh} (−${h.exh} to every d20 roll)`).join(", ") + "." : ""} Rested → Drowsy (you can camp for a long rest) → Exhausted 1, 2, 3… A long rest by a fire, with food, takes you back to Rested and removes one Exhausted level.`;
+  return `Exhaustion: ${exhState()}.${ex.length ? " " + ex.map(h => `${h.name}: level ${h.exh} (−${h.exh} to every d20 roll)`).join(", ") + "." : ""} Rested → Drowsy (you can camp for a long rest) → Exhausted 1, 2, 3… Any long rest takes you back to Rested and clears all exhaustion.`;
 }
 function renderMenu() {
   const el = $("menuBody");
@@ -23804,7 +23809,7 @@ function renderMenu() {
       drawIconTo(ic, id);
       d.insertAdjacentHTML(
         "beforeend",
-        `<div><b>${esc(itemName(id))} ×${G.bag[id]}</b><br><span class="sm">${esc(itemDesc(id))}</span></div>`
+        `<div><b>${esc(itemName(id))} ×${G.bag[id]}</b><br><span class="wt">${wtText(id, G.bag[id])}</span><br><span class="sm">${esc(itemDesc(id))}</span></div>`
       );
       // what happened when you last tried to identify this item shows on the item itself
       if (bagNote && bagNote.id === id && performance.now() - bagNote.at < 120000)
@@ -24034,8 +24039,8 @@ function renderMenu() {
       "beforeend",
       `<p><b>Exhaustion:</b> ${exhState()}${ex && G.party.filter(h => !h.dead && h.exh).length > 1 ? ` (${ex})` : ""}${S.rules.fatigue && canSleep() ? ": you can make camp" : ""}</p>
       <p><b>Supplies:</b> ${G.bag.ration || 0} rations · ${G.bag.firewood || 0} firewood · lantern ${G.light && G.fuel > 0 ? Math.ceil((G.fuel / FUEL_MAX) * 100) + "% oil" : "off"} · ${G.bag.oil || 0} oil flasks</p>
-      <p class="help"><b>Short rest</b> (2 between long rests): spend Hit Dice to heal, recharge short-rest skills. <b>Long rest</b> (only once you're Drowsy): eat a ration, then either a <b>fire camp</b> (needs firewood: full HP, half your Hit Dice back, −1 exhaustion, but the fire draws monsters) or a <b>cold camp</b> (safer, but HP only back to half and no Hit Dice or exhaustion recovered; two cold nights in a row cause exhaustion). Pick a watch: their Passive Perception decides if an ambush is spotted. On a cleared floor nobody comes. The ladder down is always safe.</p>
-      <p class="help"><b>Exhaustion</b> is one ladder: <b>Rested</b> → <b>Drowsy</b> (time to camp: you can now take a long rest) → <b>Exhausted 1, 2, 3…</b> Walking and fights move you along it. Push on while Drowsy for too long and everyone becomes Exhausted, one more level the longer you go. A cold night after another cold night, or a barbarian's frenzy wearing off, adds a level too. Each level is −1 to every d20 roll and −1 square of speed. At level 6 the hero collapses. A long rest by a fire, with food (and armour off), takes you back to Rested and takes one Exhausted level away. If anyone is Exhausted you can make camp any time (a short while after your last sleep), so you can rest it off night after night.</p>`
+      <p class="help"><b>Short rest</b> (2 between long rests): spend Hit Dice to heal, recharge short-rest skills. <b>Long rest</b> (only once you're Drowsy): eat a ration, then either a <b>fire camp</b> (needs firewood: full HP, half your Hit Dice back, but the fire draws monsters) or a <b>cold camp</b> (safer, but HP only back to half and no Hit Dice recovered). Either one clears all exhaustion. Pick a watch: their Passive Perception decides if an ambush is spotted. On a cleared floor nobody comes. The ladder down is always safe.</p>
+      <p class="help"><b>Exhaustion</b> is one ladder: <b>Rested</b> → <b>Drowsy</b> (time to camp: you can now take a long rest) → <b>Exhausted 1, 2, 3…</b> Walking and fights move you along it. Push on while Drowsy for too long and everyone becomes Exhausted, one more level the longer you go. A barbarian's frenzy wearing off adds a level too. Each level is −1 to every d20 roll and −1 square of speed. At level 6 the hero collapses. Any long rest takes you back to Rested and clears every Exhausted level. If anyone is Exhausted you can make camp any time.</p>`
     );
     const mk = (t, sub, f, dis) => {
       const b = document.createElement("button");
@@ -25228,7 +25233,7 @@ function liveEffects(h) {
       "exh",
       "EXH " + h.exh,
       `Exhaustion ${h.exh}`,
-      `−${h.exh} to every d20 roll and −${h.exh} speed. Each long rest by a fire, with food, removes one level.`
+      `−${h.exh} to every d20 roll and −${h.exh} speed. A long rest clears it.`
     );
   return L;
 }
@@ -46257,11 +46262,14 @@ D2_DRAW.minercamp = (f, o) => {
 
 // ---------- the caged pit fighter: his jailers are close by ----------
 const PIT_CLASSES = ["fighter", "barbarian", "monk"];
+// the sort who keep people in cages: goblins, kobolds, orcs and bandits
+const jailerType = m =>
+  m.fac === "goblins" || m.fac === "kobolds" || m.fac === "orcs" || /^(goblin|archer|shaman|kobold|orc)/.test(m.sprite || "") || !!HUMAN[m.sprite];
 function placeCage() {
   if (G.demo || G.floor < 2 || G.npc || Math.random() >= 0.12) return;
   const groups = {};
   for (const m of G.mons)
-    if (m.hp > 0 && !m.peace && !m.boss && m.gid !== undefined && (m.fac === "goblins" || m.fac === "kobolds" || m.fac === "orcs" || HUMAN[m.sprite]))
+    if (m.hp > 0 && !m.peace && !m.boss && m.gid !== undefined && jailerType(m))
       (groups[m.gid] = groups[m.gid] || []).push(m);
   for (const g of shuffle(Object.values(groups).filter(g => g.length >= 2))) {
     const r = roomOf(g[0].x, g[0].y);
@@ -46272,11 +46280,41 @@ function placeCage() {
     const def = S.classes.find(c => c.id === pick(PIT_CLASSES));
     if (!def) continue;
     G.objs.push({ type: "cage", x: p.x, y: p.y, deco: true, gid: g[0].gid, def: def.id, race: pick(RACE_KEYS), jailer: g[0].name });
+    // the jailers stay put, keeping an eye on their prize
+    for (const m of g) if (m.state === "patrol") m.state = "idle";
     return;
   }
 }
+// a prison room with someone still locked up: often the ones who locked them up are still about
+function placeJailers() {
+  if (G.demo) return;
+  for (const r of G.rooms) {
+    if (r.theme !== "prison" && r.theme2 !== "prison") continue;
+    const cg = G.objs.find(o => o.type === "cage" && o.prisoner && !o.open && !o.def && roomOf(o.x, o.y) === r);
+    if (!cg || Math.random() >= 0.6) continue;
+    if (G.mons.some(m => m.hp > 0 && roomOf(m.x, m.y) === r)) continue;
+    const pool = G.floor >= 3 ? ["orc", "orc", "goblin", "archer"] : pick([["goblin", "goblin", "archer"], ["kobold", "kobold", "koboldsling"]]);
+    const gid = 9400 + (G.jailN = (G.jailN || 0) + 1);
+    const n = ri(2, 3) + (G.floor >= 4 ? 1 : 0);
+    let k = 0;
+    for (let i = 0; i < n; i++) {
+      const T = monByKey(pool[i % pool.length]);
+      const p = interiorFree(r, false);
+      if (!T || !p) continue;
+      const m = mkMon(T, p.x, p.y);
+      m.gid = gid;
+      m.state = Math.random() < 0.25 ? "sleep" : "idle";
+      m.jailer = true;
+      G.mons.push(m);
+      if (!k++) cg.jailer = m.name;
+    }
+    if (k) cg.gid = gid;
+  }
+}
 const jailersOf = o => G.mons.filter(m => m.hp > 0 && m.gid === o.gid && !m.peace);
+const prisonCage = D2_ACT.cage; // the ordinary prison cages (ragged prisoners, old bones) keep their own handling
 D2_ACT.cage = async o => {
+  if (!o.def) return prisonCage.call(D2_ACT, o);
   if (o.open) {
     toast("An empty cage, its door hanging open.");
     return;
@@ -46364,7 +46402,7 @@ async function pitFighterChoice(n) {
 {
   const base = drawDeco;
   drawDeco = function (o, sx, sy, t) {
-    if (o.type !== "cage") return base(o, sx, sy, t);
+    if (o.type !== "cage" || !o.def) return base(o, sx, sy, t);
     shadow(sx, sy);
     if (!o.open) drawImg(heroSpr(o.def, "f", 0, o.race), sx, sy - 12);
     const X = Math.round(sx),
@@ -46391,6 +46429,7 @@ async function pitFighterChoice(n) {
         placeShrine();
         placeMinerCamp();
         placeCage();
+        placeJailers();
       }
     } catch (e) {
       console.warn(e);
@@ -46450,7 +46489,10 @@ function putDuo(p, scene, extra) {
     if (o.type === "cage" && !o.open && r && roomOf(o.x, o.y) === r) {
       o.open = true;
       o.freedBy = "duo";
-      if (scene === "camp" && !G.npc) duoSaved(p, S.classes.find(c => c.id === o.def), o.race, "cage");
+      const had = o.def || o.prisoner;
+      o.prisoner = false;
+      if (scene === "camp" && !G.npc && had)
+        duoSaved(p, S.classes.find(c => c.id === (o.def || pick(PIT_CLASSES))), o.race || pick(RACE_KEYS), "cage");
     }
   return true;
 }
