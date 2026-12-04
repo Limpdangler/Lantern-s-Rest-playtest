@@ -2590,7 +2590,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 04 Dec 2026, 09:43 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 04 Dec 2026, 14:59 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -49501,14 +49501,47 @@ function a3TileColours() {
           y1 = y + fsy;
         if (!inM(x1, y1)) continue;
         const j = y1 * GW + x1;
-        if (!kind[j]) hgt[i] = A3_STUB;
-        else if (Math.abs(hgt[j] - A3_STUB) < 0.01) {
-          // carry the cut on through solid rock only: a wall with open floor beside it is the side of a corridor
-          // or room, and stays full height (or a whole corridor wall would be cut down to its far end)
-          const side = (a, b) => inM(a, b) && !kind[b * GW + a];
-          if (!side(x - fsy, y + fsx) && !side(x + fsy, y - fsx)) hgt[i] = A3_STUB;
+        const open = (a, b) => inM(a, b) && !kind[b * GW + a];
+        if (!kind[j]) {
+          // open floor just beyond it. Only cut it if that floor's been explored (an unexplored passage behind a
+          // wall mustn't flatten it, or give the passage away), and not if this is the side of a room: a wall with
+          // a room's floor running alongside it (two squares deep) is a side wall, even right next to a doorway,
+          // and cutting it would leave a notch in the side wall
+          const alongside = (dx, dy) => open(x + dx, y + dy) && open(x + 2 * dx, y + 2 * dy);
+          if (G.explored[y1][x1] && !alongside(-fsy, fsx) && !alongside(fsy, -fsx)) hgt[i] = A3_STUB;
+        } else if (Math.abs(hgt[j] - A3_STUB) < 0.01) {
+          // carry the cut on through solid rock. A wall with open floor beside it is the side of a corridor or
+          // room and stays full height (or a whole corridor wall would be cut down to its far end), except the
+          // first square of a corridor leading away from a cut-down wall: left standing, it would hide that wall
+          const direct = open(x1 + fsx, y1 + fsy);
+          if (direct || (!open(x - fsy, y + fsx) && !open(x + fsy, y - fsx))) hgt[i] = A3_STUB;
         }
       }
+    // the corner at each end of a cut-down wall (touching floor only diagonally) is cut down with it, so the
+    // cut-down wall runs right into the corner and the side walls' outlines meet it there
+    {
+      const isStub = k => Math.abs(hgt[k] - A3_STUB) < 0.01;
+      const openK = (a, b) => inM(a, b) && !kind[b * GW + a];
+      const cut = [];
+      for (let y = 0; y < GH; y++)
+        for (let x = 0; x < GW; x++) {
+          const i = y * GW + x;
+          if (kind[i] !== 1 || hgt[i] <= 0 || isStub(i)) continue;
+          if (openK(x + 1, y) || openK(x - 1, y) || openK(x, y + 1) || openK(x, y - 1)) continue;
+          for (const s of [1, -1]) {
+            const ax = x - fsy * s,
+              ay = y + fsx * s;
+            if (!inM(ax, ay)) continue;
+            const k = ay * GW + ax;
+            // a neighbour along the wall line that was cut because of open floor just beyond it, and diagonal floor
+            if (kind[k] === 1 && isStub(k) && openK(ax + fsx, ay + fsy) && openK(x + fsx, y + fsy) === false && openK(ax + fsx, ay + fsy)) {
+              cut.push(i);
+              break;
+            }
+          }
+        }
+      for (const i of cut) hgt[i] = A3_STUB;
+    }
     const HMAX = A3_WALL + 0.01;
 
     // ---- the lights ----
@@ -49756,7 +49789,8 @@ function a3TileColours() {
           keepCol = false;
         const colH = hgt[ti];
         // (only floor you've explored counts, so the outlines never give away unexplored passages)
-        const openAt = (x, y) => x >= 0 && y >= 0 && x < GW && y < GH && !solid[y * GW + x] && !!G.explored[y][x];
+        // (floor, or a raised ledge: anything that isn't a wall or door)
+        const openAt = (x, y) => x >= 0 && y >= 0 && x < GW && y < GH && !kind[y * GW + x] && !!G.explored[y][x];
         let g,
           br,
           bgK = 0.5,
@@ -49767,9 +49801,29 @@ function a3TileColours() {
           cb = tileCol[tc + 2];
         const behindStub = side && kd !== 2 && solid[(iy + ny) * GW + ix + nx] > 0;
         if (behindStub) {
-          // stands for more of the wall's top: looks like the top, no outline
-          g = (ix * 7 + iy * 3 + Math.floor(pz * 3)) & 1 ? "#" : "=";
-          br = 0.75;
+          // the end of a full wall over a cut-down one: outlined at its corner and top where it has open floor
+          // beside it (so the outline runs on down to the cut-down wall's); otherwise it looks like the top
+          const faB = a3fr(nx ? py : px);
+          const latA = nx ? openAt(ix, iy - 1) : openAt(ix - 1, iy),
+            latB = nx ? openAt(ix, iy + 1) : openAt(ix + 1, iy);
+          if ((faB < 0.05 && latA) || (faB > 0.95 && latB)) {
+            g = "|";
+            br = 1.25;
+            cr = Math.max(cr, 150);
+            cg = Math.max(cg, 150);
+            cb = Math.max(cb, 160);
+            minL = 0.45;
+          } else if ((latA || latB) && pz > colH - 0.07) {
+            g = "█";
+            br = 1.25;
+            cr = Math.max(cr, 150);
+            cg = Math.max(cg, 150);
+            cb = Math.max(cb, 160);
+            minL = 0.5;
+          } else {
+            g = (ix * 7 + iy * 3 + Math.floor(pz * 3)) & 1 ? "#" : "=";
+            br = 0.75;
+          }
         } else if (side) {
           const along = nx ? py : px;
           const fa = a3fr(along);
@@ -50256,7 +50310,8 @@ float solidAt(ivec2 p) { return inMap(p) ? texelFetch(uMap, p, 0).g * 2.0 : 9.0;
 bool openSeen(ivec2 p) {
   if (!inMap(p)) return false;
   vec4 q = texelFetch(uMap, p, 0);
-  return q.g == 0.0 && (int(q.a * 255.0 + 0.5) & 1) != 0;
+  // (floor, or a raised ledge: anything that isn't a wall or door)
+  return int(q.b * 255.0 + 0.5) / 16 == 0 && (int(q.a * 255.0 + 0.5) & 1) != 0;
 }
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 
@@ -50378,8 +50433,26 @@ void main() {
   int g;
   float br;
   if (behindStub) {
-    g = hash(floor(P.xy * 5.0 + P.z * 3.0)) < 0.5 ? 17 : 18;
-    br = 0.75;
+    // the end of a full wall, standing over a cut-down one: where the wall has open floor beside it, outline
+    // its corner and top edge, so the outline runs down from the wall's top to the cut-down wall's (no gap)
+    float alongB = n.x != 0.0 ? P.y : P.x;
+    float faB = fract(alongB);
+    bool latA = openSeen(c + (n.x != 0.0 ? ivec2(0, -1) : ivec2(-1, 0)));
+    bool latB = openSeen(c + (n.x != 0.0 ? ivec2(0, 1) : ivec2(1, 0)));
+    if ((faB < eA && latA) || (faB > 1.0 - eA && latB)) {
+      g = 13;
+      br = 1.25;
+      col = max(col, vec3(150.0, 150.0, 160.0));
+      minL = 0.45;
+    } else if ((latA || latB) && P.z > colH - eH) {
+      g = 21;
+      br = 1.25;
+      col = max(col, vec3(150.0, 150.0, 160.0));
+      minL = 0.5;
+    } else {
+      g = hash(floor(P.xy * 5.0 + P.z * 3.0)) < 0.5 ? 17 : 18;
+      br = 0.75;
+    }
   } else if (side) {
     float along = n.x != 0.0 ? P.y : P.x;
     float fa = fract(along);
