@@ -2590,7 +2590,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 03 Dec 2026, 22:45 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 04 Dec 2026, 00:04 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -23024,7 +23024,7 @@ function drawHero(h, camX, camY, t) {
     ctx.globalAlpha = h.dead ? 0.45 : 0.75;
     ctx.translate(Math.round(sx) + 8, Math.round(sy) + 10);
     ctx.rotate(-Math.PI / 2);
-    ctx.drawImage(heroSpr(h.look || h.id, "f", 0, h.race), -14, -8);
+    ctx.drawImage(heroSpr(h.look || h.id, "f", 0, h.race), -8, -19); // (centred on its own square)
     ctx.restore();
     if (h.dead) {
       ctx.fillStyle = "#d8d0e0";
@@ -23046,7 +23046,7 @@ function drawHero(h, camX, camY, t) {
       ctx.save();
       ctx.translate(Math.round(sx) + 8, Math.round(sy) + 10);
       ctx.rotate(-Math.PI / 2);
-      ctx.drawImage(heroSpr(h.look || h.id, "f", 0, h.race), -14, -8);
+      ctx.drawImage(heroSpr(h.look || h.id, "f", 0, h.race), -8, -19); // (centred on its own square)
       ctx.restore();
     } else
       drawImg(heroSpr(h.look || h.id, h.face, walkFrame(h), h.race), sx, sy - 12, h.face === "s" && h.flip);
@@ -23136,7 +23136,7 @@ function drawMon(m, camX, camY, t) {
       ctx.save();
       ctx.translate(Math.round(sx) + 8, Math.round(sy) + 10);
       ctx.rotate(Math.PI / 2);
-      if (hum) ctx.drawImage(heroSpr(m.sprite, "f"), -14, -8);
+      if (hum) ctx.drawImage(heroSpr(m.sprite, "f"), -8, -19); // (centred on its own square)
       else ctx.drawImage(monSpr(m.sprite), -8, -8);
       ctx.restore();
     } else if (hum && m.giant)
