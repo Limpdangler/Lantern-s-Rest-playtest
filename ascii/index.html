@@ -2594,7 +2594,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 05 Dec 2026, 15:48 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 05 Dec 2026, 18:40 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -25149,7 +25149,26 @@ const COND_INFO = {
   grappled: ["fist", "Grappled", "Your speed is 0 until you break free."],
   giant: ["fist", "Giant's Might", "You're huge: extra damage and advantage on Strength."],
   shieldOfFaith: ["shield", "Shield of Faith", "+2 AC."],
-  sof: ["shield", "Shield of Faith", "+2 AC."]
+  sof: ["shield", "Shield of Faith", "+2 AC."],
+  asleep: ["skull", "Asleep", "Out cold: can't act until woken. Hits from next to you are critical."],
+  stunned: ["skull", "Stunned", "Loses their next turn. Attacks against them have advantage."],
+  slowed: ["web", "Slowed", "Speed cut down for a round or two."],
+  dazed: ["skull", "Dazed", "Can only move or act on their next turn, not both."],
+  pinned: ["web", "Pinned", "Can't move until the end of their next turn."],
+  inPit: ["push", "In a pit", "Stuck at the bottom of a pit: climb out (Athletics) to get moving again."],
+  outlined: ["sun", "Outlined", "Glowing with faerie fire: attacks against them have advantage and they can't hide."],
+  surprised: ["eye", "Surprised", "Caught off guard: can't act in the first round."],
+  reckless: ["rage", "Reckless", "Attacking all-out: attacks against them have advantage until their next turn."],
+  turned: ["skull", "Turned", "Fleeing from holy power for a few rounds."],
+  barkskin: ["shield", "Barkskin", "Skin as hard as bark: AC can't drop below 16."],
+  shieldSpell: ["shield", "Shield", "+5 AC until their next turn."],
+  raised: ["shield", "Shield raised", "+2 AC until their next turn."],
+  guided: ["star", "Guided", "+1d4 on their next ability check."],
+  helped: ["star", "Helped", "Advantage on their next attack."],
+  quick: ["star", "Quick off the mark", "Natural 20 on initiative: advantage on their first attack."],
+  sacred: ["sun", "Sacred Weapon", "Their weapon glows with holy light: + Charisma to attacks."],
+  symbiotic: ["paw", "Symbiotic Entity", "Spores swarm around them: extra damage on hits while the temporary HP lasts."],
+  shadowAdv: ["eye", "Shadow Step", "Stepped out of the shadows: advantage on their next attack."]
 };
 // ---------- every bonus and problem on a hero right now ----------
 // Each has a short tag (the hero's card shows the newest one) and a name and description (the character
@@ -25167,11 +25186,40 @@ const COND_TAG = {
   invisible: "INVIS",
   paralysed: "PARA",
   grappled: "GRAB",
+  asleep: "ASLEEP",
+  stunned: "STUN",
+  slowed: "SLOW",
+  dazed: "DAZED",
+  pinned: "PINNED",
+  inPit: "IN PIT",
+  outlined: "LIT UP",
+  surprised: "SURPRISED",
+  reckless: "RECKLESS",
+  turned: "TURNED",
+  barkskin: "BARK",
+  shieldSpell: "SHIELD",
+  raised: "+2 AC",
+  guided: "GUIDE",
+  helped: "HELP",
+  quick: "QUICK",
+  sacred: "SACRED",
+  symbiotic: "SPORES",
+  shadowAdv: "SHADOW",
+  baned: "OMEN",
   giant: "GIANT",
   shieldOfFaith: "+2AC",
   sof: "+2AC"
 };
 const COND_GOOD = {
+  barkskin: 1,
+  shieldSpell: 1,
+  raised: 1,
+  guided: 1,
+  helped: 1,
+  quick: 1,
+  sacred: 1,
+  symbiotic: 1,
+  shadowAdv: 1,
   blessed: 1,
   hidden: 1,
   sunder: 1,
@@ -25228,6 +25276,14 @@ function liveEffects(h) {
         COND_INFO[k][2],
         COND_GOOD[k]
       );
+  if (h.x !== undefined && G && G.ground) {
+    if (typeof fireAt === "function" && fireAt(h.x, h.y))
+      add("fire", "ON FIRE", "On fire", "Standing in flames: takes fire damage every turn until they get out.");
+    else if (gnd(h.x, h.y) === GROUND.acid)
+      add("acid", "ACID", "In acid", "Standing in acid: takes acid damage every turn until they get out.");
+    else if (gnd(h.x, h.y) === GROUND.oil)
+      add("oil", "OILY", "Soaked in oil", "Standing in spilt oil: one spark and it goes up in flames.");
+  }
   if (h.exh)
     add(
       "exh",
@@ -25255,9 +25311,11 @@ function cardEffects(h, max) {
   const list = liveEffects(h);
   const bad = list.filter(e => !e.good);
   const ne = newestEffect(h);
+  // every problem always shows; bonuses fill whatever room is left, newest first
   const out = bad.slice();
   if (ne && ne.good) out.push(ne);
-  return out.slice(0, max || 3);
+  for (const e of list) if (e.good && out.length < (max || 3) && !out.includes(e)) out.push(e);
+  return out;
 }
 // the list for the character sheet
 function effectsListHTML(h) {
@@ -34096,6 +34154,28 @@ const SK_PHASES = ["start", "middle", "end", "over"];
       sk.phase = SK_PHASES[Math.min(3, i)];
     }
     return base(sk);
+  };
+}
+// Breaking up a boulder on the way to a fight you heard takes a while: by the time you get there, the fight has
+// moved on one stage further than if you'd shoved the boulder aside. (Shoving it, or a barbarian smashing it, is quick.)
+{
+  const base = pushMenu;
+  pushMenu = async function (o, dx, dy) {
+    const boulder = o && o.type === "boulder" && !o.gone,
+      t0 = G.steps;
+    await base(o, dx, dy);
+    if (!boulder || !o.gone || G.steps - t0 < 20) return;
+    const live = (G.skirmishes || []).filter(
+      sk => sk.floor === G.floor && sk.heard && !sk.revealed && sk.state === "pending" && sk.phase !== "over"
+    );
+    if (!live.length) return;
+    for (const sk of live) {
+      if (sk.heardAt === undefined) sk.heardAt = t0;
+      // all that hammering counts as exactly one stage of the fight, no more
+      sk.heardAt += G.steps - t0 - 15;
+    }
+    await say("All the while you were hammering at the rock, the sounds of fighting carried on up ahead...", 1400, true);
+    $("tBox").hidden = true;
   };
 }
 async function skLongOver(sk) {
