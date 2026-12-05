@@ -2594,7 +2594,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 05 Dec 2026, 20:57 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 05 Dec 2026, 22:18 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -6767,7 +6767,7 @@ function dijkstra(u, maxCost, opts) {
       if (o && o !== u && !(typeof isEther === "function" && (isEther(o) || isEther(u)))) {
         if (o.side === "n") continue;
         if (o.side !== u.side && !(o.side === "h" && o.down && u.side === "h")) continue;
-        if (o.side === "m" && u.side === "m" && (o.team || "d") !== (u.team || "d")) continue;
+        if (o.side === "m" && u.side === "m" && !sameSideM(o, u)) continue;
         if (u.side === "h" && o.side === "m") continue;
       }
       if (u.side === "h" && !opts.allowTraps) {
@@ -7854,7 +7854,7 @@ function friendsOf(u) {
   return u.side === "h"
     ? heroesUp().filter(h => h !== u)
     : G.mons.filter(
-        m => m.hp > 0 && m !== u && (C ? m.inCombat : true) && (m.team || "d") === (u.team || "d")
+        m => m.hp > 0 && m !== u && (C ? m.inCombat : true) && sameSideM(m, u)
       );
 }
 
@@ -18463,6 +18463,9 @@ async function readiedThrow(h, m, k) {
   }
 }
 async function readiedStrike(m) {
+  // a readied attack waits for an enemy: someone fighting alongside you (a neutral side in a skirmish, a friendly
+  // NPC) walking past doesn't set it off, unless they've already turned on you
+  if (m.neutral || m.peace || m.duo) return false;
   for (const h of heroesUp()) {
     if (!h.readied || !canReact(h) || m.hp <= 0) continue;
     const k = readyThrowOf(h);
@@ -30032,19 +30035,36 @@ async function thaumaturgy(h, inFight) {
 
 // ================= fights the party walks into: sides (teams) in combat, skirmishes, aftermaths =================
 // ---------- teams: monsters on different teams fight each other; a "neutral" team leaves the party alone ----------
+// In a fight, which monsters are on the same side. A group placed together fights together (its leader's kind
+// decides); different kinds of creature that happen to converge on the party (kobolds and skeletons, goblins and
+// orcs, a mimic and some rats) are not allies: they fight each other as well as you.
+function clanKind(m) {
+  if (m.fac === "rival" || m.rival || m.banditPet) return "rival";
+  if (m.tr && m.tr.undead) return "undead";
+  if (m.fac && m.fac !== "none") return m.fac;
+  const s = String(m.key || m.sprite || m.name || "").toLowerCase();
+  if (/kobold/.test(s)) return "kobolds";
+  if (/goblin|hobgoblin|bugbear|^archer|^shaman|worg/.test(s)) return "goblins";
+  if (/orc/.test(s)) return "orcs";
+  if (/gnoll/.test(s)) return "gnolls";
+  return "k:" + s;
+}
+function clanOf(m) {
+  if (m.team) return "t:" + m.team;
+  // (worked out once per creature: what kind it is doesn't change)
+  if (m._clan) return m._clan;
+  let lead = m;
+  if (m.gid !== undefined && m.gid !== null)
+    lead = G.mons.find(q => q.gid === m.gid && q.leader) || G.mons.find(q => q.gid === m.gid) || m;
+  return (m._clan = clanKind(lead));
+}
+const sameSideM = (a, b) => (C ? clanOf(a) === clanOf(b) : (a.team || "d") === (b.team || "d"));
 function targetsOf(m) {
   // (hidden heroes can't be seen or targeted)
   const out = m.neutral ? [] : heroesUp().filter(h => !h.st.hidden);
   if (C || m.team)
     for (const q of G.mons)
-      if (
-        q !== m &&
-        q.hp > 0 &&
-        (!C || q.inCombat) &&
-        (q.team || "d") !== (m.team || "d") &&
-        (q.team || m.team)
-      )
-        out.push(q);
+      if (q !== m && q.hp > 0 && (!C || q.inCombat) && !sameSideM(q, m) && (C || q.team || m.team)) out.push(q);
   return out;
 }
 {
