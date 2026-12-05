@@ -2594,7 +2594,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 04 Dec 2026, 22:35 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 05 Dec 2026, 00:13 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -49583,6 +49583,28 @@ function a3TileColours() {
           }
         }
       for (const i of cut) hgt[i] = A3_STUB;
+    }
+    // a wall standing right in front of someone (the end of a wall poking out, or the edge of a doorway, which the
+    // rules above leave standing so a room's side walls stay whole) would hide them completely: cut it down too,
+    // and any rock straight behind it. Only these few squares, and only while someone's there.
+    {
+      const who = [];
+      for (const h of G.party) if (!h.dead && h.x !== undefined) who.push(h);
+      for (const m of G.mons) if (m.hp > 0 && G.vis.has(m.y * GW + m.x)) who.push(m);
+      if (G.npc && G.vis.has(G.npc.y * GW + G.npc.x)) who.push(G.npc);
+      const wallAt = (a, b) => inM(a, b) && kind[b * GW + a] === 1 && hgt[b * GW + a] > A3_STUB + 0.01;
+      for (const u of who) {
+        // straight in front, or one square further with open floor between
+        let x = u.x - fsx,
+          y = u.y - fsy;
+        if (!wallAt(x, y)) {
+          if (!inM(x, y) || kind[y * GW + x]) continue;
+          x -= fsx;
+          y -= fsy;
+          if (!wallAt(x, y)) continue;
+        }
+        for (let k = 0; k < 2 && wallAt(x, y); k++, x -= fsx, y -= fsy) hgt[y * GW + x] = A3_STUB;
+      }
     }
     const HMAX = A3_WALL + 0.01;
 
