@@ -2594,7 +2594,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 05 Dec 2026, 22:18 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 06 Dec 2026, 00:04 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -9438,6 +9438,17 @@ async function nextTurn() {
       loseTrack();
     }
     const u = C.units[C.idx];
+    // someone on your side lying at 0 HP makes a death save on their turn
+    if (u.side === "m" && u.down && !u._dead && u.inCombat) {
+      if (!u.stable) {
+        C.cur = u;
+        renderStrip();
+        busy = true;
+        await wait(250);
+        await npcDeathSave(u);
+      }
+      continue;
+    }
     if (u.side === "m" && (u.hp <= 0 || !u.inCombat)) continue;
     if (u.side === "h" && u.dead) continue;
     C.cur = u;
@@ -9984,7 +9995,8 @@ function validTarget(spec, x, y) {
     return !!(m && m.inCombat && seen(x, y) && (d <= 1 || los(u.x, u.y, x, y)));
   }
   if (spec.kind === "ally") {
-    const h = heroAt(x, y);
+    // (healing can also reach people fighting on your side)
+    const h = heroAt(x, y) || (spec.npcOK ? friendlyNpcAt(x, y) : null);
     return !!(h && !h.dead && (d <= 1 || los(u.x, u.y, x, y)));
   }
   if (spec.kind === "adjfoe") {
@@ -10018,7 +10030,12 @@ async function onTarget(x, y) {
     prompt(spec.confirm(x, y));
     return;
   }
-  const unit = spec.kind === "ally" ? heroAt(x, y) : spec.kind === "tile" ? null : monAt(x, y) || objAt(x, y);
+  const unit =
+    spec.kind === "ally"
+      ? heroAt(x, y) || (spec.npcOK ? friendlyNpcAt(x, y) : null)
+      : spec.kind === "tile"
+        ? null
+        : monAt(x, y) || objAt(x, y);
   C.area = null;
   C.sel = null;
   C.mode = "move";
@@ -10503,6 +10520,7 @@ const SPELL_RUN = {
     o = o || {};
     targetMode({
       kind: "ally",
+      npcOK: true,
       range: 1,
       label: "Cure Wounds: tap yourself or an ally right next to you.",
       onPick: async (x, y, t) => {
@@ -10529,6 +10547,7 @@ const SPELL_RUN = {
   healingword: u =>
     targetMode({
       kind: "ally",
+      npcOK: true,
       range: 12,
       label: "Healing Word: tap an ally within 12 squares.",
       onPick: async (x, y, t) => {
@@ -10694,7 +10713,7 @@ function actionButtons(u) {
   if (u.wild)
     B = B.filter(
       b =>
-        !/STABILI|SNUFF|PICK LOCK|OPEN DOOR|CLOSE DOOR|DISARM|POISON|DIP|THROW|GIVE|LIGHT|SHIELD|ARMOUR|SPELL|CAST|SHOOT|RELOAD|JAM/.test(
+        !/STABILI|POTION FOR|SNUFF|PICK LOCK|OPEN DOOR|CLOSE DOOR|DISARM|POISON|DIP|THROW|GIVE|LIGHT|SHIELD|ARMOUR|SPELL|CAST|SHOOT|RELOAD|JAM/.test(
           String(b.t).toUpperCase()
         )
     );
@@ -10834,8 +10853,33 @@ function actionButtonsBasics(u) {
         afterAction();
       }
     });
-  for (const a of G.party)
-    if (a !== u && a.down && !a.dead && !a.stable && cheb(a, u) <= 1)
+  // someone lying next to you (a hero, or someone fighting on your side): pour a healing potion down their throat
+  const downNear = G.party
+    .filter(a => a !== u && a.down && !a.dead)
+    .concat(G.mons.filter(m => m.down && !m._dead && m.inCombat))
+    .filter(a => cheb(a, u) <= 1);
+  for (const a of downNear) {
+    const pot = ["potion", "gpotion"].find(id => (G.bag[id] || 0) > 0);
+    if (!pot) break;
+    B.push({
+      t: `POTION FOR ${a.name.toUpperCase()}`,
+      icon: "heal",
+      sub: `Action · ${ITEMS[pot].name} (${G.bag[pot]} left) · gets them back up`,
+      dis: !act,
+      f: async () => {
+        busy = true;
+        C.actions--;
+        takeItem(pot);
+        const n = potionHeal(pot === "gpotion" ? "4d4+4" : "2d4+2", false, u);
+        heal(a, n);
+        await say(`The ${u.name} pours a potion down the ${a.name}'s throat. They're back up with ${a.hp} HP!`, 1000);
+        hud();
+        afterAction();
+      }
+    });
+  }
+  for (const a of downNear)
+    if (!a.stable)
       B.push({
         t: `STABILIZE ${a.name.toUpperCase()}`,
         sub: "Action · Medicine DC 10 · stops death saves",
@@ -11016,6 +11060,7 @@ function itemButtons(u) {
       f: () =>
         targetMode({
           kind: "ally",
+          npcOK: true,
           range: 1,
           label: "Tap an ally next to you.",
           onPick: async (x, y, t) => {
@@ -11561,7 +11606,8 @@ async function victoryBasics() {
       h.frenzied = false;
       await addExh(h, 1, "the frenzy wears off");
     }
-  if (G.party.some(h => h.down && !h.dead) && heroesUp().length) await tendTheDying();
+  if ((G.party.some(h => h.down && !h.dead) || G.mons.some(m => m.down && !m._dead)) && heroesUp().length)
+    await tendTheDying();
   await offerRevivify();
   const fallen = G.party.filter(h => h.dead);
   G.fallen = (G.fallen || []).concat(fallen);
@@ -14064,8 +14110,10 @@ async function groundTorchInteract(l) {
 
 // ---------- after a fight: dying heroes need stabilising (Medicine DC 10) ----------
 async function tendTheDying() {
+  // (people who fought on your side and are lying dying get the same care as your own heroes)
+  const npcs = G.mons.filter(m => m.down && !m._dead);
   if (!S.rules.deathSaves) {
-    for (const h of G.party)
+    for (const h of G.party.concat(npcs))
       if (h.down && !h.dead) {
         h.down = false;
         h.hp = 1;
@@ -14075,52 +14123,54 @@ async function tendTheDying() {
       }
     return;
   }
-  for (const h of G.party) {
-    if (!h.down || h.dead) continue;
-    // first, the chance to pour a healing potion down their throat (that brings them straight back)
-    const pot = ["potion", "gpotion"].find(id => (G.bag[id] || 0) > 0);
-    const helper = heroesUp().find(x => x !== h && !x.wild);
-    if (pot && helper && !h.stable) {
-      const c = await choose(
-        `The ${h.name} is dying! (${h.ds.s} ✓ / ${Math.min(3, h.ds.f)} ✗)`,
-        [
-          { t: `GIVE A ${ITEMS[pot].name.toUpperCase()}`, sub: `${ITEMS[pot].name}: they wake up straight away` },
-          { t: "STABILISE THEM", sub: "Medicine DC 10, and they rest a while" }
-        ]
-      );
-      $("tBox").hidden = true;
-      if (c === 0) {
-        takeItem(pot);
-        const n = roll(pot === "gpotion" ? "4d4+4" : "2d4+2").total;
-        h.down = false;
-        h.stable = false;
-        h.hp = Math.min(h.maxHp, n);
-        h.ds = { s: 0, f: 0 };
-        await say(`The ${helper.name} tips the potion between the ${h.name}'s lips. They gasp awake with ${h.hp} HP!`, 1300, true);
-        continue;
-      }
-    }
+  for (const h of G.party.concat(npcs)) {
+    if (!h.down || h.dead || h._dead) continue;
+    const npc = h.side === "m";
     let guard = 0;
+    // each round of trying, a healing potion (if you have one) is there as an option: it brings them straight back.
     // (stop as soon as they're back up: a natural 20 on a death save wakes them, and then there's nothing to roll)
-    while (h.down && !h.stable && !h.dead && guard++ < 12) {
+    while (h.down && !h.stable && !h.dead && !h._dead && guard++ < 12) {
       const medic = heroesUp()
         .filter(x => x !== h && !x.wild)
         .sort((a, b) => skillBonus(b, "medicine") - skillBonus(a, "medicine"))[0];
       if (!medic) break;
+      const pot = ["potion", "gpotion"].find(id => (G.bag[id] || 0) > 0);
+      if (pot) {
+        const c = await choose(
+          `The ${h.name} is dying! (${h.ds.s} ✓ / ${Math.min(3, h.ds.f)} ✗)`,
+          [
+            { t: `GIVE A ${ITEMS[pot].name.toUpperCase()}`, sub: `${ITEMS[pot].name} (${G.bag[pot]} left): they wake up straight away` },
+            { t: "STABILISE THEM", sub: `${medic.name}: Medicine DC 10. If it fails, the ${h.name} makes a death save` }
+          ]
+        );
+        $("tBox").hidden = true;
+        if (c === 0) {
+          takeItem(pot);
+          const n = roll(pot === "gpotion" ? "4d4+4" : "2d4+2").total;
+          h.down = false;
+          h.stable = false;
+          h.hp = Math.min(h.maxHp, n);
+          h.ds = { s: 0, f: 0 };
+          await say(`The ${medic.name} tips the potion between the ${h.name}'s lips. They gasp awake with ${h.hp} HP!`, 1300, true);
+          break;
+        }
+      }
       const c = await check(medic, "medicine", 10, { quiet: true });
       if (c.ok) {
         h.stable = true;
         await say(`The ${medic.name} stabilises the ${h.name}. (${c.txt})`, 1100, true);
       } else {
         await say(`The ${medic.name} struggles to stop the bleeding. (${c.txt})`, 900, true);
-        await deathSave(h);
+        if (npc) await npcDeathSave(h);
+        else await deathSave(h);
       }
     }
-    if (h.stable && !h.dead) {
+    if (h.stable && !h.dead && !h._dead) {
       h.down = false;
       h.hp = 1;
       h.ds = { s: 0, f: 0 };
       h.stable = false;
+      if (npc) delete h.st.prone;
       G.steps += 20;
       log(`${esc(h.name)} comes round with 1 HP after a while.`, "miss");
     }
@@ -21493,6 +21543,7 @@ Object.assign(FEAT_RUN, {
   layonhands: u =>
     targetMode({
       kind: "ally",
+      npcOK: true,
       range: 1,
       label: "Lay on Hands: tap yourself or an ally next to you.",
       onPick: async (x, y, t) => {
@@ -23334,7 +23385,10 @@ function drawCombatGround(t, camX, camY) {
         }
       }
     } else {
-      const list = s.kind === "ally" ? G.party.filter(h => !h.dead) : G.mons.filter(m => m.inCombat);
+      const list =
+        s.kind === "ally"
+          ? G.party.filter(h => !h.dead).concat(s.npcOK ? G.mons.filter(m => m.inCombat && dyingAllyOK(m)) : [])
+          : G.mons.filter(m => m.inCombat);
       for (const v of list)
         if (validTarget(s, v.x, v.y))
           ring(v.x * TS - camX, v.y * TS - camY, s.kind === "ally" ? "#8aff7a" : "#ffe060", t);
@@ -36885,6 +36939,7 @@ Object.assign(SPELL_RUN, {
     const lvl = useSlot(u, 3);
     const tg = G.party
       .filter(h => !h.dead && cheb(h, u) <= 12)
+      .concat(G.mons.filter(m => m.inCombat && dyingAllyOK(m) && !m._dead && (m.hp > 0 || m.down) && cheb(m, u) <= 12))
       .sort((a, b) => (a.down ? 0 : 1) - (b.down ? 0 : 1) || a.hp / a.maxHp - b.hp / b.maxHp)
       .slice(0, 6);
     for (const t of tg) {
@@ -36968,7 +37023,10 @@ Object.assign(SPELL_RUN, {
     busy = true;
     C.actions--;
     const lvl = useSlot(u, 5);
-    const tg = G.party.filter(h => !h.dead && cheb(h, u) <= 6).slice(0, 6);
+    const tg = G.party
+      .filter(h => !h.dead && cheb(h, u) <= 6)
+      .concat(G.mons.filter(m => m.inCombat && dyingAllyOK(m) && !m._dead && (m.hp > 0 || m.down) && cheb(m, u) <= 6))
+      .slice(0, 6);
     for (const t of tg) {
       const n = roll(`${lvl - 2}d8+${castMod(u)}`).total + (u.sub === "life" ? 2 + lvl : 0);
       heal(t, n);
@@ -47307,6 +47365,86 @@ function placeBanditGang(co, r) {
     G.mons.push(m);
   }
   return k;
+}
+
+// ================= dying allies: people fighting alongside you fall dying, not dead =================
+// Someone on your side (the neutral side of a skirmish you joined, folk who rallied to you, a rescued escort) who
+// drops to 0 HP falls unconscious and makes death saves like a hero, unless the blow was big enough to kill them
+// outright. You can heal them, or pour a potion down their throat, to bring them back.
+const dyingAllyOK = m =>
+  !!(m && m.side === "m" && !m.duo && !(m.tr && m.tr.undead) && (m.neutral || m.team === "pc" || m.team === "ally"));
+// someone on your side, in the fight, that your healing can reach (standing or down)
+const friendlyNpcAt = (x, y) =>
+  G.mons.find(m => m.x === x && m.y === y && m.inCombat && !m._dead && dyingAllyOK(m) && (m.hp > 0 || m.down)) || null;
+{
+  const base = monsterDies;
+  monsterDies = async function (m, o) {
+    if (dyingAllyOK(m) && !m.down && !m._dead && C && -m.hp < m.maxHp) {
+      m.hp = 0;
+      m.down = true;
+      m.stable = false;
+      m.ds = { s: 0, f: 0 };
+      m.st = { prone: true };
+      m.fleeing = false;
+      float(m, "DOWN", "#ff7a6a");
+      await say(`The ${m.name} drops, dying! Heal them, or get a potion into them, before they bleed out.`, 1100);
+      if (C) renderStrip();
+      hud();
+      return;
+    }
+    if (m.down) {
+      // bleeding out isn't a kill of yours
+      m.down = false;
+      m.xp = 0;
+    }
+    return base(m, o);
+  };
+}
+{
+  // hit while down: a failed death save (two for a critical, or a blow from right next to them)
+  const base = dealDamage;
+  dealDamage = async function (u, amt, type, o) {
+    if (u && u.side === "m" && u.down && !u._dead) {
+      if (amt > 0) {
+        u.ds.f += (o && (o.crit || (o.melee && o.src && cheb(o.src, u) <= 1))) ? 2 : 1;
+        u.stable = false;
+        float(u, "✗", "#ff7a6a");
+        await say(`The ${u.name} is hit while down! (${Math.min(3, u.ds.f)} ✗)`, 850);
+        if (u.ds.f >= 3) await npcBleedsOut(u);
+      }
+      return 0;
+    }
+    return base(u, amt, type, o);
+  };
+}
+async function npcBleedsOut(m) {
+  await say(`The ${m.name} has died.`, 1100);
+  await monsterDies(m, {});
+}
+async function npcDeathSave(m) {
+  const r = rnd(20);
+  await dice(m, r, null);
+  if (r === 20) {
+    m.down = false;
+    m.hp = 1;
+    m.ds = { s: 0, f: 0 };
+    await say(`The ${m.name} rolls a natural 20 and staggers back up with 1 HP!`, 1000);
+    hud();
+    if (C) renderStrip();
+    return;
+  }
+  if (r === 1) m.ds.f += 2;
+  else if (r >= 10) m.ds.s++;
+  else m.ds.f++;
+  await say(
+    `The ${m.name}'s death save: ${r}. ${r >= 10 ? "Success" : "Failure"} (${m.ds.s} ✓ / ${Math.min(3, m.ds.f)} ✗).`,
+    1000
+  );
+  if (m.ds.f >= 3) await npcBleedsOut(m);
+  else if (m.ds.s >= 3) {
+    m.stable = true;
+    await say(`The ${m.name} is stable, but still unconscious.`, 800);
+  }
 }
 
 // ================= PC layout: a detailed card for each hero, on the right =================
