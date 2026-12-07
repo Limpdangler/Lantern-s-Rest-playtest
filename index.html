@@ -2640,7 +2640,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 07 Dec 2026, 17:14 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 07 Dec 2026, 20:16 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -50120,6 +50120,78 @@ async function cambionBargain(m) {
   await say(`The ${m.name} bows mockingly and steps into a rift of fire. Its imps go with it.`, 1300);
   renderStrip();
   return true;
+}
+
+// ---------- when a guardian falls ----------
+const GUARD_SCATTER = {
+  sapphire: "With the mind flayer dead, its thralls blink, come to their senses, and stumble away into the dark.",
+  jasper: "",
+  emerald: "The pipes fall silent, and the beasts slink off into the dark.",
+  ruby: "With the cambion gone, its imps shriek and vanish in puffs of sulphur.",
+  diamond: "",
+  moonstone: "With the hag dead, her dream shades fade like mist at dawn.",
+  amethyst: "With their leader dead, the other quicklings scatter in a violet blur.",
+  onyx: "With the demon gone, its shades thin into nothing."
+};
+{
+  const base = monsterDies;
+  monsterDies = async function (m, o) {
+    // the hag's reflection: no body, no loot, it just bursts
+    if (m && m.illusion && !m._dead) {
+      m._dead = true;
+      m.hp = 0;
+      m.inCombat = false;
+      G.mons = G.mons.filter(q => q !== m);
+      fx.push({ type: "poof", x: m.x, y: m.y, t: now() });
+      renderStrip();
+      const real = G.mons.find(q => q.gid === m.gid && q.guardian && q.hp > 0);
+      await say(
+        real ? `The ${m.name} bursts like a soap bubble: only a reflection! The real one is still here.` : `The reflection bursts like a soap bubble.`,
+        1100
+      );
+      return;
+    }
+    const r = await base(m, o);
+    if (m && m.guardian) {
+      // its servants don't fight on without it
+      const rest = G.mons.filter(q => q.gid === m.gid && q !== m && q.hp > 0);
+      if (rest.length) {
+        for (const q of rest) {
+          q.hp = 0;
+          q._dead = true;
+          q.inCombat = false;
+          fx.push({ type: "poof", x: q.x, y: q.y, t: now() });
+        }
+        G.mons = G.mons.filter(q => !rest.includes(q));
+        renderStrip();
+        const txt = rest.every(q => q.illusion) ? "" : GUARD_SCATTER[m.guardian];
+        if (txt) await say(txt, 1200);
+      }
+    }
+    return r;
+  };
+}
+// a guardian never loses track of you (it's bound to its altar)
+{
+  const base = loseTrack;
+  loseTrack = function () {
+    for (const m of G.mons) if (m.gid && m.inCombat && (m.guardian || m.guardMinion || m.illusion)) m.lost = 0;
+    const r = base();
+    for (const m of G.mons) if (m.gid && (m.guardian || m.guardMinion || m.illusion)) m.lost = 0;
+    return r;
+  };
+}
+// the reward can't be held back by a guardian who isn't fighting (e.g. slipped away while ethereal)
+{
+  const base = victory;
+  victory = async function (...a) {
+    for (const m of G.mons)
+      if (m.guardian && m.st) {
+        delete m.st.ethereal;
+        delete m.st.invisible;
+      }
+    return base(...a);
+  };
 }
 
 // ================= PC layout: a detailed card for each hero, on the right =================
