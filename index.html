@@ -2510,6 +2510,52 @@ button.mklead:focus-visible {
   white-space: nowrap;
 }
 
+/* the lantern on its bearer's card (tinted by the gem set in it), in the bottom corner, clear of the name and crown */
+.pc .lantb,
+.pd .lantb {
+  position: absolute;
+  bottom: 3px;
+  right: 3px;
+  padding: 2px 3px;
+  line-height: 0;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+.pd .lantb.withcrown {
+  right: 32px;
+}
+.pc .lantb canvas,
+.pd .lantb canvas {
+  width: 14px;
+  height: 17px;
+  image-rendering: pixelated;
+  grid-row: auto;
+}
+/* the lantern's part of its bearer's character sheet */
+.lanternsh {
+  margin: 6px 0;
+  padding: 6px 8px;
+  border-left: 3px solid #ffd060;
+  background: rgba(255, 208, 96, 0.08);
+  border-radius: 4px;
+}
+.lanternsh .good {
+  color: #7dff5a;
+}
+.lanternsh .bad {
+  color: #ff9a8a;
+}
+.gemsw {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin: 0 4px 0 2px;
+  border: 1px solid;
+  border-radius: 2px;
+  vertical-align: middle;
+}
+
 </style>
 
 <div class="app" id="app">
@@ -2594,7 +2640,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 06 Dec 2026, 00:04 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 07 Dec 2026, 16:06 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -6627,7 +6673,7 @@ function lightSources() {
   for (const t of G.torches) if (!t.out) s.push({ x: t.lx, y: t.ly, r: 5 });
   for (const l of G.dropLights) s.push({ x: l.x, y: l.y, r: 3 });
   for (const k of G.fire.keys()) s.push({ x: k % G.W, y: (k / G.W) | 0, r: 2 });
-  const L = G.party.find(h => !h.dead);
+  const L = (typeof bearerOf === "function" && bearerOf()) || G.party.find(h => !h.dead); // the lantern's bearer
   const on = G.demo || G.light === undefined || (G.light && G.fuel > 0);
   if (L && on) s.push({ x: L.x, y: L.y, r: G.lightR || 4 });
   if (on)
@@ -7775,8 +7821,14 @@ function acBasics(u) {
 function acUnboosted(u) {
   if (!u || u.side !== "h") return acOf(u);
   const st = Object.assign({}, u.st);
-  for (const k of ["shieldSpell", "sof", "shieldOfFaith", "raised", "barkskin"]) delete st[k];
-  return acOf(Object.assign({}, u, { st, mageArmor: false, task: u.task === "kit" ? null : u.task }));
+  for (const k of ["shieldSpell", "sof", "shieldOfFaith", "raised", "barkskin", "gemAC"]) delete st[k];
+  const was = G && G._noGem;
+  if (G) G._noGem = true; // (without the lantern gem's stat boost)
+  try {
+    return acOf(Object.assign({}, u, { st, mageArmor: false, task: u.task === "kit" ? null : u.task }));
+  } finally {
+    if (G) G._noGem = was;
+  }
 }
 const acBoosted = u => acOf(u) > acUnboosted(u);
 const acHtml = u => (acBoosted(u) ? `<span style="color:#7dff5a">${acOf(u)}</span>` : `${acOf(u)}`);
@@ -8984,7 +9036,7 @@ async function walk(u, path, o) {
     const x = k % G.W,
       y = (k / G.W) | 0;
     if (C && !o.noOA) {
-      const dis = (C.cur === u && C.disengaged) || u.disengaged;
+      const dis = (C.cur === u && C.disengaged) || u.disengaged || (u.side === "h" && gemP(u, "amethyst")); // (the amethyst)
       if (!dis) {
         const threats = foesOf(u)
           .filter(e => {
@@ -9092,7 +9144,7 @@ async function shove(a, t, choice) {
     await breakBarrel(t, false, Math.sign(t.x - a.x), Math.sign(t.y - a.y));
     return true;
   }
-  const da = d20(!!a.st.raging, !!a.st.poisoned, a);
+  const da = d20(!!a.st.raging || (a.side === "h" && gemP(a, "jasper")), !!a.st.poisoned, a);
   const ra = da.r + skillBonus(a, "athletics");
   const tsk = skillBonus(t, "athletics") >= skillBonus(t, "acrobatics") ? "athletics" : "acrobatics";
   const rt = rnd(20) + skillBonus(t, tsk) + (t.tr && t.tr.large ? 3 : 0);
@@ -12117,7 +12169,7 @@ async function stepBasics(dx, dy, act) {
       h.y = tp.y;
     }
   }
-  const cost = (G.sneak ? 2 : 1) + (overloaded() ? 1 : 0);
+  const cost = (G.sneak && !gemAny("onyx") ? 2 : 1) + (overloaded() ? 1 : 0); // (the onyx: sneaking at full pace)
   const before = G.steps;
   G.steps += cost;
   burnFuel(cost);
@@ -12434,13 +12486,15 @@ async function doorInteract(d) {
         dis: !canBurn
       },
       {
-        t: d.iron ? "WORK THE HINGES LOOSE" : "BREAK IT DOWN",
-        sub: d.iron
+        t: d.iron && !gemAny("jasper") ? "WORK THE HINGES LOOSE" : "BREAK IT DOWN",
+        sub: d.iron && gemAny("jasper")
+          ? "The jasper's strength: batter the iron door down · always works · takes a while · VERY LOUD"
+          : d.iron
           ? d.fail.pick || d.fail.force
             ? "Always works, but takes ages: the party tires and the racket may draw wanderers"
             : "Try the other ways first"
           : "Hack it apart with weapons · always works · takes a while · VERY LOUD",
-        dis: d.iron && !(d.fail.pick || d.fail.force)
+        dis: d.iron && !(d.fail.pick || d.fail.force) && !gemAny("jasper")
       },
       { t: "LEAVE IT" }
     ].concat(
@@ -13752,7 +13806,7 @@ function areaKey(x, y) {
 // Nobody dies of it here. Level 5 brings a warning; at level 6 the hero collapses, and the party has to stop
 // for a short rest (with the usual chance of an ambush). They wake at level 5.
 const EXH_CAP = 6;
-const exhOf = u => (u && u.side === "h" ? u.exh || 0 : 0);
+const exhOf = u => (u && u.side === "h" ? (typeof gemP === "function" && gemP(u, "diamond") ? 0 : u.exh || 0) : 0); // (the diamond: no hindrance)
 async function addExh(h, n, why) {
   if (!h || h.dead) return;
   h.exh = Math.min(EXH_CAP, (h.exh || 0) + n);
@@ -22432,7 +22486,7 @@ function hud() {
           : S.rules.deathSaves
             ? `DOWN ${h.ds.s}✓${h.ds.f}✗`
             : "DOWN"
-        : `${h.thp && !h.wild ? `<span style="color:#7dff5a">${hp + h.thp}</span>` : hp}/${mx}${h.wild ? " 🐺" : ""}`;
+        : `${h.thp && !h.wild ? `<span style="color:#7dff5a">${hp + h.thp}</span>` : hp}/${h.gemHp && !h.wild ? `<span style="color:#7dff5a">${mx}</span>` : mx}${h.wild ? " 🐺" : ""}`;
     d.addEventListener("click", () => portraitTap(i));
     // the newest bonus or problem, as a small tag in the card's top-left corner (all of them are on the sheet)
     // the bottom row: AC (bright green while an effect is boosting it), then any bonuses and problems
@@ -22541,7 +22595,7 @@ function lungeOff(u, t) {
 function draw(t, dt) {
   const sp = (dt * TS) / 115;
   for (const u of G.party.concat(G.mons)) {
-    const k = (G.sneak && u.side === "h" && mode === "explore" ? 0.6 : 1) * sp;
+    const k = (G.sneak && u.side === "h" && mode === "explore" && !gemAny("onyx") ? 0.6 : 1) * sp;
     u.dx = approach(u.dx, u.x * TS, k * (Math.abs(u.dx - u.x * TS) > 48 ? 6 : 1));
     u.dy = approach(u.dy, u.y * TS, k * (Math.abs(u.dy - u.y * TS) > 48 ? 6 : 1));
   }
@@ -23749,7 +23803,10 @@ function renderMenu() {
       const w = weaponOf(h, "main"),
         a = weaponOf(h, "alt");
       const fxg = gearFx(h);
-      const abl = ABILS.map(k => `<div><b>${ABN[k]}</b>${score(h, k)}<i>${sgn(abm(h, k))}</i></div>`).join(
+      const abl = ABILS.map(
+        k =>
+          `<div><b>${ABN[k]}</b>${gemStat(h, k) ? `<span style="color:#7dff5a">${score(h, k)}</span>` : score(h, k)}<i>${sgn(abm(h, k))}</i></div>`
+      ).join(
         ""
       );
       const sk = h.info.skills.map(s => `${SKN[s]} ${sgn(skillBonus(h, s))}`).join(", ");
@@ -23761,8 +23818,8 @@ function renderMenu() {
         : "";
       d.insertAdjacentHTML(
         "beforeend",
-        `<div class="sh-h"><b>${h.nick ? esc(h.nick) + ", " : ""}${esc(RACES[h.race || "human"].name)} ${esc(h.name)}${subOf(h) ? " · " + esc(subOf(h).name) : ""}</b>${h.trait ? `<br><span class="sm">${TRAITS[h.trait].name} (likes ${TRAITS[h.trait].likes}; dislikes ${TRAITS[h.trait].dislikes}) · mood: ${(h.appr || 0) >= 5 ? "Loyal (+1 to hit and saves)" : (h.appr || 0) <= -5 ? "Unhappy (might leave!)" : (h.appr || 0) > 0 ? "Content" : (h.appr || 0) < 0 ? "Grumbling" : "Neutral"}</span>` : h.isYou ? '<br><span class="sm">That\'s you.</span>' : ""} Lv ${G.level}${h.exh ? ` <span class="tag">EXHAUSTION ${h.exh}</span>` : ""}${idx === 0 ? ' <span class="tag">LEADER</span>' : ""}<br><span class="sm">HP ${h.hp + (h.thp || 0)}/${h.maxHp}${h.thp ? ` (${h.thp} temporary)` : ""} · AC ${acOf(h)} · Speed ${speedOf(h)} · Hit Dice ${h.hdLeft}/${h.hdMax} (d${h.def.hd}) · Prof +${prof()}</span></div>
-        ${focus === null ? effectsListHTML(h) : ""}<div class="abl">${abl}</div>
+        `<div class="sh-h"><b>${h.nick ? esc(h.nick) + ", " : ""}${esc(RACES[h.race || "human"].name)} ${esc(h.name)}${subOf(h) ? " · " + esc(subOf(h).name) : ""}</b>${h.trait ? `<br><span class="sm">${TRAITS[h.trait].name} (likes ${TRAITS[h.trait].likes}; dislikes ${TRAITS[h.trait].dislikes}) · mood: ${(h.appr || 0) >= 5 ? "Loyal (+1 to hit and saves)" : (h.appr || 0) <= -5 ? "Unhappy (might leave!)" : (h.appr || 0) > 0 ? "Content" : (h.appr || 0) < 0 ? "Grumbling" : "Neutral"}</span>` : h.isYou ? '<br><span class="sm">That\'s you.</span>' : ""} Lv ${G.level}${h.exh ? ` <span class="tag">EXHAUSTION ${h.exh}</span>` : ""}${idx === 0 ? ' <span class="tag">LEADER</span>' : ""}<br><span class="sm">HP ${h.hp + (h.thp || 0)}/${h.gemHp ? `<span style="color:#7dff5a">${h.maxHp}</span>` : h.maxHp}${h.thp ? ` (${h.thp} temporary)` : ""} · AC ${acOf(h)} · Speed ${speedOf(h)} · Hit Dice ${h.hdLeft}/${h.hdMax} (d${h.def.hd}) · Prof +${prof()}</span></div>
+        ${focus === null ? lanternSheetHTML(h) + effectsListHTML(h) : ""}<div class="abl">${abl}</div>
         <p class="sm"><b>${esc(w.name)}</b> ${sgn(atkBonus(h, w))} to hit, ${esc(w.dice)}${dmgBonus(h, w) ? sgn(dmgBonus(h, w)) : ""} ${w.type}${w.melee ? "" : ", range " + w.range}${a.save ? "" : ` · <b>${esc(a.name)}</b> ${sgn(atkBonus(h, a))}, ${esc(a.dice)}${dmgBonus(h, a) ? sgn(dmgBonus(h, a)) : ""}`}<br>
         Saves: ${h.info.saves.map(s => ABN[s] + " " + sgn(saveBonus(h, s))).join(", ")} · Passive Perception ${passive(h, "perception")}<br>Skills: ${sk}<br>${res}${res && slots ? "<br>" : ""}${slots}</p>`
       );
@@ -25991,7 +26048,7 @@ function heroCardTop(el, i) {
   );
   el.appendChild(nav);
   // every live bonus and problem, then buttons for the ones you can act on (end Wild Shape, drop a spell...)
-  el.insertAdjacentHTML("beforeend", effectsListHTML(h));
+  el.insertAdjacentHTML("beforeend", (typeof lanternSheetHTML === "function" ? lanternSheetHTML(h) : "") + effectsListHTML(h));
   const fx = effectsOf(h).filter(e => e.f);
   if (fx.length) {
     const row = document.createElement("div");
@@ -31007,8 +31064,12 @@ async function chestInteract(o) {
         : `Thieves' Tools DC ${o.trap.dc} · ${oddsTag(th, "thieves", o.trap.dc)}${toolNote(th)}`,
       dis: !!o.trapFail
     });
-  if (!o.armoured) {
-    opts.push({ t: "SMASH IT OPEN", k: "smash", sub: "Very loud · anything fragile inside may break" });
+  if (!o.armoured || gemAny("jasper")) {
+    opts.push({
+      t: "SMASH IT OPEN",
+      k: "smash",
+      sub: `${o.armoured ? "The jasper's strength breaks even iron bands · " : ""}Very loud · anything fragile inside may break`
+    });
     opts.push({
       t: "BURN IT",
       k: "burn",
@@ -47445,6 +47506,1610 @@ async function npcDeathSave(m) {
     m.stable = true;
     await say(`The ${m.name} is stable, but still unconscious.`, 800);
   }
+}
+
+// ================= the lantern: who carries it, the gem set in it, and the power inside =================
+// The lantern has a setting for one gem. A gem gives a stat boost and a passive effect, which only work while
+// its bearer leads the party and the lantern is lit, and an active power: a bonus action, once per long rest,
+// lantern lit. With no gem, the active is a wild surge (random); with one, you can still let it out raw instead.
+// Gems are swapped, and the lantern handed to someone else, at a short or long rest. Gems weigh nothing and sell
+// for their full value. Each floor but the last has an altar whose guardian guards one.
+const GEMS = {
+  moonstone: {
+    name: "Moonstone",
+    col: "#f2f1ea",
+    rim: "#9aa2b4",
+    shine: "#ffffff",
+    shape: "round",
+    stat: { wis: 2 },
+    price: 250,
+    pTxt:
+      "In the lantern's light, hidden things show themselves: secret doors and hidden rooms, traps, trapped chests, mimics and lurkers. Advantage on telling good mushrooms from bad.",
+    aName: "Sleep",
+    aTxt: "A 5×5 area: creatures worth 5d8 HP (2d8 more for each floor after the first) fall asleep, weakest first. Undead and elves don't sleep; a hit wakes them."
+  },
+  diamond: {
+    name: "Diamond",
+    col: "#d2d6dc",
+    rim: "#7c8490",
+    shine: "#ffffff",
+    shape: "diamond",
+    stat: { con: 2 },
+    price: 500,
+    pTxt: "Exhaustion doesn't hinder the bearer at all.",
+    aName: "Diamond Skin",
+    aTxt: "The bearer's AC becomes 20 (or goes up by 2 if it's already 20 or more) for 10 rounds, or until the fight ends."
+  },
+  ruby: {
+    name: "Ruby",
+    col: "#e0283c",
+    rim: "#6a0c18",
+    shine: "#ffa0aa",
+    shape: "oval",
+    stat: { cha: 2 },
+    hp: 5,
+    price: 450,
+    pTxt: "+5 max HP. Advantage on Persuasion, Intimidation and Deception.",
+    aName: "Heartfire",
+    aTxt: "Heal 25 HP: the bearer, or anyone standing in the lantern's light."
+  },
+  sapphire: {
+    name: "Sapphire",
+    col: "#22379a",
+    rim: "#0a1248",
+    shine: "#8ea2ff",
+    shape: "oval",
+    stat: { int: 2 },
+    price: 300,
+    pTxt:
+      "Listening at doors, praying at altars and shrines, studying murals and reading runes always succeed. The bearer understands every language. Unknown potions, scrolls and magic items are identified.",
+    aName: "Read the Foe",
+    aTxt: "Pick an enemy: for 3 rounds the whole party has advantage against it, and you learn its strengths and weaknesses."
+  },
+  emerald: {
+    name: "Emerald",
+    col: "#2ec060",
+    rim: "#0c5426",
+    shine: "#b0ffc8",
+    shape: "oval",
+    price: 350,
+    pTxt:
+      "Animals won't attack unless you hurt them first. Animals that serve someone else roll to see whether they stay out of it or obey their master.",
+    aName: "Second Life",
+    aTxt: "Bring a fallen hero back to life, with half their HP. Only once: after that the emerald glows faintly and keeps only its passive."
+  },
+  emeraldDim: {
+    name: "Faint Emerald",
+    col: "#5a9a70",
+    rim: "#0c5426",
+    shine: "#9ad8b0",
+    shape: "oval",
+    price: 175,
+    pTxt:
+      "Animals won't attack unless you hurt them first. Animals that serve someone else roll to see whether they stay out of it or obey their master.",
+    aName: null,
+    aTxt: "Spent: its power to bring back the dead is used up. Only its passive works now."
+  },
+  amethyst: {
+    name: "Amethyst",
+    col: "#9a4ad8",
+    rim: "#3e1270",
+    shine: "#e4b8ff",
+    shape: "oval",
+    price: 350,
+    pTxt: "Double movement in combat. Moving away from enemies never provokes opportunity attacks.",
+    aName: "Fate's Favour",
+    aTxt: "The bearer's next d20 roll (an attack, a check or a save) is a natural 20."
+  },
+  onyx: {
+    name: "Onyx",
+    col: "#1e1e26",
+    rim: "#000000",
+    shine: "#7a7a88",
+    shape: "oval",
+    stat: { dex: 2 },
+    price: 200,
+    pTxt:
+      "Sneaking doesn't slow the party down, the bearer has advantage on Stealth, and the lit lantern doesn't give you away. Floor traps don't go off under the party's feet.",
+    aName: "Vanish",
+    aTxt: "The bearer turns invisible: attacks against them have disadvantage and their next attack has advantage. Attacking ends it."
+  },
+  jasper: {
+    name: "Jasper",
+    col: "#e87a20",
+    rim: "#6a3006",
+    shine: "#ffc488",
+    shape: "oval",
+    stat: { str: 2 },
+    price: 250,
+    pTxt:
+      "Advantage on Strength checks: forcing doors, heaving boulders aside, shoving. Can break down iron doors and smash open armoured chests.",
+    aName: "Mountain's Weight",
+    aTxt: "For the rest of the fight, each hit can knock the enemy prone or shove it away (it makes a Strength save; big creatures and bosses can't be shoved)."
+  }
+};
+const GEM_IDS = Object.keys(GEMS);
+const GEM_FINDS = ["moonstone", "diamond", "ruby", "sapphire", "emerald", "amethyst", "onyx", "jasper"];
+const gemBase = k => (k === "emeraldDim" ? "emerald" : k);
+const STAT_NAME = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" };
+function gemStatText(k) {
+  const g = GEMS[k];
+  const bits = Object.entries(g.stat || {}).map(([a, n]) => `+${n} ${STAT_NAME[a]}`);
+  if (g.hp) bits.push(`+${g.hp} max HP`);
+  return bits.join(", ");
+}
+function gemDesc(k) {
+  const g = GEMS[k];
+  const st = gemStatText(k);
+  return (
+    `A gem for the lantern's setting.${st ? ` ${st}.` : ""} Passive (while its bearer leads the party and the lantern is lit): ${g.pTxt} ` +
+    (g.aName
+      ? `Active (bonus action, once per long rest, lantern lit): ${g.aName}. ${g.aTxt}`
+      : `Active: ${g.aTxt}`) +
+    ` Swap gems at a short or long rest. Weighs nothing; sells for its full value (${g.price} gold).`
+  );
+}
+for (const k of GEM_IDS) {
+  ITEMS[k] = { name: GEMS[k].name, kind: "gem", price: GEMS[k].price, floor: 99, w: 0, wt: 0, desc: gemDesc(k) };
+  SELL_FIXED[k] = GEMS[k].price;
+}
+
+// ---------- who carries the lantern, and is it working ----------
+function lanternLit() {
+  if (!G) return false;
+  if (G.demo || G.light === undefined) return true;
+  return !!(G.light && G.fuel > 0 && (G.lightR || 4) >= 4); // a torch (when the oil's gone) isn't the lantern
+}
+function bearerOf() {
+  if (!G || !G.party) return null;
+  return G.party.find(h => h.lantern && !h.dead) || G.party.find(h => !h.dead && h.id !== "beast") || null;
+}
+function passiveOn(h) {
+  return !!(
+    G &&
+    G.gem &&
+    GEMS[G.gem] &&
+    h &&
+    h.side === "h" &&
+    !h.dead &&
+    !h.down &&
+    !h.wild &&
+    h === bearerOf() &&
+    h === G.party[0] &&
+    lanternLit()
+  );
+}
+const gemP = (h, k) => passiveOn(h) && gemBase(G.gem) === k;
+const gemAny = k => !!G && gemP(bearerOf(), k);
+const gemStat = (h, a) => (passiveOn(h) && GEMS[G.gem].stat && GEMS[G.gem].stat[a]) || 0;
+// why the set gem isn't working right now (or "" if it is)
+function gemWhyOff(h) {
+  if (!G.gem) return "";
+  if (passiveOn(h)) return "";
+  if (!lanternLit()) return "the lantern isn't lit";
+  if (h !== G.party[0]) return "its bearer has to lead the party";
+  if (h.down) return "its bearer is down";
+  if (h.wild) return "its bearer is in animal form";
+  return "not working";
+}
+
+// ---------- stat boosts (the sheet shows them in green) ----------
+{
+  const base = score;
+  score = function (h, a) {
+    let s = base(h, a);
+    if (G && !G._noGem && h && h.side === "h") {
+      const n = gemStat(h, a);
+      if (n) s = Math.min(30, s + n);
+    }
+    return s;
+  };
+}
+// extra max HP: the ruby's +5, and the diamond's +2 Constitution (worth HP every level)
+function gemHpOf(h) {
+  if (!passiveOn(h)) return 0;
+  const k = gemBase(G.gem);
+  let n = GEMS[G.gem].hp || 0;
+  if (k === "diamond") {
+    const was = G._noGem;
+    G._noGem = true;
+    const c = score(h, "con");
+    G._noGem = was;
+    n += (amod(c + 2) - amod(c)) * G.level;
+  }
+  return n;
+}
+function gemSyncHero(h) {
+  if (h.dead) return;
+  const g = gemHpOf(h);
+  const d = g - (h.gemHp || 0);
+  if (!d) return;
+  h.maxHp += d;
+  h.hp = h.down ? Math.min(h.hp, h.maxHp) : Math.max(1, Math.min(h.maxHp, h.hp + d));
+  h.gemHp = g;
+}
+{
+  // levelling up works out max HP from scratch: do it without the gem, then put the gem's share back
+  const base = applyLevel;
+  applyLevel = function (h, init) {
+    if (h && h.gemHp) {
+      h.maxHp -= h.gemHp;
+      if (!h.down && !h.dead) h.hp = Math.max(1, h.hp - h.gemHp);
+      h.hp = Math.min(h.hp, h.maxHp);
+      h.gemHp = 0;
+    }
+    const was = G && G._noGem;
+    if (G) G._noGem = true;
+    try {
+      base(h, init);
+    } finally {
+      if (G) G._noGem = was;
+    }
+    if (G && G.party && G.party.includes(h)) gemSyncHero(h);
+  };
+}
+
+// ---------- keeping everything in step (called whenever the screen updates) ----------
+const ANIMAL_KEYS = new Set(["rat", "wolf", "spider", "bat", "bear", "duobear", "boar", "snake"]);
+function isAnimal(m) {
+  return !!(
+    m &&
+    m.side === "m" &&
+    !m.duo &&
+    !m.team &&
+    !(m.tr && m.tr.undead) &&
+    (m.fac === "beasts" || m.banditPet || ANIMAL_KEYS.has(m.sprite) || ANIMAL_KEYS.has(m.key))
+  );
+}
+function emeraldTick() {
+  const on = gemAny("emerald");
+  for (const m of G.mons) {
+    if (m.gemCalm) {
+      if (!on || m.angered || m.hp <= 0) {
+        m.gemCalm = false;
+        if (!m.wasPeace) m.peace = false;
+      }
+      continue;
+    }
+    if (!on || m.angered || m.hp <= 0 || !isAnimal(m)) continue;
+    // an animal that serves someone (a druid's beasts, a goblin's wolves) rolls once: stay out of it, or obey?
+    const serves = !!(m.banditPet || G.mons.some(q => q !== m && q.hp > 0 && q.gid === m.gid && !isAnimal(q)));
+    if (serves) {
+      if (m.emeraldObeys === undefined) m.emeraldObeys = saveRoll(m, "wis", 12).ok;
+      if (m.emeraldObeys) continue;
+    }
+    m.wasPeace = !!m.peace;
+    m.gemCalm = true;
+    m.peace = true;
+    if (m.state === "hunt" || m.state === "combat") m.state = "idle";
+    if (C && m.inCombat) {
+      m.inCombat = false;
+      float(m, "CALMED", "#a8ffc4");
+      log(`The emerald's glow calms the ${esc(m.name)}: it backs away from the fight.`, "magic");
+    }
+  }
+}
+function sapphireTick() {
+  if (!gemAny("sapphire") || !G.known) return;
+  const ids = Object.keys(G.bag).filter(id => G.bag[id] > 0);
+  for (const h of G.party) for (const id of h.gear || []) ids.push(id);
+  const told = [];
+  for (const id of ids)
+    if (ITEMS[id] && ITEMS[id].unk && !G.known.has(id)) {
+      G.known.add(id);
+      told.push(ITEMS[id].name);
+    }
+  if (told.length) {
+    toast(`In the sapphire's light, you know them for what they are: ${told.join(", ")}.`);
+    log(`The sapphire identifies: ${told.map(esc).join(", ")}.`, "magic");
+  }
+}
+let gemSyncing = false;
+function gemSync() {
+  if (!G || !G.party || G.demo || gemSyncing) return;
+  gemSyncing = true;
+  try {
+    // the bearer is always someone who's still alive
+    if (!G.party.some(h => h.lantern && !h.dead)) {
+      for (const h of G.party) delete h.lantern;
+      const b = bearerOf();
+      if (b) b.lantern = true;
+    }
+    for (const h of G.party) gemSyncHero(h);
+    emeraldTick();
+    sapphireTick();
+  } catch (e) {
+    console.warn(e);
+  } finally {
+    gemSyncing = false;
+  }
+}
+{
+  const base = hud;
+  hud = function (...a) {
+    gemSync();
+    const r = base(...a);
+    try {
+      lanternBadges();
+    } catch (e) {}
+    return r;
+  };
+}
+
+// ---------- checks: social, strength, stealth; the sapphire's sure reading; the moonstone's mushrooms ----------
+{
+  const base = check;
+  check = async function (u, sk, dc, o) {
+    o = Object.assign({}, o || {});
+    if (G && u && u.side === "h") {
+      if ((sk === "persuasion" || sk === "intimidation" || sk === "deception") && gemP(u, "ruby")) o.adv = true;
+      if (sk === "athletics" && gemP(u, "jasper")) o.adv = true;
+      if (sk === "stealth") {
+        if (gemP(u, "onyx")) o.adv = true;
+        else if (G.light !== undefined && lanternLit() && !gemAny("onyx")) o.dis = true; // the lit lantern gives you away
+      }
+      if (G._gemCtx === "forage" && gemAny("moonstone")) o.adv = true;
+    }
+    const r = await base(u, sk, dc, o);
+    if (r && !r.ok && G && G._gemCtx === "lore" && u && u.side === "h" && gemAny("sapphire"))
+      return Object.assign({}, r, {
+        ok: true,
+        total: Math.max(r.total, dc),
+        txt: `${r.txt} · the sapphire makes it plain`
+      });
+    return r;
+  };
+}
+// which checks count as "lore" (the sapphire) or "forage" (the moonstone)
+const GEM_LORE = new Set(["runes", "fresco", "shrine", "altar", "gemaltar"]);
+function gemCtxOf(o) {
+  if (!o) return null;
+  if (GEM_LORE.has(o.type)) return "lore";
+  if (o.type === "fungus" || o.type === "planter") return "forage";
+  return null;
+}
+{
+  const base = interact;
+  interact = async function (o, ...a) {
+    const prev = G ? G._gemCtx : null;
+    const k = gemCtxOf(o);
+    if (G && k) G._gemCtx = k;
+    try {
+      return await base(o, ...a);
+    } finally {
+      if (G) G._gemCtx = prev;
+    }
+  };
+}
+{
+  const base = decoInteract;
+  decoInteract = async function (o, ...a) {
+    const prev = G ? G._gemCtx : null;
+    const k = gemCtxOf(o);
+    if (G && k) G._gemCtx = k;
+    try {
+      return await base(o, ...a);
+    } finally {
+      if (G) G._gemCtx = prev;
+    }
+  };
+}
+{
+  const base = listenAtDoor;
+  listenAtDoor = async function (d) {
+    const prev = G._gemCtx;
+    G._gemCtx = "lore";
+    try {
+      return await base(d);
+    } finally {
+      G._gemCtx = prev;
+    }
+  };
+}
+{
+  // the sapphire: every language
+  const base = langsOf;
+  langsOf = function (h) {
+    if (gemP(h, "sapphire"))
+      return [
+        "Common",
+        "Goblin",
+        "Draconic",
+        "Orc",
+        "Giant",
+        "Dwarvish",
+        "Elvish",
+        "Infernal",
+        "Halfling",
+        "Celestial",
+        "Druidic",
+        "Thieves' Cant",
+        "Undercommon",
+        "Abyssal",
+        "Sylvan"
+      ];
+    return base(h);
+  };
+}
+{
+  // the amethyst's next roll
+  const base = d20;
+  d20 = function (adv, dis, u) {
+    if (u && u.gemNat20) {
+      delete u.gemNat20;
+      float(u, "FATE: 20", "#e4b8ff");
+      log(`Fate's Favour: the ${esc(u.name)} rolls a natural 20.`, "magic");
+      return { r: 20, pair: null };
+    }
+    return base(adv, dis, u);
+  };
+}
+{
+  // the diamond's skin
+  const base = acOf;
+  acOf = function (u) {
+    let ac = base(u);
+    if (u && u.st && u.st.gemAC && C && u.st.gemAC >= C.round) ac = ac >= 20 ? ac + 2 : 20;
+    return ac;
+  };
+}
+{
+  // the amethyst: double movement in a fight
+  const base = speedOf;
+  speedOf = function (u) {
+    const s = base(u);
+    return C && u && u.side === "h" && gemP(u, "amethyst") ? s * 2 : s;
+  };
+}
+
+// ---------- sneaking: the lit lantern gives you away, and sneaking in a fight is slow ----------
+rollSneak = function () {
+  const L = G.party[0];
+  G.sneakArea = areaKey(L.x, L.y);
+  const bits = [];
+  const shown = G.light !== undefined && lanternLit() && !gemAny("onyx");
+  for (const h of heroesUp()) {
+    const adv =
+        !!gearFx(h).stealth || h.sub === "gloom" || (h.id === "rogue" && !litAt(h.x, h.y)) || gemP(h, "onyx"),
+      dis = !!(h.info.stealthDis && !h.wild && !h.armourOff) || shown;
+    const d = d20(adv && !dis, dis && !adv, h);
+    h.sneak = d.r + skillBonus(h, "stealth") - 2 * exhOf(h);
+    bits.push(`${h.name} ${h.sneak}`);
+  }
+  log(
+    `Sneaking${shown ? " (with the lantern lit: disadvantage)" : ""}. Stealth rolls: ${bits.map(esc).join(", ")}.`,
+    "miss"
+  );
+};
+{
+  const base = heroTurnBasics;
+  heroTurnBasics = function (u) {
+    base(u);
+    if (C && u && u.st && u.st.hidden && !gemP(u, "onyx") && C.moveLeft > 1) {
+      C.moveLeft = Math.ceil(C.moveLeft / 2);
+      refreshReach();
+      buildPanel();
+      log(`${esc(u.name)} is sneaking: half movement while hidden.`, "miss");
+    }
+  };
+}
+{
+  const base = tryHide;
+  tryHide = async function (u) {
+    const was = !!(u && u.st.hidden);
+    await base(u);
+    if (C && u && !was && u.st.hidden && !gemP(u, "onyx") && C.cur === u && C.moveLeft > 1) {
+      C.moveLeft = Math.ceil(C.moveLeft / 2);
+      refreshReach();
+    }
+  };
+}
+
+// ---------- the moonstone: hidden things show themselves in the light ----------
+{
+  const base = passiveDetect;
+  passiveDetect = function () {
+    base();
+    try {
+      gemSync();
+      if (!gemAny("moonstone")) return;
+      const h = bearerOf();
+      const R = (G.lightR || 4) + 1;
+      const inLight = o => cheb(h, o) <= R && los(h.x, h.y, o.x, o.y);
+      for (const t of G.traps)
+        if (!t.found && !t.done && inLight(t)) {
+          t.found = true;
+          toast(`The moonstone's light picks out ${aN(TRAPS[t.type].name)}.`);
+          log(`The moonstone reveals ${aN(TRAPS[t.type].name)}.`, "gold");
+        }
+      if (G.secret && !G.secret.found && cheb(h, G.secret) <= R) {
+        revealSecret();
+        toast("In the moonstone's light, a hidden door shows in the rock!");
+        log("The moonstone reveals a secret door!", "gold");
+      }
+      for (const o of G.objs) {
+        if (o.type !== "chest" || o.opened || !inLight(o)) continue;
+        if (o.mimic && !o.suspicious) {
+          o.suspicious = true;
+          toast("In the moonstone's light, that chest has teeth. A mimic!");
+        }
+        if (o.trap && !o.trapFound) {
+          o.trapFound = true;
+          toast("The moonstone's light shows a trap on that chest.");
+        }
+      }
+      for (const m of G.mons)
+        if (isHiddenMon(m) && m.hp > 0 && inLight(m)) {
+          m.spotted = true;
+          toast(`The moonstone's light shows ${aN(m.name)} lurking!`);
+        }
+    } catch (e) {
+      console.warn(e);
+    }
+  };
+}
+
+// ---------- the onyx: light feet over floor traps ----------
+{
+  const base = triggerTrap;
+  triggerTrap = async function (t, u) {
+    if (u && u.side === "h" && gemAny("onyx") && !t.chest) {
+      if (!t.found) {
+        t.found = true;
+        toast(`The party steps lightly: ${aN(TRAPS[t.type] ? TRAPS[t.type].name : "trap")} doesn't go off.`);
+      }
+      return false;
+    }
+    return base(t, u);
+  };
+}
+
+// ---------- the emerald: hurting an animal ends its calm ----------
+{
+  const base = dealDamage;
+  dealDamage = async function (u, amt, type, o) {
+    if (u && u.side === "m" && amt > 0 && o && o.src && o.src.side === "h" && (u.gemCalm || isAnimal(u))) {
+      u.angered = true;
+      if (u.gemCalm) {
+        u.gemCalm = false;
+        u.peace = false;
+        if (C && !u.inCombat && u.hp > 0) {
+          u.inCombat = true;
+          u.state = "combat";
+          if (!C.units.includes(u)) {
+            u.init = rnd(20) + abm(u, "dex");
+            C.units.push(u);
+          }
+          renderStrip();
+        }
+      }
+    }
+    return base(u, amt, type, o);
+  };
+}
+
+// ---------- powers in a fight: read foe, jasper's weight ----------
+effect("readFoe", "Read the Foe (the sapphire)", {
+  attackMods: c => {
+    if (c.a && c.a.side === "h" && c.t && c.t.st && c.t.st.readFoe && C && c.t.st.readFoe >= C.round)
+      c.adv.push("foe read (sapphire)");
+  }
+});
+effect("jasperWeight", "Mountain's Weight (the jasper)", {
+  afterAttack: async c => {
+    if (!c.hit || !C || !c.a || c.a.side !== "h" || !c.a.st.jasper || !c.t || c.t.side !== "m" || c.t.hp <= 0) return;
+    const a = c.a,
+      t = c.t;
+    const dc = 8 + prof() + abm(a, "str");
+    const big = !!(t.boss || t.giant || t.guardianBig || (t.tr && (t.tr.large || t.tr.huge)));
+    const prevBusy = busy;
+    busy = true;
+    const ch = await choose(`The jasper's weight is behind that blow. What happens to the ${t.name}?`, [
+      { t: "KNOCK IT PRONE", sub: `Strength save DC ${dc}` },
+      {
+        t: "SHOVE IT AWAY",
+        sub: big ? "Too big to shove" : `Strength save DC ${dc} · it goes back a square`,
+        dis: big
+      },
+      { t: "NEITHER" }
+    ]);
+    $("tBox").hidden = true;
+    busy = prevBusy;
+    if (ch !== 0 && ch !== 1) return;
+    const s = saveRoll(t, "str", dc);
+    if (s.ok) {
+      await say(`The ${t.name} keeps its feet. (${s.txt})`, 800);
+      return;
+    }
+    if (ch === 0) {
+      t.st.prone = true;
+      float(t, "PRONE", "#ffc488");
+      await say(`The ${t.name} is knocked flat! (${s.txt})`, 800);
+      return;
+    }
+    const nx = t.x + Math.sign(t.x - a.x),
+      ny = t.y + Math.sign(t.y - a.y);
+    if (!isWall(nx, ny) && !unitAt(nx, ny) && !(objAt(nx, ny) && BLOCKERS[objAt(nx, ny).type])) {
+      t.x = nx;
+      t.y = ny;
+      float(t, "SHOVED", "#ffc488");
+      await say(`The ${t.name} is sent staggering back! (${s.txt})`, 800);
+    } else {
+      t.st.prone = true;
+      float(t, "PRONE", "#ffc488");
+      await say(`The ${t.name} slams into something behind it and goes down! (${s.txt})`, 800);
+    }
+    refreshReach();
+  }
+});
+
+// ---------- opening the lantern ----------
+function spendLantern() {
+  G.gemUsed = true;
+  if (C) C.bonus = false;
+  burnFuel(40); // the flame flares, and drinks a little oil
+}
+function relightLantern() {
+  if (G.fuel <= 0 || (G.lightR || 4) < 4) {
+    if (!G.bag.oil) return false;
+    takeItem("oil");
+    G.fuel = FUEL_MAX;
+  }
+  G.lightR = 4;
+  G.light = true;
+  computeLight();
+  fov();
+  hud();
+  return true;
+}
+function lanternButtons(u) {
+  const B = [];
+  if (!C || !u || u.side !== "h" || u !== bearerOf() || u.wild || u.down) return B;
+  if (!lanternLit()) {
+    const can = (G.fuel > 0 && (G.lightR || 4) >= 4) || (G.bag.oil || 0) > 0;
+    B.push({
+      t: "LIGHT THE LANTERN",
+      sub: can
+        ? `Item interaction (free, once a turn)${G.fuel <= 0 || (G.lightR || 4) < 4 ? " · uses an oil flask" : ""} · its gem works again`
+        : "No lantern oil left",
+      dis: !can || C.objUsed,
+      f: async () => {
+        busy = true;
+        C.objUsed = true;
+        relightLantern();
+        await say(`The ${u.name} lights the lantern.`, 700);
+        afterAction();
+      }
+    });
+    return B;
+  }
+  const g = G.gem && GEMS[G.gem];
+  B.push({
+    t: "OPEN THE LANTERN",
+    sub: G.gemUsed
+      ? "Used: it recharges on a long rest"
+      : `Bonus action · ${g && g.aName ? `${g.name}: ${g.aName} (or let it out raw)` : "a wild surge: anything could happen"}`,
+    dis: !!G.gemUsed || !C.bonus,
+    f: () => openLantern(u)
+  });
+  return B;
+}
+{
+  const base = actionButtonsBasics;
+  actionButtonsBasics = function (u) {
+    const B = base(u);
+    try {
+      for (const b of lanternButtons(u)) B.push(b);
+    } catch (e) {
+      console.warn(e);
+    }
+    return B;
+  };
+}
+async function openLantern(u) {
+  const g = G.gem && GEMS[G.gem];
+  let raw = !g || !g.aName;
+  busy = true;
+  if (!raw) {
+    const c = await choose("Open the lantern?", [
+      { t: g.aName.toUpperCase(), sub: `${g.name}: ${g.aTxt}` },
+      { t: "LET IT OUT RAW", sub: "A wild surge instead: most results help, some are strange, a few backfire" },
+      { t: "CANCEL" }
+    ]);
+    $("tBox").hidden = true;
+    if (c !== 0 && c !== 1) {
+      afterAction();
+      return;
+    }
+    raw = c === 1;
+  }
+  if (raw) {
+    spendLantern();
+    await wildSurge(u);
+    hud();
+    afterAction();
+    return;
+  }
+  await gemActive(u, gemBase(G.gem));
+}
+// the gem's own power (in a fight)
+async function gemActive(u, k) {
+  if (k === "moonstone")
+    return targetMode({
+      kind: "tile",
+      range: 18,
+      area: 2,
+      label: "Sleep: tap a square to aim (5×5).",
+      preview: (x, y) => {
+        const l = unitsIn(x, y, 2, false).filter(m => m.inCombat && m.side === "m");
+        return `The moonstone's sleep here could reach ${l.length} enem${l.length === 1 ? "y" : "ies"} (${5 + 2 * (G.floor - 1)}d8 HP worth, weakest first). Tap again.`;
+      },
+      onPick: async (x, y) => {
+        spendLantern();
+        await moonSleep(x, y);
+      }
+    });
+  if (k === "diamond") {
+    spendLantern();
+    u.st.gemAC = C.round + 9;
+    fx.push({ type: "ring", u, col: "#ffffff", t: now() });
+    float(u, "DIAMOND SKIN", "#ffffff");
+    await say(`The ${u.name}'s skin shines hard as diamond. AC ${acOf(u)} for 10 rounds.`, 1000);
+    hud();
+    afterAction();
+    return;
+  }
+  if (k === "ruby")
+    return targetMode({
+      kind: "ally",
+      npcOK: true,
+      range: G.lightR || 4,
+      label: "Heartfire: tap yourself or someone in the lantern's light.",
+      onPick: async (x, y, t) => {
+        if (t !== u && !litAt(t.x, t.y)) {
+          await say(`The ${t.name} isn't in the lantern's light.`, 800);
+          return;
+        }
+        spendLantern();
+        heal(t, 25);
+        fx.push({ type: "heal", u: t, t: now() });
+        await say(`Red light pours from the lantern into the ${t.name}: 25 HP back.`, 1000);
+        hud();
+      }
+    });
+  if (k === "sapphire")
+    return targetMode({
+      kind: "enemy",
+      range: 12,
+      label: "Read the Foe: tap an enemy.",
+      onPick: async (x, y, t) => {
+        spendLantern();
+        await readFoe(t);
+      }
+    });
+  if (k === "emerald") {
+    const ok = await secondLife(u);
+    afterAction();
+    return ok;
+  }
+  if (k === "amethyst") {
+    spendLantern();
+    u.gemNat20 = true;
+    float(u, "FATE'S FAVOUR", "#e4b8ff");
+    await say(`Violet light settles on the ${u.name}. Their next d20 roll will be a natural 20.`, 1000);
+    afterAction();
+    return;
+  }
+  if (k === "onyx") {
+    spendLantern();
+    u.st.invisible = true;
+    float(u, "VANISHED", "#9a9aa8");
+    await say(`The lantern's light goes black around the ${u.name}, and they vanish. Their next attack has advantage.`, 1000);
+    renderStrip();
+    afterAction();
+    return;
+  }
+  if (k === "jasper") {
+    spendLantern();
+    u.st.jasper = true;
+    float(u, "MOUNTAIN'S WEIGHT", "#ffc488");
+    await say(
+      `Orange light hardens the ${u.name}'s muscles like stone. For the rest of the fight, each hit can knock the enemy down or shove it away.`,
+      1200
+    );
+    afterAction();
+  }
+}
+async function moonSleep(x, y) {
+  let pool = roll(`${5 + 2 * (G.floor - 1)}d8`).total;
+  const l = unitsIn(x, y, 2, false)
+    .filter(m => m.side === "m" && m.inCombat && !m.neutral && !(m.tr && m.tr.undead) && m.race !== "elf" && !m.st.asleep)
+    .sort((a, b) => a.hp - b.hp);
+  let n = 0;
+  fx.push({ type: "ring", u: { x, y }, col: "#e8ecff", t: now() });
+  for (const m of l) {
+    if (m.hp > pool) break;
+    pool -= m.hp;
+    m.st.asleep = true;
+    m.st.prone = true;
+    float(m, "ZZZ", "#e8ecff");
+    n++;
+  }
+  await say(
+    n
+      ? `Pale moonlight washes out of the lantern. ${n} enem${n === 1 ? "y slumps" : "ies slump"} to the ground, fast asleep. A hit wakes them.`
+      : "Pale moonlight washes out of the lantern, but nothing there is weak enough to sleep.",
+    1100
+  );
+}
+async function readFoe(t) {
+  t.st.readFoe = C.round + 2;
+  if (G.lore) G.lore[t.key] = true;
+  float(t, "READ", "#8ea2ff");
+  await say(
+    `Blue light picks out every gap in the ${t.name}'s guard. For 3 rounds, the whole party has advantage against it. ${typeof loreFacts === "function" ? loreFacts(t) : ""}`,
+    1700
+  );
+}
+// the emerald: bring someone back (in a fight or out of one)
+async function secondLife(u) {
+  const dead = G.party.filter(h => h.dead && h.id !== "beast");
+  if (!dead.length) {
+    await say("There's no one to bring back. The emerald stays quiet.", 900);
+    return false;
+  }
+  let h = dead[0];
+  if (dead.length > 1) {
+    const c = await choose(
+      "Who does the emerald bring back?",
+      dead.map(d => ({ t: (d.nick || d.name).toUpperCase(), sub: d.name })).concat([{ t: "CANCEL" }])
+    );
+    $("tBox").hidden = true;
+    if (c < 0 || c >= dead.length) return false;
+    h = dead[c];
+  }
+  spendLantern();
+  revive(h, "the emerald's light");
+  h.hp = Math.max(1, Math.ceil(h.maxHp / 2));
+  if (C && !C.units.includes(h)) C.units.push(h);
+  G.gem = "emeraldDim";
+  await say(
+    `Green light spills over the ${h.name}. They draw a breath, then another, and open their eyes with ${h.hp} HP. The emerald dims to a faint glow: that was its one gift.`,
+    1800,
+    true
+  );
+  $("tBox").hidden = true;
+  hud();
+  return true;
+}
+// out of a fight: the ruby's healing and the emerald's second life
+{
+  const base = classActions;
+  classActions = function (h) {
+    const A = base(h);
+    try {
+      if (
+        G &&
+        mode === "explore" &&
+        h === bearerOf() &&
+        !h.dead &&
+        !h.down &&
+        lanternLit() &&
+        !G.gemUsed &&
+        G.gem &&
+        (gemBase(G.gem) === "ruby" || G.gem === "emerald")
+      ) {
+        const g = GEMS[G.gem];
+        A.push({
+          t: `OPEN THE LANTERN: ${g.aName.toUpperCase()}`,
+          sub: `${g.name} · once per long rest · ${g.aTxt}`,
+          f: async () => {
+            if (busy) return;
+            closeMenu();
+            busy = true;
+            if (G.gem === "emerald") await secondLife(h);
+            else {
+              const lit = heroesUp().filter(q => q === h || litAt(q.x, q.y));
+              const c = await choose(
+                "Heartfire: who does the ruby heal?",
+                lit
+                  .map(q => ({ t: (q.nick || q.name).toUpperCase(), sub: `${q.hp}/${q.maxHp} HP` }))
+                  .concat([{ t: "CANCEL" }])
+              );
+              $("tBox").hidden = true;
+              if (c >= 0 && c < lit.length) {
+                spendLantern();
+                heal(lit[c], 25);
+                await say(`Red light pours from the lantern into the ${lit[c].name}: 25 HP back.`, 1000, true);
+                $("tBox").hidden = true;
+              }
+            }
+            busy = false;
+            hud();
+          }
+        });
+      }
+    } catch (e) {
+      console.warn(e);
+    }
+    return A;
+  };
+}
+
+// ---------- the wild surge: what comes out of a lantern with no gem to shape it ----------
+async function wildSurge(u) {
+  const r = rnd(12);
+  fx.push({ type: "ring", u, col: "#ffd060", t: now() });
+  const foes = () => G.mons.filter(m => m.hp > 0 && m.inCombat && !m.neutral && !m.team);
+  log(`Wild surge (d12: ${r}).`, "magic");
+  if (r === 1) {
+    G.light = false;
+    computeLight();
+    fov();
+    await say("The flame lurches, sputters... and goes out! Someone will have to relight the lantern.", 1400);
+    return;
+  }
+  if (r === 2) {
+    const n = roll("2d6").total;
+    await say(`The flame flares back out of the lantern and over the ${u.name}! (${n} fire)`, 1100);
+    await dealDamage(u, n, "fire", {});
+    return;
+  }
+  if (r === 3) {
+    let k = 0;
+    for (const p of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1]]) {
+      if (k >= 2) break;
+      const x = u.x + p[0],
+        y = u.y + p[1];
+      if (isWall(x, y) || unitAt(x, y) || objAt(x, y)) continue;
+      const m = mkMon(monByKey("rat"), x, y);
+      m.name = "Shadow Rat";
+      m.state = "hunt";
+      m.xp = 0;
+      G.mons.push(m);
+      k++;
+    }
+    joinNew();
+    await say(
+      k
+        ? "Something skitters out of the lantern: shadowy rats, hungry and angry!"
+        : "Something tries to squeeze out of the lantern, but there's no room, and it slinks back in.",
+      1200
+    );
+    return;
+  }
+  if (r === 4) {
+    await say("A cloud of pale moths bursts out of the lantern and flutters off into the dark. That's all.", 1200);
+    return;
+  }
+  if (r === 5) {
+    const f = foes().filter(m => seen(m.x, m.y));
+    if (!f.length) {
+      await say("The light twists strangely around the lantern, then settles. Nothing happens.", 1000);
+      return;
+    }
+    const m = pick(f);
+    [u.x, m.x] = [m.x, u.x];
+    [u.y, m.y] = [m.y, u.y];
+    u.dx = u.x * TS;
+    u.dy = u.y * TS;
+    m.dx = m.x * TS;
+    m.dy = m.y * TS;
+    fov();
+    refreshReach();
+    await say(`Space folds! The ${u.name} and the ${m.name} swap places.`, 1100);
+    return;
+  }
+  if (r === 6) {
+    const f = foes().filter(m => cheb(m, u) <= 6);
+    for (const m of f) m.reaction = false;
+    await say(
+      `The lantern lets out an ear-splitting shriek. ${f.length ? "Every enemy nearby flinches: none of them can make a reaction this round." : "Nobody's near enough to care."}`,
+      1200
+    );
+    return;
+  }
+  if (r === 7 || r === 8) {
+    const got = [];
+    for (const h of heroesUp())
+      if (h === u || litAt(h.x, h.y)) {
+        const n = roll("1d6").total + G.level;
+        h.thp = Math.max(h.thp || 0, n);
+        got.push(`${h.name} ${n}`);
+      }
+    await say(`A warm glow wraps around everyone in the light. Temporary HP: ${got.join(", ")}.`, 1300);
+    hud();
+    return;
+  }
+  if (r === 9 || r === 10) {
+    const k = pick(["moonstone", "diamond", "ruby", "sapphire", "amethyst", "onyx", "jasper"]);
+    await say(`The light inside takes the colour of ${aN(GEMS[k].name.toLowerCase())}...`, 900);
+    await surgeGem(u, k);
+    return;
+  }
+  if (r === 11) {
+    const f = foes().filter(m => cheb(m, u) <= 6 && los(u.x, u.y, m.x, m.y));
+    let n = 0;
+    for (const m of f) {
+      const s = saveRoll(m, "con", 13);
+      if (!s.ok) {
+        m.st.blinded = C.round + 1;
+        float(m, "BLINDED", "#ffffff");
+        n++;
+      }
+    }
+    await say(
+      `A blinding flash! ${n ? `${n} enem${n === 1 ? "y is" : "ies are"} blinded until their next turn ends.` : "Every enemy shields its eyes in time."}`,
+      1200
+    );
+    return;
+  }
+  // 12: the spirit in the flame comes out to fight
+  const spots = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]
+    .map(([dx, dy]) => ({ x: u.x + dx, y: u.y + dy }))
+    .filter(p => !isWall(p.x, p.y) && !unitAt(p.x, p.y) && !objAt(p.x, p.y));
+  if (!spots.length) {
+    await say("A shape of living flame tries to step out of the lantern, but there's no room beside you.", 1100);
+    return;
+  }
+  const p = spots[0];
+  const T = {
+    name: "Lantern Spirit",
+    hp: 8 + 4 * G.level,
+    ac: 13,
+    hit: 2 + prof(),
+    dmg: `1d8+${Math.ceil(G.level / 2)}`,
+    range: 1,
+    speed: 6,
+    xp: 0,
+    from: 1,
+    sprite: "ghost"
+  };
+  const s = mkMon(T, p.x, p.y);
+  s.tr = Object.assign({}, s.tr, { atk: "Burning touch", type: "fire" });
+  s.team = "pc";
+  s.spirit = C.round + 3;
+  s.inCombat = true;
+  s.state = "combat";
+  s.init = rnd(20) + 2;
+  G.mons.push(s);
+  C.units.push(s);
+  renderStrip();
+  await say("A figure of living flame steps out of the lantern and turns on your enemies! It'll fight for 3 rounds.", 1400);
+}
+// a random gem's power, aimed by itself (from the wild surge)
+async function surgeGem(u, k) {
+  const foes = G.mons.filter(m => m.hp > 0 && m.inCombat && !m.neutral && !m.team);
+  if (k === "moonstone") {
+    const t = foes.sort((a, b) => cheb(a, u) - cheb(b, u))[0];
+    if (t) await moonSleep(t.x, t.y);
+    else await say("Moonlight spills out, but there's no one to put to sleep.", 900);
+    return;
+  }
+  if (k === "diamond") {
+    u.st.gemAC = C.round + 9;
+    float(u, "DIAMOND SKIN", "#ffffff");
+    await say(`The ${u.name}'s skin shines hard as diamond: AC ${acOf(u)} for 10 rounds.`, 1000);
+    return;
+  }
+  if (k === "ruby") {
+    const t = heroesUp()
+      .filter(h => h === u || litAt(h.x, h.y))
+      .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+    if (t) {
+      heal(t, 25);
+      await say(`Red light pours into the ${t.name}: 25 HP back.`, 1000);
+    }
+    return;
+  }
+  if (k === "sapphire") {
+    const t = foes.sort((a, b) => b.hp - a.hp)[0];
+    if (t) await readFoe(t);
+    return;
+  }
+  if (k === "amethyst") {
+    u.gemNat20 = true;
+    await say(`Violet light settles on the ${u.name}: their next d20 roll will be a natural 20.`, 1000);
+    return;
+  }
+  if (k === "onyx") {
+    u.st.invisible = true;
+    float(u, "VANISHED", "#9a9aa8");
+    await say(`Black light swallows the ${u.name}: they're invisible until they attack.`, 1000);
+    return;
+  }
+  u.st.jasper = true;
+  await say(`Orange light hardens the ${u.name}: each hit this fight can knock the enemy down or away.`, 1000);
+}
+{
+  // the lantern spirit fades after its rounds are up
+  const base = monsterPreTurn;
+  monsterPreTurn = async function (m) {
+    if (m && m.spirit && C && C.round >= m.spirit) {
+      m.hp = 0;
+      m.inCombat = false;
+      m._dead = true;
+      G.mons = G.mons.filter(q => q !== m);
+      await say("The lantern spirit gutters, and flows back into the lantern.", 900);
+      renderStrip();
+      return true;
+    }
+    return base(m);
+  };
+}
+
+// ---------- at a rest: hand the lantern over, set or swap a gem ----------
+async function lanternRest(long) {
+  if (!G || G.demo || G.over) return;
+  gemSync();
+  const eligible = () => G.party.filter(h => !h.dead && h.id !== "beast");
+  for (let guard = 0; guard < 8; guard++) {
+    const gems = GEM_IDS.filter(k => (G.bag[k] || 0) > 0);
+    if (!gems.length && !G.gem && eligible().length < 2) return;
+    // (a short rest only asks when there's a gem in the bag to set; a long rest always asks)
+    if (!long && !gems.length && guard === 0) return;
+    const b = bearerOf(),
+      g = G.gem && GEMS[G.gem];
+    const opts = [{ t: "CARRY ON", k: "done" }];
+    if (eligible().length > 1)
+      opts.push({
+        t: "HAND THE LANTERN TO...",
+        sub: `The ${b.name} carries it${b === G.party[0] ? ", and leads: its gem works" : ", but doesn't lead: the gem's passive needs its bearer in front"}`,
+        k: "bearer"
+      });
+    for (const k of gems)
+      opts.push({
+        t: `SET THE ${GEMS[k].name.toUpperCase()}`,
+        sub: `${gemStatText(k) ? gemStatText(k) + " · " : ""}${GEMS[k].aName ? GEMS[k].aName : "passive only"}${g ? ` · swaps out the ${g.name}` : ""}`,
+        k: "gem:" + k
+      });
+    if (g) opts.push({ t: `TAKE OUT THE ${g.name.toUpperCase()}`, sub: "Back to a plain flame (and the wild surge)", k: "out" });
+    if (opts.length === 1) return;
+    const c = await choose(
+      `The lantern ${g ? `holds ${aN(g.name.toLowerCase())}` : "has no gem in it"}, and the ${b.name} carries it.${long && !G.gemUsed ? " Its power is ready again." : ""}`,
+      opts
+    );
+    $("tBox").hidden = true;
+    const k = (opts[c] || {}).k;
+    if (!k || k === "done") break;
+    if (k === "out") {
+      addItem(G.gem, 1);
+      G.gem = null;
+    } else if (k.startsWith("gem:")) {
+      const id = k.slice(4);
+      takeItem(id);
+      if (G.gem) addItem(G.gem, 1);
+      G.gem = id;
+      toast(`The ${GEMS[id].name} clicks into the lantern's setting.`);
+    } else if (k === "bearer") {
+      const list = eligible();
+      const c2 = await choose(
+        "Who carries the lantern?",
+        list
+          .map(h => ({
+            t: (h.nick || h.name).toUpperCase(),
+            sub: `${h.name}${h === G.party[0] ? " · leads the party" : ""}${h === b ? " · has it now" : ""}`
+          }))
+          .concat([{ t: "CANCEL" }])
+      );
+      $("tBox").hidden = true;
+      if (c2 >= 0 && c2 < list.length) {
+        for (const h of G.party) delete h.lantern;
+        list[c2].lantern = true;
+        computeLight();
+        fov();
+      }
+    }
+    gemSync();
+    hud();
+  }
+  hud();
+}
+{
+  const base = shortRest;
+  shortRest = async function (...a) {
+    const r = await base(...a);
+    await lanternRest(false);
+    return r;
+  };
+}
+{
+  const base = applyLongRest;
+  applyLongRest = async function (...a) {
+    const r = await base(...a);
+    if (G) G.gemUsed = false;
+    await lanternRest(true);
+    return r;
+  };
+}
+
+// ---------- the altars: one per floor (but the last), each guarding a gem ----------
+const GEM_GUARD = {
+  moonstone: {
+    keys: ["shaman", "koboldmage", "naga_gold"],
+    title: "Warden of Sleep",
+    text: "a sleeping face, eyes closed, carved above an empty setting"
+  },
+  diamond: {
+    keys: ["skeleton", "skelguard", "skelguard"],
+    title: "Unbroken Sentinel",
+    text: "a shield carved in the stone without a single crack"
+  },
+  ruby: { keys: ["goblin", "goblinboss", "goblinboss"], title: "Crimson Champion", text: "a heart wreathed in flame" },
+  sapphire: {
+    keys: ["koboldmage", "orcmage", "naga_gold"],
+    title: "Keeper of Secrets",
+    text: "an open eye above rows of tiny runes"
+  },
+  emerald: { keys: ["wolf", "spider", "spider"], title: "Grove Guardian", text: "vines curling around a sleeping wolf" },
+  amethyst: { keys: ["goblin", "naga_pink", "naga_pink"], title: "Fleetfoot Duellist", text: "a figure frozen mid-leap" },
+  onyx: { keys: ["bat", "ghoul", "ghoul"], title: "Faceless Shade", text: "a cloaked figure with no face" },
+  jasper: { keys: ["orc", "ogre", "troll"], title: "Stonefist", text: "a mountain, and a fist breaking it" }
+};
+Object.assign(BLOCKERS, { gemaltar: 1 });
+Object.assign(BUMP_NAME, { gemaltar: "A cold altar" });
+function placeGemAltar() {
+  if (G.demo || G.floor >= S.dungeon.floors) return;
+  G.gemSeen = G.gemSeen || [];
+  const owned = new Set([gemBase(G.gem || "")].concat(GEM_IDS.filter(k => (G.bag[k] || 0) > 0).map(gemBase)));
+  let pool = GEM_FINDS.filter(k => !owned.has(k) && !G.gemSeen.includes(k));
+  if (!pool.length) pool = GEM_FINDS.filter(k => !owned.has(k));
+  if (!pool.length) pool = GEM_FINDS.slice();
+  const gem = pick(pool);
+  for (const r of shuffle(G.rooms.filter(r => !r.role && !r.shape && r.w >= 4 && r.h >= 4))) {
+    const sp = edgeSpots(r, "top").filter(p => d2free(p.x, p.y) && !nearDoorway(p.x, p.y));
+    if (!sp.length) continue;
+    const p = sp.sort((a, b) => Math.abs(a.x - r.cx) - Math.abs(b.x - r.cx))[0];
+    G.objs.push({ type: "gemaltar", x: p.x, y: p.y, deco: true, gem, lit: false, done: false });
+    G.gemSeen.push(gem);
+    return;
+  }
+}
+{
+  const base = newFloorSteps;
+  newFloorSteps = function (...a) {
+    const r = base(...a);
+    try {
+      if (G && !G.demo) placeGemAltar();
+    } catch (e) {
+      console.warn(e);
+    }
+    return r;
+  };
+}
+D2_DRAW.gemaltar = (f, o, t) => {
+  const g = GEMS[o.gem] || GEMS.moonstone;
+  f(K2, 1, -2, 14, 16);
+  f("#5e5866", 2, 4, 12, 9); // the altar block
+  f("#746e7c", 2, 4, 12, 1);
+  f("#4a4452", 3, 12, 10, 1);
+  f("#3a3442", 5, 6, 6, 4); // the carved frame
+  if (!o.done) {
+    // the gem waiting in its setting
+    f(g.rim, 6, 7, 4, 2);
+    f(g.col, 7, 7, 2, 2);
+    f(g.shine, 7, 7, 1, 1);
+  }
+  f("#2a2430", 5, -1, 6, 5); // the brazier bowl
+  f("#4a4050", 5, -1, 6, 1);
+  if (o.lit && !o.done) {
+    const fl = Math.floor(t / 120) % 3;
+    f("#ff9a30", 6, -4 - (fl === 1 ? 1 : 0), 4, 3);
+    f("#ffd060", 7, -5 - (fl === 2 ? 1 : 0), 2, 3);
+    f("#fff4c0", 7 + (fl % 2), -3, 1, 1);
+  }
+};
+function makeGuardian(gem, p, gid) {
+  const tier = G.floor <= 1 ? 0 : G.floor === 2 ? 1 : 2;
+  const T = monByKey(GEM_GUARD[gem].keys[tier]) || monByKey("goblinboss");
+  const m = mkMon(T, p.x, p.y);
+  const heroes = G.party.filter(h => !h.dead && h.id !== "beast").length;
+  const L = Math.max(G.level || 1, G.floor);
+  m.hp = m.maxHp = Math.round((14 + 9 * L) * (0.55 + 0.3 * Math.min(5, heroes)));
+  m.ac = Math.max(m.ac, 12 + Math.floor(L / 2));
+  m.hit = Math.max(m.hit, 3 + Math.floor(L / 2));
+  const d = /^(\d+d\d+)([+-]\d+)?$/.exec(m.dmg || "");
+  if (d) m.dmg = `${d[1]}+${Math.max(+(d[2] || 0), 1 + Math.floor(L / 2))}`;
+  m.name = GEM_GUARD[gem].title;
+  m.guardian = gem;
+  m.leader = true;
+  m.peace = false;
+  m.state = "hunt";
+  m.xp = Math.round((m.xp || 10) * 2 + 20 * L);
+  m.gid = gid;
+  return m;
+}
+D2_ACT.gemaltar = async o => {
+  const g = GEMS[o.gem];
+  if (o.done) {
+    await say(o.msg || "The brazier has burned down to ash, and the setting is empty.", 0, true);
+    $("tBox").hidden = true;
+    return;
+  }
+  const alive = G.mons.filter(m => m.gid === o.gid && m.hp > 0);
+  if (o.lit && alive.length) {
+    await say(`The ${alive[0].name} still guards the altar!`, 900);
+    for (const m of alive) m.state = "hunt";
+    startCombat({ bumped: alive[0], extra: alive });
+    return;
+  }
+  if (o.lit) {
+    await altarReward(o);
+    return;
+  }
+  const lit = G.light !== undefined ? !!(G.light && G.fuel > 0) : true;
+  const c = await choose(
+    `A cold altar. Carved above an empty gem setting: ${GEM_GUARD[o.gem].text}. Worn letters around the setting spell one word: ${g.name.toUpperCase()}. A brazier waits on top, unlit.`,
+    [
+      {
+        t: "LIGHT THE BRAZIER",
+        sub: lit
+          ? "With the lantern's flame · wakes the altar's guardian: a hard fight · beat it to win the gem or a magic item"
+          : "You need a light to kindle it",
+        dis: !lit
+      },
+      { t: "LEAVE IT" }
+    ]
+  );
+  $("tBox").hidden = true;
+  if (c !== 0) return;
+  o.lit = true;
+  o.gid = 9700 + (G.altarN = (G.altarN || 0) + 1);
+  const r = roomOf(o.x, o.y);
+  const near = [[0, 1], [1, 1], [-1, 1], [0, 2], [1, 2], [-1, 2], [2, 1], [-2, 1]]
+    .map(([dx, dy]) => ({ x: o.x + dx, y: o.y + dy }))
+    .filter(p => !isWall(p.x, p.y) && !unitAt(p.x, p.y) && !objAt(p.x, p.y));
+  const list = [];
+  const boss = makeGuardian(o.gem, near.shift() || (r && interiorFree(r, false)) || { x: o.x, y: o.y + 1 }, o.gid);
+  list.push(boss);
+  // a bigger party wakes a guard or two as well
+  const heroes = G.party.filter(h => !h.dead && h.id !== "beast").length;
+  for (let i = 0; i < Math.max(0, heroes - 2); i++) {
+    const p = near.shift() || (r && interiorFree(r, false));
+    if (!p) break;
+    const T = monByKey(GEM_GUARD[o.gem].keys[0]);
+    if (!T) break;
+    const m = mkMon(T, p.x, p.y);
+    m.gid = o.gid;
+    m.peace = false;
+    m.state = "hunt";
+    list.push(m);
+  }
+  for (const m of list) G.mons.push(m);
+  G.steps += 2;
+  fov();
+  await say(
+    `The lantern's flame leaps to the brazier, and the ${g.name} in the carving flares with light. Something rises from the shadows behind the altar: the ${boss.name}!`,
+    1500,
+    true
+  );
+  $("tBox").hidden = true;
+  startCombat({ bumped: boss, extra: list });
+};
+function altarItem() {
+  const q = Math.random();
+  if (q < 0.4) {
+    const id = `w_${pick(Object.keys(WEAPONS))}_p1`;
+    if (registerWeapon(id)) return id;
+  }
+  if (q < 0.7) {
+    const id = `a_${pick(Object.keys(ARMOURS))}_p1`;
+    if (registerWeapon(id)) return id;
+  }
+  const gear = Object.keys(ITEMS).filter(k => ITEMS[k].kind === "gear" && ITEMS[k].w > 0 && ITEMS[k].floor <= G.floor + 1);
+  return gear.length ? pick(gear) : rollItem(true);
+}
+async function altarReward(o) {
+  if (o.done) return;
+  const g = GEMS[o.gem];
+  const item = o.item || (o.item = altarItem());
+  const iname = item ? (ITEMS[item] ? ITEMS[item].name : itemName(item)) : null;
+  const opts = [
+    {
+      t: `TAKE THE ${g.name.toUpperCase()}`,
+      sub: `${gemStatText(o.gem) ? gemStatText(o.gem) + " · " : ""}${g.aName} · sells for ${g.price} gold`
+    }
+  ];
+  if (item) opts.push({ t: `TAKE THE ${iname.toUpperCase()}`, sub: "A magic item, from the altar's hidden hollow" });
+  const c = await choose(
+    `The guardian is gone, and the altar's light softens. The ${g.name} sits loose in its setting, and a hollow beneath the altar has opened, holding ${item ? aN(iname) : "nothing"}. You can only take one: the moment you lift it, the other is sealed away.`,
+    opts
+  );
+  $("tBox").hidden = true;
+  o.done = true;
+  if (c === 1 && item) {
+    addItem(item, 1);
+    o.msg = `The altar is dark now. The ${g.name} sank back into the stone when you took the ${iname}.`;
+    await say(`You take the ${iname}. The ${g.name} sinks back into the stone.`, 1300, true);
+  } else {
+    addItem(o.gem, 1);
+    o.msg = "The altar is dark now, its setting empty.";
+    await say(
+      `You lift the ${g.name} from its setting. The hollow below grinds shut. (Set it in the lantern at your next rest, or sell it for ${g.price} gold.)`,
+      1700,
+      true
+    );
+  }
+  $("tBox").hidden = true;
+  hud();
+}
+{
+  // after a fight, a beaten guardian leaves its altar's reward
+  const base = victory;
+  victory = async function (...a) {
+    const r = await base(...a);
+    try {
+      for (const m of G.mons) if (m.spirit) m.hp = 0;
+      G.mons = G.mons.filter(m => !m.spirit);
+      for (const o of G.objs)
+        if (o.type === "gemaltar" && o.lit && !o.done && !G.mons.some(m => m.gid === o.gid && m.hp > 0)) {
+          busy = true;
+          await altarReward(o);
+          busy = false;
+        }
+    } catch (e) {
+      console.warn(e);
+    }
+    return r;
+  };
+}
+
+// ---------- pictures: gems in the bag, and the lantern on its bearer's card ----------
+function drawGemIcon(c, k) {
+  const g = GEMS[k];
+  const px = (x, y, col) => {
+    c.fillStyle = col;
+    c.fillRect(x, y, 1, 1);
+  };
+  if (g.shape === "diamond") {
+    const rows = [
+      "....kkkkkkkk....",
+      "...kSSHSSHSSk...",
+      "..kSSSSSSSSSSk..",
+      ".kkkkkkkkkkkkkk.",
+      ".kCCLCCCCCCDCCk.",
+      "..kCCLCCCCDCCk..",
+      "...kCCLCCDCCk...",
+      "....kCCLDCCk....",
+      ".....kCCDCk.....",
+      "......kCCk......",
+      ".......kk......."
+    ];
+    const pal = { k: g.rim, S: "#eef1f5", H: "#ffffff", C: g.col, L: "#f4f6f8", D: "#9aa2ac" };
+    rows.forEach((row, y) => [...row].forEach((ch, x) => ch !== "." && px(x, y + 3, pal[ch])));
+    return;
+  }
+  // round (the moonstone's smooth cabochon) or an oval cut
+  const rx = g.shape === "round" ? 5.5 : 6.2,
+    ry = g.shape === "round" ? 5.5 : 4.8;
+  for (let y = 0; y < 16; y++)
+    for (let x = 0; x < 16; x++) {
+      const dx = (x + 0.5 - 8) / rx,
+        dy = (y + 0.5 - 8) / ry;
+      const d = dx * dx + dy * dy;
+      if (d > 1) continue;
+      let col = g.col;
+      if (d > 0.72) col = g.rim;
+      else if (g.shape !== "round" && Math.abs(dx) < 0.45 && Math.abs(dy) < 0.4) col = g.col;
+      else if (g.shape !== "round" && dy < -0.25) col = g.shine;
+      px(x, y, col);
+    }
+  if (g.shape === "round") {
+    // the moonstone's soft blue sheen
+    px(6, 6, "#ffffff");
+    px(7, 6, "#ffffff");
+    px(6, 7, "#ffffff");
+    px(9, 9, "#c8d8ff");
+    px(10, 9, "#c8d8ff");
+    px(9, 10, "#c8d8ff");
+  } else {
+    px(6, 6, "#ffffff");
+    px(5, 7, "#ffffff");
+  }
+}
+{
+  const base = drawIconTo;
+  drawIconTo = function (canvas, id) {
+    if (GEMS[id]) {
+      drawGemIcon(canvas.getContext("2d"), id);
+      return;
+    }
+    return base(canvas, id);
+  };
+}
+const lanternPic = (() => {
+  const cache = {};
+  const rows = [
+    "...kkk...",
+    "..k...k..",
+    "..kkkkk..",
+    ".kmmmmmk.",
+    ".kgyyygk.",
+    ".kgyCygk.",
+    ".kgCCCgk.",
+    ".kgyCygk.",
+    ".kgyyygk.",
+    ".kmmmmmk.",
+    "..kkkkk.."
+  ];
+  return (gem, lit) => {
+    const key = (gem || "-") + (lit ? 1 : 0);
+    if (cache[key]) return cache[key];
+    const c = document.createElement("canvas");
+    c.width = rows[0].length;
+    c.height = rows.length;
+    const x = c.getContext("2d");
+    const G2 = gem && GEMS[gem];
+    const pal = {
+      k: "#1a1410",
+      m: lit ? "#c89a30" : "#6a5a38",
+      g: lit ? "#ffe9a0" : "#5a5448",
+      y: lit ? "#ffd060" : "#3e3830",
+      C: G2 ? G2.col : lit ? "#ff9a30" : "#4a4238"
+    };
+    rows.forEach((row, j) =>
+      [...row].forEach((ch, i) => {
+        if (ch === ".") return;
+        x.fillStyle = pal[ch];
+        x.fillRect(i, j, 1, 1);
+      })
+    );
+    return (cache[key] = c);
+  };
+})();
+function lanternBadge(h) {
+  const b = document.createElement("span");
+  b.className = "lantb";
+  const pic = lanternPic(G.gem, lanternLit());
+  const c = document.createElement("canvas");
+  c.width = pic.width;
+  c.height = pic.height;
+  c.getContext("2d").drawImage(pic, 0, 0);
+  b.appendChild(c);
+  const g = G.gem && GEMS[G.gem];
+  const why = gemWhyOff(h);
+  b.title = `Lantern bearer${g ? ` · ${g.name}${why ? ` (not working: ${why})` : ""}` : " · no gem set"}`;
+  b.setAttribute("aria-label", b.title);
+  return b;
+}
+function lanternBadges() {
+  if (!G || G.demo) return;
+  const b = bearerOf();
+  if (!b) return;
+  const i = G.party.indexOf(b);
+  const crown = mode === "explore" && G.party.length > 1;
+  const card = [...document.querySelectorAll("#party .pc:not(.empty)")][i];
+  if (card && !card.querySelector(".lantb")) {
+    const el = lanternBadge(b);
+    if (crown) el.classList.add("withcrown");
+    card.appendChild(el);
+  }
+  for (const d of document.querySelectorAll("#partyDet .pd"))
+    if (+d.dataset.i === i && !d.querySelector(".lantb")) {
+      const el = lanternBadge(b);
+      if (crown) el.classList.add("withcrown");
+      d.appendChild(el);
+    }
+}
+// the lantern's part of the bearer's character sheet
+function lanternSheetHTML(h) {
+  if (!G || h !== bearerOf()) return "";
+  const g = G.gem && GEMS[G.gem];
+  const why = gemWhyOff(h);
+  const sw = g ? `<span class="gemsw" style="background:${g.col};border-color:${g.rim}"></span>` : "";
+  const st = g ? gemStatText(G.gem) : "";
+  return `<div class="lanternsh"><b>Lantern bearer</b> · ${g ? `${sw}${esc(g.name)} ${why ? `<span class="bad">(not working: ${esc(why)})</span>` : '<span class="good">(working)</span>'}` : "no gem set"}<br>
+    ${g ? `<span class="sm">${st ? `<b>${esc(st)}.</b> ` : ""}<b>Passive:</b> ${esc(g.pTxt)}</span><br>` : ""}
+    <span class="sm"><b>Active</b> (bonus action, once per long rest, lantern lit): ${g && g.aName ? `${esc(g.aName)}: ${esc(g.aTxt)} Or let it out raw for a wild surge.` : g ? esc(g.aTxt) + " A wild surge is still there." : "a wild surge: random, mostly helpful, sometimes strange, now and then it backfires."} · <b>${G.gemUsed ? "used (recharges on a long rest)" : "ready"}</b></span></div>`;
+}
+// the 3D view's lantern light takes on a little of the gem's colour
+function a3LanternCol() {
+  const base = [1.3, 1.02, 0.68];
+  const g = G && G.gem && GEMS[G.gem];
+  if (!g || !lanternLit()) return base;
+  const n = parseInt(g.col.slice(1), 16);
+  const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(v => v / 255);
+  return base.map((v, i) => v * 0.75 + c[i] * 1.2 * 0.25);
 }
 
 // ================= PC layout: a detailed card for each hero, on the right =================
