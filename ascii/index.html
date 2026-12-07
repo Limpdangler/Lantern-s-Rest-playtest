@@ -2640,7 +2640,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 07 Dec 2026, 16:06 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 07 Dec 2026, 17:14 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -9474,7 +9474,7 @@ async function nextTurn() {
     if (checkEnd()) return;
     if (C.cur && C.cur.st && C.cur.st.pinned && C.cur.st.pinned <= C.round) delete C.cur.st.pinned;
     if (C.cur && C.cur.st && C.cur.st.blinded && C.cur.st.blinded <= C.round) delete C.cur.st.blinded;
-    if (C.cur && C.cur.side === "h" && G.mons.some(m => m.boss && m.inCombat)) {
+    if (C.cur && C.cur.side === "h" && G.mons.some(m => (m.boss || m.legendMax) && m.inCombat)) {
       await legendaryAction();
       if (checkEnd()) return;
     }
@@ -42765,7 +42765,7 @@ function rareOnNewFloor(escortBefore) {
 
 // ================= the character art: the "Basic Humanoid II" pack, plus sprites drawn to match it =================
 // The pack is licensed for use in this game only. The atlas is built by tools/art/export.py and embedded at build time.
-const ART = { uri: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALQAAACeCAYAAACb+iBiAABAeUlEQVR4Xu1dB3gVRdc+KGIDBJEiCU1jIJRIKNIRFZGiCIiAiI1PBBFp0n9FRAVEREAFKaL0gKAYKconGCAJnYRAIIRAAkkoAekoQvT+zzt7z965e7fMTQKW777Ps8/u3XLulHfPnpk5Z4YogAD+V1A2ONTFW27ybPU8zqvIM7vPSqY/yIsMTpNRhmqejDCTJ5/D/f7Kzkud5QVm6Tbmz9/8WHHA73RC0JXLB1wXjkWKLTeFOt+1UGwDj7ztlTFX2s+O8vB/6y/19Lovr2niwnS5Crpc0VXF5k++cO/XSSniGex5k8/7U9B4bkGWJg973p44sEGc471KOmXinDz8vtiMBFOB/KKavfjlygWb5hH35pzbJ56R9+2rkzj3y669YsPx1e+PKpW7zAE5LTKfjCholkk8vHvlcvr9zA46tjOZ9sfsoOjpXalZz4Wuo5kpBZwKhp9/Zcl0/dYGH7WiTW+Qq23RC/Rb1jEnEQKLd/9ARDfrRDSmCb9rtGkn0oT/dEobp4vWd6TNu2tToaPzaNnQ5+ipD0hUktPzwMboeJr84wqxZxh/q6SF/29wvcddH/+QRPE/nqP+C7vQpK6RNHNhbwqeMo5u7JlN9Yql0ObdzxHRFq8yY7Jy3nfFvkD3N5rjmv9pVZq3LIpq3nM3DRpYnCZMDBXnuvUhpfJBWm4okCb+609XJXGMvC4d+5brxgK/0pEjGVS+fDlXRkamDw9uPFmD6hXL8doDqKeiR4qJ48PTomnXBu+82OG7X8rQov0Pif2TJY6L/eFNZ/VHjGV9g5WwQqf3UfSUBYLMzVq8KPb+AM+nJVzw2grcHyZEJP00n1IjRzl+SmdsjvD6SzlNDbt8QHGRQ4VMZKrd0t8t5fHbXaVGIyFj5497BZlDWywT+6yM/WJT1dao4FNpmfr27Zffo8J1ch1J+k5JFv7v+dFxNKltX0qPz6T+YRNEfnv92YvqDvov3VItxLTI8dzqtK303uYteoXe32gOgbgJh47Ry+lnxHPYg9Td+ux1fFkhE2T+7qspIn/YmMzIK17aypUrU2xsnDUNjubQN8sLkrwH0ubvpw5VUgWRsU9J3+5IJaSnS9wzFD0tQycxkxm8wjXcY6w3S0Lf3CBcEPnka3Ppyp1hYu8P8Pz6Fm2oSfM39D1QoFQR+mJJvBKpc/aW9fpLTtPlbh+J87wHmTvXaCn2RlJyplEhQOFynQWRf+42SeQL+0dad6d+U5eIe+xIDW0I4gLT21Skkq1a0ifPtRJ7GdBUKoC8uSMbUv+oKXR45XS6nJRKyfOj6UT6WnrwzXfFOSvsOOGi3btO6ZchC8SN33eWZlUsLs6/9lsBmjDxjP6iOeVtQMtqdFelYPHsiG9n6nucmzZorG2W8P9BXUNp8+pniMoWFPsOvYluLfmIIPAzI34Uzz/QbxoN2vS14wsGeZENF1GlmkWERv5sZpJ4HnucWzeohlBCS5JyvJSRJaGBk2lp1GzNF+KY9/4Az/c7vFo8wvuo28Popc/HK5F6yq/mn6aW2buFzPvTF4r98o430yMzT4i9bDYwmUFWVMjaT+aJgi5c4C3qsCVHPMt7f/B+B5dp3vwFa8X4reeoQpuegsjYcAyNDVKbAXl8s349WtyzjZ5fyILZkXrkkiD1lyv3iWNobaNGN5OJe56e8y3tWfGD0MgDa7YSWhp7nLvh6hG6PWu/I6mf+mCLKOPx0+fRkrFHqf2n02jFqc108NIhWp20hPb9lk0dh7+r9AVDPje9sVpo5NZ1ywtiY795brpIB8iMssOeYUvonNIX6di58pS8bo849hclWwWL5xMT/hDPd55WUxcha2p/sKpkWyEPaQJcu/aJjJea4PxZlcH5OnFplz9/r0Mum6QD63MlgwHyVowIpj4bB4gNx05Antl+ZjLvjt9GTz8WJIiMLW54USHmkVYFfDS6EZD19QvtqeeHM+h4kla2IDaOawwaRKfufJUGz1xM+5L30qJFi00bh0gHbGQGTAy8FCA1iIwNx5Ab9cwHjqSGPNjPJxJ/ESJBbBwPf+cyjbyhI3W65VZRdthbEpoLJ33tArq7VhX6vdJCsa3Yv1o0DJ3sTFwfnzFKPH9z8dq07KkksQF4w5jU49+2/4Qx6hb5VchMT10pZOKNzHy0vdhmn+ijp0mlQTe2ZCLVb7WI2gZ9Tg0jRtG4x8vQmJY9nLijA+lYNrQe7Vm6kn45dJDuvuOI2IDMcU3FdTTiKDNUWSYAUwOI/PW42Cc12SvOobIqD/SYFUZwXUELg8ywn9EYjJrxKsV9psnCuZfahNHP79T30uhmsmBDx51Iod+aDxJExobjrQlED/YMo496NaKwKlXpmWc6k1mjEHVQ4dVmuui2i4YK8jKpQWa0NwAnO5rJDLt54ZIygsjYcPzzwSp0dNBj9OHLIbToqa4U1Owe/Uvl1cshv+koiMfdBQLgM0akmQ9WYDLvzNhPE2MyKJIW0OGLWot0uPsNw+ei89AQGvIOzqgBBZ2+9n1BYFQyA8d3d6ghrg9oWc2R1JuyT1FE8jy6kLiRQuhZ9FlQkfB7qNyUl+jU9G200SFvaOyxffxHyd0U1TOM2t55C5UnoktBCyhzHNFT49ArUdunV8IOMDNuiQ+halSVIpvsFbeiQQgb+vefpxH1RC+HL0Ag9GzwFWhiDdvooerakVZvJEi9drUm2w4g7wM1iRo+NkPcBoKvn76PtlIYlfojmHZ+3tdJhMCWs6EifdGR013NuvT0KlvxBSjs3T6SIZMZSnD3vem0cElFccvufemUlhBERFWoHh32KWufbjt+01EQqzav07vN7r5DKR+CzO8cDCdqES4aXWmRWssdb1fp8BJqQgyAVm5euxMlfxQtKppJDS3Wg0JoZocoaj1vLFV+brgPqWE/Q0scbhxCRZKz6ELiIboar31SgQtEtLBwIfomI5KGR56zbawIMru1741Ug+btIUo4cjs1rvYLhdRJI6rUir5Z/hURLaKsVkRBzcy7ErmrCRWOFxHp6JW9nehHorAfiaqGlaQv1sbTYWpnWV6yDL5p7WoMWGkEZkLD9Fi7Gn+hNQ6dKuC3LfuIaoaJHg5027mSUVY3Us6CKNtHOT1O8kHmM1k7aNDpWMv0IJ3PVCZhbkCrDngviLo/lU41wjRSg0vH58XQJiJqYvhD037oHhFD6MojYdT5/V767VO7jhENoQmkvbl2eDF7g9vese4ZcWVfoAY1nG3F2ZFriCibXpt1xfIv3097kNBbYKwwd6+Ea2yjO2h6m2HU5OIVQeYjaSm6LGjXJuH30ACnTAGyKSGO91J8zs1ESSWIZg6i8hG30Nvz76B7W91Dw2PNXw5uCPIXhdM8PDbU1bT9Eiq2tpVjSvhLCu3sRNLDSbc5EhnyKgz4Vv9faGmqeZUal0mjJs0iaNvlq5STesD25eIxAWFyUT2ve9kmZ5w4fdk2TfxygNTolm1xXxW6af+jdFuhWnTT/p3k2vW2/jzGEOQyMG0UzowfT/0/bU8Xsv/Ut94LR9Dys187FrYX0B/Km4Qvew0RZIYmenJWqm3mundpQR/uKCWebl/yA3qjxAia/cAcsfcHNeOS9duXZlyh3WlpYs+wIqARMCc0k8J/MJm/na61KcyQ9d1i2rQ7kz5/tJPtH2DwBL0aTm0aJ3CaAHTbZceNEFpakNqNurd4vmhmAKFqtGknBk3M8HLhsrpNPu7qjab3MNjcYFKj0b/r1pN0tfJX9Ou9E8VehvGFNtXQjN6lfxek27vvJP1kmwxz9H2yNlWvcQ/t2X2Ipny3gyi8BD2RtlWZzEbEFa1PpwuVoeMFSlJqobuUUoQMQ/vVfq8JZSRniWfiuo6k1ODilJ15hijzGyU5wLef76W7G2lkxjFwtm4EUfxmXcasoiUo69VLNDzWXCzMpw3fdvLpXoR2vtT3PK3efYro5cHUbkV52nplBJW5zVcO8oQRwJr3bPO5GBFWTDQMVcBknvRjCh3+uL0nTXEjXBXqeTQ2TLYipVOItN4yS1iNAIZWrENLmlyim+L20P7t9o1cmBnPVP7Zq3zQ76wKy26722PP62QGqfE7N1i21PetVdHMdlixXuuH9hen50RRgz/qU6ng4hQfmyT2QParnk+YFUCiPjGhdCx2nthgP58Mbi9u/zmivtiXjyqvDTB0y7H86sD+x+ggyMQbyLz0oUMamdPTqWPaw7Q1ZYSQgcaVFdBwR0OQ5WBUEGR+qPoKYR6pfEnQ6JPJzObHwJY3ib9FDwVMhuTdFm+oBLnnAqYHZE1o8DRVlMgcdfy0bbWh0VfmucZ6nuAy8dC9ybr97AQvQvNoE/CfThFCM+NTjL0KeHRHxg9bvMkXdb6IsjwG7GMZ36/WRp3k63a2JK7teOhlQeaIRtWEZt647TNB6o7BHVSyJsCkBplLNXidDu1JooMHNdvyxQytVc/3WQnl7jiQmLelldYJIjOZuRvPCWi4QyODyGZknpq41UmEMC0woMIvBWxpmczQziAz8rbTZigC1zECKGNftw7U4rkwXTODzLPP7rGtq9nLgoRGBpGNZAbZcd0OPiYHf856jW2o27f4ZH/3cgQ9OdHe3uXKhBNS9A9TqVnL3kLe5Lnkmvnh69Rj8Ce6CWBHQBnbLmiNmg3fdnJFfzeTmj3ZQ/z+cOoc1/Rxg6jnMO/PtxXwzEb6zNX2qSU0ZZKWLvxuQq9R3/5TcU45Td2HzaCewybIFeMa3PsFQpqcXqytNML1AI0RyVxew91ReNiTanTVHb6y1rbSuZzRq5F6JItCyt9OvcMfIMog2pzxjLg+cMXPSg1CYS9TGHGjEPbyxmhtUAUwNujsIL4o5HENFubFdu0LrUJmUXbzyHUiMUzvEdO66K4KGScSbyHXrhjbsnHsZgng3w1oZjhtWYG1M67DdXTwg6Xpw/UnTAdW/g4IEPpvDu7FUP2iWUHuDTHKUvkPlXv+CtjlK4C/GVBZKStHKTnD2wFyEKyBzaybT/zPnp8s/8fp+l8Fp3wFoAi5h0LxkVwB/7Ppk+fyhdCu1q2FHCviytfk/OWFzPzymL1E/sBKDs475SsAB6AQOZyIQ4qcnnGCkUC4XyazKiHM5DBUiIl7+n622Cu8DL/l//cnLR+MGCCe5b1TOZhBft5MjjFftgMr/0aElCgnCjb1lwy/2w8oPAzxAneGh9HpxH3CuTyoXGXlHhIjIPOn75vrpxOTkmngMC0kzB9YyfGylw/H2IpkV4FeDT3p+eOOZFrqfgr/sX3vTqpTtZZtfpn0ZQ7GENwOyL1HbxlEqbYHlOVI+brmhM4LgYxgWQx/SYnn4/d8KB6PqD5YJ40/cpjIb8+ZSv0iHhJ7GagEqwqTtRvuMSMhMHFcMA0c5vEqBGS5/snx+DrA5dWYVv7tnB7tJYvNOOqTHqNMkPjBezEq691xHXcv0fqDQYLYTqRGHlXk4L/lfNk6+AMgAW/+aAx+dk5Ud8KWFzksa9Xc/9CMN6tS31alxN5IcDswmRH0i1hJEBvysPdHDnD+8FkaXKGMOH7pTk/cIyrhu5dDbD/L0MYgrExKaGVsZsC9ZvBHDv4rP+SoAmQ+UfUoNZxbWH+Ef+MaiKpiuqjIMcKW0KjojeuH0pJPHibs/al43Asi79u4i5aMWypIPWxwbZ3cqoUjIzNlE+3ZcYqe6PSJ2OcGIui377OC2Df90ULs/cXVoKtUuFkHoa1xLMNuVBVaqfkTP1F4tSqCqCBlWFlvB4nOj97iJW9TvDZULGs0f+Qw8VmODH/lGJ+1K7fSe8tS3PMeDW38rQp/5VgSmsl8LHEbFS/cU+z9AT7jL7SdTbtjD1CnYR0FsR+pOkTsG95fQfnlYM1erZRLkPiPqtpQNe9VwNo5ovpgcTtIvKtiV3HMe1Uc2LmB7qvVlNK/3yQ2HH9VTvNbCC1s4klkAJMIJgW08uL/XvYyL4Jqa9ErjK8X/2qaNFU5+A+QOT/kqAJmBeNK17k+W4O31KKVciPH0eQ4ED5LpI33/gCkXhl3XpD41ufGi0d5/98vFzuSGkRc9HoNequ59nkvs+EOeuDW++jowUwqd7ScclKQDpAZ+wEzEujPu1+jsmsShJwr8eaEMQKEPdL2CK2PTxGh/BWfaCA2HMcklRCkVgXIiI3tZISXgXTYcKwKFTn4j8kfJdhqU1U5gDwfiRkgC/4/MhnhAgEY93Zmh4ocM9g2CqGVg0+UIjQDblzjrTn8Qffgu2jTkgQh5+Y1qdT20En6c99IJRH4hH+TeIxmPv0KHYzbRRkff043tH2R/oz6iuZFPEDPxZNLpVGHe/CCvDP5e1q+bhe1e/ghrYLW7SKce7vfE0pyKnzRg/b9RwvxBxA0uqFsOZqVgWgcvBx3EOzoJ2c5T+wCaKZAT2oQcaf4/c3SnqbmgROuh5xvx6XQA8Hv0LPjUqj9MOuGnUbGUFfb3S6KmutLZtjQID3iM40O+jKc5HBDVn7GVEOj4tss+YFeOzaEXtt0Ax07eJney76NSo74wVGryoCclMmPUVpWOrnWvinklEl/jyJeLUePjd/vV++CIHPKGSoXWpyCkr8Te/wGqf2x7TOOnxLediD1jr1Z4jhq2XqlL8a6+Mv0cMQt1KFuI0FkbBkDh1HKxV91LafqnQjthAqtlXmT0KKsoXGMc1plbxF7O0DO0vc2UNCJST5ycA7XVBpguAfTC+zeG+EjB+dwrf2wUJo77Xaxt+vJmdO5riDZkYoPUc3wOvrGCG1cRRyWuOdey6whPSznhV/vpWUFS+kbYNWwtDQ54FYIT6xb64UJMmOP3/6SGmQ+tvEI3d2kvCAz9v6QGdEbjLScS14FYPytgs6ht1HW4aOacz+ROD6auokefamz7QuGCoSL6Oj5t9PkJk2EpsaWG3CvAwjb4Pk2onJAYmw4xjlck2FGSpbT8c2m1Lh5FerfbIYgMTYc4xyuWfVwMFgOJtF5dcJwgrMSSIwNxziHa5CDFxZ90VbpQfrlOsvMPCI2BqaC47w167nQlJjcZSfL2XDlqtgYuCb6uN1ggluaHBNuSKL+qQeJ6oUJMgM3pR6gN0r9SsP8qMUbwkbT8Wkv4X0VZAa5VaGZEtpAyJ+vdCba+xGNy/JUdEMKoqwqTxLFO/v9ApD36EudhdkBTQ0EVShLOzbEKn0tQOpZaPzVqEC/hVembYn7qe6rlYkWIO5R6yuGuaHiPy73OrDGMuLpzrfplW+lEWU5ILAZcA9I+N8emplldQ+j+uPeM0HpJHLLqVO1lml62EQgKiK0MhAcjKhNDTgXlahNA8bER2SPMW+yHGhmoGkhLeAAwLmnzhNFxZ4TclJikvUQOlMNLXoo3nuDbi+9jhpnT6Obf+ov9mcOT6Vhi/5PqfIBN4Hom46v0JJW79JbJ1uJvT+ADE7P0doX6YkX6lDFkDvEHr/9SU9+49gh30knOSjCbuAA17jXYeJgbbovzDSEDeBz0JCAlSxZzqTPI8W92MvHAOSAhFaQ5fCUXxnTOosN4HMsxylveKZzkQNiS0jcLjb+zYCmR7CHXd5wb0q938X2VE622Pi3LEeGbS9HXbcWStl9WGgjJqm/xMDcaHAYj46crjuO5wY1Gt0nugG/jr8q9uhBUWkQ5je4XC5cso5EdwJX5AuvNhdERqgVNhzjHCD7ItuREdf69+oiiByTOVVsOMY5WY5dIDCnB9oZROb04Jg1tkp6GDAJ2GTgHgv8hskBcM+KUzmpyFEKcEZDa+WiT7zmGB48tI8YNXRKhAzc329tkpccOLzkRk5srPc807PGtfNLDv5zwfwE17gJP4mNjwf2/1pZDsyKLRvmeeXn+/kzxO9mVWqKhoxKIwzAfbxxmZmdc8I/QY5Vfu1gVRa5KaMAAvhHwlHlW4G1kJ09pQorWSr/oXKPP1CVZ6aFc1MW+SUnAA2WvRxmBQ1wZ7Z7Rn/HcrSTw58hjPnLjiwy3MG2lmYOB+PmBxEhQyVf3GeLWYUYPMu9P6TOLzn5Bau6kuud/0sln0Z5Ks8Y4e8Lb7kkhTalkzdK/3k3RbkX/DG6IpoBiTGTc1PhSRRDU/XKr9CiGNFczxy/cqE1a9lbjyA3gsmMLim4NTqRCukxDi2npx7GkKyeFpV8/R3hb8WbEYediTBsrbl/amCXT9VyBpCeuKXes1s17DjG7xeeu/8MsJTjQ2gkZHSk1jpe2Wu0l5yC/R8iGr1dH8Wyg52cUt23UgeqQ9+M1nxsD1zCtFfW2h4+ABipMmpE9g1gH12n9Jj5SVQMqaB/BXh0Ljdynry3FvV5UEzdoLTmi9nLBfgrh8nT903vvuM9iam0Lkpt+F2Qz+0ZV6r1BHpaKoDjKUfpQZpIFFtYqZxlMpfKKeRVlCC4KqmRJiazPDCDfm33eVNS2/pytPnc298iYW/u/DnyKkd7wZLo3BnPnHDh9xP9ORIvxXahmftU3Ef9xjqbQBVD2lDLejXo8wXjqNezw8REOND0/sJODipDJbIDgBwMFNRO/pJ2VHlJ9LVyelTk4B4m85T3sMgSEX6vi0qlh9tijZYQF44Bp08+yGxEmdCyRKETiOaO8qucQeaQLqPEWjqAfOwPQObNUzV/EEb93tb15dUPLX+2/jPGd2GXT5Z7Vh9y0mJ83UpOzaoh1GGkNppk9ZlXSQ/IzuueqFQayAISg0jD3nlV/P52obqHG8NJjspXA4AckBjpKbFilE96VOVAI4PA2PgYOJGu+Xs7kZkB4hmPoaWhwf0pZ4DJbDwGVLremMzGNIHgd91ZytTM8hlYAclGdomkL0ZoZINWZs3M51TgJAcy9ydos8zbQUVOtbbO0/KiQkEaAKZHv+e1Y5B58lx1QjvJUSVOfskBQODq4SFimz1xstgKnbhV/FYFu3takVB2B3UC8sYkxMuADcA57lTAFwyLNDmttwJtDPJiLx9bwcvkwJ/BrgWJnq/zHLUZ2JMq19R8kRcvjKGVE6fTSNKGWO2gIidh79tOYvySo9KYQ7pg42JaMpAYM6Niz4VslSCz1rqVHLtM5ZccGUg7bGWcA5Hx0uKFxVco47d4+u+qQyJ20am+tADWj6nJY50pZe8h/fbQqvfQxh8Xi6FqwKyczeRnJWv+LZVyWmuyaq4S54KqtNBjEzGkbuU34lYMLpDZzOQ4dTrbVHmYzm0HUk98XkuHihY1A5PaSg7kJkV5B4LmSU6Y/SR+XOhirZZUbTK5+2qECU2NuffsyCw3SLkn5a+SY4RMpjYdHqNq4aTvAScy8z3QzMLOfb2sZjdLeDp0AA2P1ezhXfHey5IYux7d5WP5/jDRg6q0cC/mqq3vaJYvNP7gB2K0mUFmq4ahj8mBBGK8fcfM0fRZm6aCdLxh0R5VQE7j4N6WckaHBRGuOwFy+v1Z3FYOrttB7lFgMvvTEETvSqNy3pVsJYd7UswiO/JLDkNuEAJJiQXpJqovNhyXrqh531ULz6Fxn/e1nDVJNjOMYHMBkI9lmOVLYLtbO0sAkRl2bSc5TejZeCPsd7HJ3ntmi7f6LBqERlbTczfQprkrCTMTyw7mKp91fuM1OWfpzXdrU52QmtS/mWd1pOWLiLanFqMBz+6gFhFdiOK1pXiN4K4/pOeX136iXmEFhX8uo9enh+n9fWnUdHiocCG0AxMQXX0wOTAJO0wOVRgbZ1Zy8Mm3i+zILzlMZvRssNkh99niU43eDU37wZxYQX3ffJymvOfb3QWislbOPGcYfyhN+jmYIicyzMvZtPFaZ5UPqdF1J5PaDtDOyAew+MJ9+q04h2tiARY0eM9fdJUtWlhoeR+TA421m9YeED66xogCEBr+pxxJYXRClwE5a2Y/IMhs9NON+UkrlAU3/0H7F8YIbW0FyKk25gj9X9h9NH/xJ163dev8ukdOCczyrtl5dkAF9xj8ibCjQWrZhrbKF7QttBD2WIRSFKKNHER0jG10O+af8Pqc5pccxsAXX9e76hhXabPQ0DKY1Cu/8b0f1xqPnKGbXOx0b4bukebrOJjlSwdIbQErJeRuVOppguupjI/c67/DRBLBBm4yAz6Ehm37rDtExkwjC2f0WOfFxyFn9LM7aOOWmjqBZUA7j2Q72obQwoZ/oxLRKtIJ7IU3KtH+hCxhFln1MHBjUH4O9jMIzbBqGOI8Fm4neleQ2TiTvZUco0tjfsmR01sxpI3X4MKdFc9SYkxZKh28mUoHE5067aled6+K6WAElxu0Pob+Tb/EsVtMy9csX2wnH94TTRUuj6fDtwyhCtU9X2hWCHYTznB9wMRYrHmc6ggWecsWX2uZzICpMY4LGLJuV62uz7u1PGmb8JWVC9bsBeTGCORgqNuIqxf763J4hM6qccDpGXKxsY+c8YVjdDkqXWai0tyTsQPyxOz4zek2yjKed5JjhfySYwTkog+aB1FgN8OG9pgdzoAM1AUHGgzp+Zx+zOsOOuULYEILwI6WtDRI3rDjGOW6YjNKMzG0qBcAv1XqWwAZw6yX7auTl98vfvszG6aKHNzj5EOsIse5ujx5k2fghOzcTCaI5/5uch5tfY9Xfcm/VcDlLNcH149qveN+18V0V/rmryw3lZ4X5mF4eGNTHuK8mRzLiJU508ztJavzVvh4gfkSaFbnrbBhrPm8F1bnzcAFYDUy6E9BQ/7fSY7VfB44r5ovAPUrB6cC+K1a79CacqMP2rhi/RcLYJ8bFD67h06cL+b1KH7jvBlszQVAVutywaioe6v7jefx206eqhynAgvIsce/tXwCCCCAvwP8+bQG8PeFP/VovFfZ90DFxPgrgYy5XTZt02pVWMZuO6f8mslxeuZaIr/Skx9yrMrYaMKaAc8ae56sYHavbQgWz0zDjil/NdjWtrK5nVwt8ZxdJI5qRAbkOEW+qCK/CMQjagbYtk2MQFryKgcy5BmNjFCZ7BxgHxuz8QE+xx6TMmwd/POLyMZKy40mgwzOpJxZOTP3p1s7+ON5p0gcpxcCMCMzIEe+qOYPsmZEDvKqkD179pgOT9tpKSbhmlUrvG5r0VoMDStH0LCc8aO9xw2GjOyvy7FLB64ZpwIzYmwjTCdmvTQFD4IxWVFGPHsS46lgjzMZL+7K1yxjCo0OKyFdRilXlAwkyGwNEdVKZxJhn9c1OxhWETTXM/JFJvMrXbRIEZAbvhlaBEpLF0egWJUVV3ZPIh8yM8S0WcFkG0Eja2YjmRluspvWm1ErN6hh75/OpEd8qlnecG7oGG3ObSOZAZGnnGwaOuZjnxfMNKbQzPvK7V7oV/eaGZkBbQ0Rj+bgQrMaKczNWhvGl4p/I4LGGKiASJyakV1oZJe3qM90bSJ0pxeO7Tw4I+EY8/3lJvIFGplDqLyOE9XCphilX+lKJ2ZoXyj5mKHy9QEemzGSfnxFiyWVj+2AsmKtC1h578EJqvHIGW5R1tOAAUzm+luK0uZ6573+HueW1SPxohrryXoGf5NQHBXkZu0PTEpoh9ystWHE9Yp8cXoRZIDA1atXFxscjbCl/DdL/HaCMMHcbrPwa2AyA/IxNJkdZO0MOUxmQD7GNWhpqxE65FvOux1/jPfawUhmgM8h/0Zz1pLQZqE4MaNfcWzBqq4hIq/9gYkLnYjg71obMiAbwbQciYPoGwaOEZ3DUHGRddt59N9vfxDeegd279O99pyIyIAMmBQgdYs6DwlNDyDSJHLhcpo/dZWSrJ5FPf+YsD3Va2MS+ovE+D1eW27k2MUTOoFfVn4ZEUDM4GOrF9U0YgX2MhIkO3TDXxafCyfi4XrzJzSjfeI4osQkEhNo8xzFWEMEx05rf8iQ54nAmh1GNMAJ97IHVtBIbR2Jo0fQ5EPki1MZAbJm6T6wnwhu5b3xuhFc4Qvu0qaYheasVf8BfepZO8g9RMZeDcjp3qer7oNsBTt7GnmX+QMfaoRxASr8ke3myTkkiLusCqZj1sCR8QCm2G1KWhuBy9wn6hsCEeGbvWoQ3ZA6Ud/wG+fTR5T1mWDQCP6k2K0hwmt/OH1+NPvMfs0OFSBfdpE48MnmmTGtIPdw2EWsmHXFyTD2bsAj7nR6MbHhmINbQfIVMdpEkHZ5ZA1af898/TYcg3i4BjitjQKwnF1xHjk4luU4vSzcQESoFgj82KghVKlTR3EMTz52fDLLk0xmntzcLBqJz/E9aCSyPJ3QOAGtbDYtl1nEr1n4ixkwSTbWDcEaIthys4YIk3rccpfpAjSh1Zs7DhChy27ghz2FU/mn6WEi2pg3/MZ5TGPrT+QLTA00BLFncCPRioRMZvRssNlhjDTxRKGkCvMDvR9W8qT4OgEQWSY2gAiaydXeEXsrGOWAyDKxkUZ+OczARAZpubvXOMM+wGur2K1VCKJOvuGMIKo80TkD53AN98iz+gNeGhomhtlkIzIwB53RHLHKoNMaIk6aB8A9dmt22BWMDES+IKxsR9NBIvpE3hiIoJkvIl+cATL2GPyJCOOSI18EgRzm+YDNbASc843Af0BjG+/HeVTms6e0JRpmz9AmXrm/YTddBB/v3LzVcm0UyJFJ2veVgZZy+BpgFXH99OsDRBST3cAKRzyZjXEgPTAxkDc+NhIWwDncx+XAx7jmpdmYYPIcZzJ4vjOeWNHKVoQcXt4XERAgkgysIYJQH77Hasia33q4L2K2d2gJnhYKkQxw8oaZgH5PFJA8simnDXIwdwfMikU3aHFoRjzz5woauc8+8gXgMoJ8HPNENRzKZbzH7L+Mdiy67RZO3UnhjbUWntEpX75fBqfFYnRPB5PWrr5wc37JQT0gsokDBRgIGADhEWmC6Qs4AsguXWxesKZmgjPpjeXrMy8Hbmg4V7Oj5Qn7GCCzSqNHZQ2R/Fqzg9faAMxmcxfpjSLXU1GZVK/YPNNInPFJ2yhJisSxAuedyczz6/EsqU5tAsCs/EC6dVHZwm4GweVgVqvyls57DVmb9UrY1Vl+ypG/umYRT8ALRffQnBX2KxRwgxXzDOBLJGtqNIbvIhE869MPbT303XaMiAcL6paja6Os+QUpru0Qxwn3UEBfL9YaMlgvhJddAPCWamuIFFFeswOZ40BJo32W4GYen7erfMjhsCIOKcI5+Hew9lB5WY3AM5h4xmpI3gnyIApPGuMv8MXC10syB0T4kjzRoQryS45RuYgGX2NtaFyrq1hbzSx/Lbg3xwiz3hbLfugrv6S7ZwX1ALOE4rwKmBh5XUOEobLWhgoZ8yMSh7VQfkSs5FekiRlx/SUzkB9yrCJc5GgYOzODySzb91bHxjnurnvEivxJUiEgYPWMv7ICcuyRH+VjVycq9WVso7CJZnZehiqXAggggAAC+Kug5C/gD5w+DQzu9uJPij//EcDfG2bjC9fLJLB18M8tuPXp0K8prtuNPv2dYGXb/Z3S+HcAygnjCjLgutrvscd9utiuBa4JoQGQlbuAjJBnkLzWsBqU8Ac8wAPA79czgOPrY6GqiezSlR9p/itgRmYAM7dicnMVUptpdzsYyztXy7pZ/QF3hs8c4nHPdEKP8WJ6r2vy9iI9a5ZPpRbtPKtc5QUY/UJfKmMs+c7EqRIzh3SFYII2k3zbXfunAOuKs5aWj50g+qqH1nO6TYe2aL131ItlCBa0EMbmZcDXY+OPi30mImS43xYx+yagFrlgPhN7fmL00Jdp5AezvDzW/NGkXMj1a+ygzbs9M0GJiSuxwLo0la82cGA9cQ4TNjUzk4yktrvGkE0fuYxkrW6m4a2eM8KoIVXLSYZschjNDxUYh8ytgGUGMUAnw3JgBWQ2izowktwI49BvXiMXUMD+foYA1s4MkFrezGRa/RemFcYmk5lh5p0H/xKVNDOpm9Z/2IUNBMc5JyAfZvJZjhlJ8YwdOO+j9rxM8qZa/kZzA5pZ3tjscCqX2j1GilHcxdsPOO7NYDqDP9uI0LAblseIjbUttLSqhxuQ18iFhO7dvCqQC9ipoHkEbvOmnfSfTtE+eWdSyPKY8MZCHzrUszIUIJOYtbQq8MIzkUHgD45f0R/FMc65Nbct2rVopqdTMlME8DznAXvc60RmJrEROF9zfnNHIhoBzSxvqoADP1xDVfaVzpb3Eeszg7/maac5+MOVtGk7j9GIqBWcf/Beorh7NScmO9+JvEYugGBR7iSz2QCbmAGywpQwSwP8knFv/Qa16Isl2hM4BvAcYKa1dsZ7r8UI2Vso1AXvQDPPQX/AJJMJO7SMZ3FK+ZhhZj4w2GTh3+vvvEUcPnj6stgbiW4G3APSPn5Db1rxp/X6fyA1dbOO+kajzwkqQQYIseKFj5z2T7nD1mT4OPjLAHmNmwwrJ3/WetDkuY1cMCObTGaG1ecXRGzRTlvDBURmMucGbEaB1EY4BQTIxGQiy2ZFmyOX9HvkY75H1rZmkF8OEJnJDKhoegaTeVT1Wfo5Pm5Xs6I4lxtN7S+wtg+cxTrXuU/s45feJwIT+DfvF73Q1TTCSGhoEJBNA7iHsj80YLbuM9xKhaN/a82kkOfsgCz2hxVLPLg9rBiyzzIaW8aWKp7PCg+hL0xKgjWrKtykFhrM7GUwAtp5+ZpopYYQHG14/gk448jH8N1WcNcUBF9Z/nbd7Bha/naRJJBZHniyApOeG+PyC8Pn8Gz1qubrFbJ2lgFtzZCP7YD/QpcctLRxcSXGuHkrxcKdKo1MeD56ME8cep/zNvtk6CaHvHDMgKij9HFbbdUno080fuM6UajXMzK4QakSuWAEbOYvSmqfThkgW60I34qRTQSzzzMXILruQGp+KazkqYADDhCcy8eyT7a/MDM17GD24skE5jzzfvka62XrzLA8QfOoZM3sLzCQAmLLe1X4fvF4FQn7RaEYlv3QMqllaGS2BgoRGlu+A8tYLK+vfbaAIY2rCJ9YOXKB+2RrztYCNGFKyGQFmY32LQONHlQaXoZSo73XJ5cBMjMZGJA78oNZpva0GeTJwOVj5BvddW2LkvgUGmcFYsIZNZTUfed1DFg9Y/UVsWvPqJKayQzg2Ehq/nIY/4u1NOI0oYnN9iowTrbuLwShkRishDS7S3Ov542kNpIZIepmoenGz6U/kQtcUGjsaUT19FDIx/I1lc+zEXhGrmSQ2qk3AIA5wWUG0hrl8nUzcN64scamBV5mmcBy/7QZcfytZEm2FyB7VPVZLtHgs4BM8IRu2qoOdi8OFljCdau9XdrxnFmZOj0jXzddNMhshk4jVBaRkW1puTI9trO2DJtZARkHAozmhNN1I+SuODktdsS7VjCm3SqtVsTJbzj1DTOuV3ryAlNCy/NTcAMHmTY7b/Xn8v1yI8nqfAAB5AdMbWirz6bd59QM8udZfsv9/awEEEAAAfxPwtJkCODvDZhu/bv2EomctPBzsZdtXLaL5Xv+CTZwXnFdCO3UCFKFWcPOH1g9bze8LMPsvrymCcitDDzXrLpnXe/oPZv15BrP+0NmzqcxXarlZCwz2dz0p764bMxeVOMLfN2AQoj76rhrfLfoXHnNMSDnyuUDrgvHIsWm2jKXn5/vWii2gUfe9lpx1ZX2s6M8/N/6Sz297strmrjCXK6CLld0VbHlJl9dWz4vNrl8+Fxu5H2dlCKew543/u2PPNzL+UIe/XlWLxupbvA86o7r0UzeNYtYyU8g4fu3jabfz+ygYzuTaX/MDuEo1KznQqXAADzf4KNW9O2SLXqy8HvTGyR6bn7LOqaU3MW7fyCim/XCNqZp+nOVqec8tTVNuMIweQ+tDxWuqYWOzqNlQzFdlle/tC2gvaKJfNIy6vXaYro1Vc0sa184EWEYW3YmMv62AxMt7j1MDlmV6MEUkces+URB3awd2syAuuGBKtTZ4U1n6fAmrR65DuU8XlNCI2NL39tAMT8l0/ZUnuMol0i+iaLXfCUebtbiRf1YFV+VakoPrvGeY6/A/WFEaVsp6af5SktuzNgcQaVor+cvpTQxILMskavd0t9peUfzyuMKx0jpRdfjlLLmKSpEeym0xTJxnJWhfaWDylVWemGBpHdW0cniZ8RxyTPFxUuvCqTnSNJ3VL7ak/qgyKk0rNziwUZFYZCVlbFfu3t9NZ+nQPKGb1ovGsSAHPgJoW4AlGtawgX9+sJNh6jYV5OoFq32+g9LB38IlDfF/FgiJnOqsrYww80NwgWRT742l76+72Gx9wd4fn2LNtSk+Rv6XhRUqSL0xZJ4ndR2n8WcvZp/C4PTdLnbR/oGgMyda7QUe6M8rnB2tyxcrrMg8s/dJtH0Uhli/0jr7tRv6hJxj116ZNSa9JYgMspl75uT/S6fG0/W8JJ3V6Vgav/SE2KPDXByLkJaRezg1CUiDwJu7SwD94D0VnmTyYy6QR0xKtXUjhPq/ElT+nTyoYCpgz8EyvMn45jJrUqifNXObpxMS6Nma76gJ385Jvb+As/3O6y90byPuj2MXvp8vBKpp/zqMVlktMzeTQ/n5OjLyi3veDM9MvOE2BsbNKhIVPi0QWNp7SfzaPPqZ6hwgbeow5YceimnhdjnFunpp+i2l58V5YN9fgLTD/uDtUO3mJIZqLstVJSBGamNZEbdoI4AJjPvL099xp7QMpGNGWCCq2oMGXnVzoyc0hfp2LnylLxujzj2FyVbBYvnExP+EM93nlZTFyFran+wqmRbIQ9pAly79gkSl5qw168vEufrxKVd/vy9F2q9/gCVe+xFkRYc5wWn0jLp2y+/F/tcY32oIPXhdMlMUwDMDKNm5rqC2fH0tnhKTD5uKsnLwR+kBZEnd5zjE12AcwBra4V06Wgc3DtXLwKAF2hX7AuUvnYB3V2rCv1eaaHYVuxfLRqGTi8Yro/PGCWev7l4bVr2VJLYADQwuKDGvz1WKUt1i/wqZCLECzLjt56jzEfbi232iT56mlQaY2NLJlL9VouobdDn1DBiFI17vAyNadlDKR2MvJaPjsxQ4VAPeeuq30PPr/hS31p/8i7VeKOvXh8qCdRJDFIDMD3cqFCxqooIvU5QR9HTMrxs6B9qNBbnULcyBwShWTMDaNn2W/qCzx/K59CYcSISKrTjm02pcfMqVCekZq5IzZW1O36bIDB6OBIOHRNb/L6z4pwdmMw7M/ZTl5gjgoBaK/ksDb94RhTQ4le1xuqQd4YrFTLw8Q9JQhYInB6fKUiNDcd331ZDXHcqH2BT9imK2DeP9i7ZSCGxz4p9RnIW3T7lJaEZnUKW8lo+MjgAGGQ2IvHsRUpPz6Rv3qxFE7uUsc0b0mzU6oLATGwi+nCSmsbmOuE6EvV0NdVLO08c8ZMXqb16OWD0Q/PYxXJBQ+cGIDVRb4qhqUraiwEyM4FXbV6nd5vdfYdaKkDmdw6GE7UIpyt3hlFapLZq64nEX6h0eAk1IQaAvM1rd6Lkj6LplmohgsjA5aRU6kEhNLNDFLWeN5YqPzfcJ6+wHVHhhxuHUJHkLLqQeIiuxmvmCoB2/MLCheibjEgaHnnO0WzJa/mIRmr0ISI6RN+0Kkj7+5AgLwAihxcrrKctPfUoHTnqvQimDHYbLTXtHXok8X3qufz/qFM70jUytPaS5UTT675P9dIyRVn4g/Npxynx4nGhndmOBkBqRsGj5y+KTwhCzkHWQV/stN3zMgLu+RZcZYsWthz9cWtpvesut6TuETGErjwSRp3f14Z6galdx4hG3gTilUmt8WL2BqGNTyRa94y4srWlLZwwO3INEWXTa7M80dpGvJ/2IM0d2dCHjFzhcKud3mYYNbl4RZD5SJrnc4w45ibh95D3jCj2aJhSmV7oM8yrfF67sR6lrzlFRFpXnhWQpqBmWtjcwdWHqGFZD5kTLnraKSB3ebrTqXi8AOKSILWmkZnMwN4Hy1L2q9YhWagLM2f/JYVDiNKO066041S0Uhmf9BQEITEaxOucwJywQ/LuWEFmhNc8XS3UcX5p7oc2gj/JKrbmzPjxwsS4kF1SF9N74QiKCCvmVwFTulS5FYvrz37Za4gowKphJenJWam2aerepQWFDYaZkkntS35AVUuUpGr3Vqakg/vpfXJ3VSmgZlwyFQnXPu9LM65Q5Zws2l8wiAZW0h42W1rDCnGh++mzT9t7lc9nd2yhiBbFiDzKXxkgrwwQu2ZhTVOnH8XiRp5IdTvgZR2T3ZSmZz0mjm+qW51+WfkjlWjzmOVj4MOTs8j13ctauB3qhiqpN3CFyQFigtQc5AhtbQYmshOZ0QgEoJExqCID5+qEzNAHWvwxQXqX/l2Qbu++k+T5yKij75O19VWrpny3gyi8BD2RtlWZzEbEFa1PpwuVoeMFSlJqobuUEoIKQ6hW7feaCHsZiOs6klKDi1N25hmizG+U5JghL+Xz/KuXKCi2BDV0C2YSy3uyMTfyE0ZS0+6ttDW8lfiLHvdU1utwsUsLEJGh29CsbZnYZrAjMgOJAUnxO0ahx0dFQwO3x56nqp3uFWQGqTctySTyV0MT0bKl0VS5svcEJSqa2Q4r1u+mKiafPyecnhNFDf6oT6WCi1N8bBJFNKoGxU/Zr76tXC6MvJSPMDu62S/uCUza8KvQzk51xu2C80ezhDYW2jmiuldbAXm3g0xqo+lhVocMn6FvKzPCHzhlWBWQ060PuQYNLE7/6RQhyCyWb1MUgOcjGy4SPgAMrKUtExpBCA32nVSUqAH2cdP2ngbN96t/pCq9PT1DZvazDFE+D73salL3NUFiaOaN2z4joteoY4UOFElqw9Z5LR9jmmAGwtww084wORDdmdu6ZVMDC9fxcc5m53yizlFHsrVsrMPj82Jyna6/BCjoX+cN8PKQ2zaqtbL3Fp5P2fOT1/MrF33i9dspY5AxpVttr2dSdqz3+v39fOdljGVA5oL5CV4yOref7Bo3wZNWFeS1fIxp+njM+15uD7nJF/KAvPAIs5xXf0adua2FvbHO5DoNIIAAAgjg7w7HRd85A0bbCZ8Af+wpeeRM5Tnj/XYjbyryjJ9VY8X4KwMwpik3Mhj+lo8R+Vk+/2TYzuAPB3YAPhAVQ9roBEbhLdr/ED1TWW3mfdxvJcsMPBQPvxJMKVWnai3R8S9PSybPuWc3C6pZxWOFVRP4/YLGLR3hJaZhxzF+yTBCXurCn5cD5WU37ZrdBOz/NpjOAo8CguMPAIcgRuW6I4UWwnXNgd3bPdKKnJAFh/PKjWvr8liWE6GBfo89rk8gWSzU7ezixtkUbZRNZQ1ypLtieW0w46I0ClaYBw2OHFLSspADMl886+3xVbhYGZBaSYaThlUhNGtlkNluCi0MGjktHf1vga6hPSQNdYlIDjfgEARUfMTbv9YnesMGTGbs+dgJ8CvpU7ErfZqupcVIZAbOM6lVACJj0aJixTzDuFgOmEmtCiOZxUtiILgqUPbG5TvkGV3NgGcQmsTD9U7D9rnV/v806NPpcpQFLf2BvnvXWzPD5DBCi95Q85pq1ld7GaDt8YJoL4fvXMsM/grgN4iN6X1BWitSqwAE4JW5jLBarYuRV/vWDmZkBozTFBuBMsKEPZj1FIDrp7bmiC/kCYJUNP8/GcJ9FJmUoywYILIZmQGr6A0zgMSQw9reX8BetoPTdRnQxmabFdieh1sAhv65Mdzi5dnikVPHj4sNwLnrSRj8l+r/+XPvPxm6ySG04gR3xLJ7Nkz4/ALQrFbEVsWP7wwUt8KOVsUvhw6KW7XRwSB6kDxeaQyQWcWRx13xploaBMcCoHbkQMgUTdB8pkHqrGR43XkjK7kLBVVpodyDAjk7P9X8XgLIH5hO1ohhXfj2zluQI7QqCN1jTBWqGBEshnURtfFI7dI0LvqCLQm4cQlH/B7PDNBlbdsSSTUi6tL9jeZYPo9nMUvp/RGtxEpa+AQPfOUNmjjjI9Oc4x47QkIeejcSErfzSrc6QGa+ZiaD84FpAXyIvL01UZ1VuqygKi2of9PbqHxZDPKS8B+GD4RV2tjkOH8qW5dR9K5SjvkxAnJ41tgT54tR6aJnhQnitJrAvw0+iwaBzCBuclIqPfcsLld35zmVMK87ojEWPu32cVQAyAzXz5mLPqbHK7cSZIbDPtE2QmjV/Y3m2HZRYWUBxpBBbwhSA0xsJrudzcmk6ThGW9gGDUBuFJ49e1pfntlOBn8tAJDWTEPL+HQVnOaJ+rRGrwqcejxgm1xeoAlg0wndk3HPa4sy4bzdy4DrUoNPLPMBYDkQnMcqA+i2s5Pzb4JXL8f+eWPp/bRgSp4fTafPZtKdxTwO7/jdMKKZiNbIDUDq+H2LDI9usxWF5QnOldPC1jPPpRCVJhr4oTZfBBObF16UiS8DAQzsDitrZxCZgcYirhE9bpseJrOx/9mIwTOW02D0emzbQStXTvYhs/vF8TpvXMuG17rBSmRmPR7c94xl5Zi8cl+001o2/1Z42dAIGXogdIxlXkH0Lz6uShS5hhZ8KC/sYo12xZ6mHl0rCYd8xqQ+31Kh0/to2zltQRgraH2nmufzprnek8TIfau8uKepuVC0cAGQOkTy8Za77ADuk7YzW1RXuwIO74mmbt3fFMdta/r6SePlY1LLCzQZATJbvaiAKJ9YTRNbAddAePzf8Fjvl+jfCMeZkxAzB3ua8eGOUrTvw5rChlbB8rNfU/zCs3TsnOf+/p+2F9EmNe8x72YCZHJCG5ktcBn9/L1K012B1A+3esmFaBuYGxV/jaOCT39AL7V/iFLPnKWPe/S1bRQiLTzaZjXEDBJXqN5MmCIwSdqFFKSKZYv52M+QheU/kEcmM5saM6K1SJBXml0R16xeVKRBXp9meGysIO6JC7/RidXxerWULnKrfuzUxvi3wJHQ+YW77zghSAzTIzfg9Z+xvJd8rIp1q78UZIR2TqeGlDD2LVo6lkRjUGjsI5rNawXLBqe7QQgyy1ieWogo1bwxyLJgI4O4niH9IP3YbuSTe2zwfy8U3UMcry4T2AjV7r1/OhwJfTQ22suWzg2gnVvX/12QGaRetflmiqDflURxb0dKDBaFP0cNXp8niGn3mTUDD6zcfGShvj4MzuH3wRs8q+WqAhrZDExsJwLx8HmFy+MpqFuOezCpsEt0Tw54jWiutekHMKlBZtle5v/NTRn9G+A1FRgKY2uKt8NNarb3crnotssNQOa1q11iD3ID3fqozS6ERS6Nvgr4jfP+oPDZPaJLSwZ+43xuAL+NivVfLIA9A+aGE5kZV35JpwOXvOdna/B8G3FeBfw/KAszXw6r8/9zwNstRyngtzE6Q47esAOelaNL8FuOPnEC7udNvtfqvBX+1+QA/pZRAAEEEEAAAQQQQAABBPC/B79WJbIaVDBCtZUfQAD5DWVCs4OPEWZDs2YL2gcQwPWA5RorMqzIbIWY0a8oa/MAAshPKBE6gAD+KXAktFE7w8mFnWZkwMzAxgho6QD+CjgSWgaInBWuzdtrBlyTSR1AANcbjs5JMuBT+xsikon0xmDKXs1LDRo5DfuOD9vmgXtKAj0hAVwLKBEaPRllQrVFJ7lXg4nM4N+hVbWJXIzXAY7NQzgTlv8NkDqA/IajyeF2SBdELlinriCqkbwygrs+Ka53j/zJVAuDzP5EfwQQgD9Q0tAyQFQ7pL/nz3I3AQSQv/BrYAV2shFmpoWVdmazAw7pKnNpBBCAv7CdfVQWhgahXcCmDBCf4+YYAXs5gOsBH0JzL4TJ5IE+56yArjujNjcSPIAArgW8GoU8iGIkM2A2l4QZzMgMgOBmJksAAeQnvBavNxJZ1cSwg5mNHUAA1wqW3XZ2ZDa7ZkfcAKkDuF4QhDb6a1gNnjB4kEUGD6hYIUDqAK4HfDS0kcxmjkgA7sMmD7QYYfTrCJA6gGsN0Q/NGlomMw+giHmjpalaVbHlbKj+LJ6Z3aW5eBRyA/3QAVwreHXbwZTYsDzGdGCkXbW6pmmwW6wG4P7n7pHkYlIHEMC1go/JYTfK50ReO4DYTsPmAQSQV+hD33ZunfI8aSC1vOKSFcmtZo4PuI8GcC3h6MsBAvKACBp5PDEgE9tIaBBZtpcDQ94BXE8oedvBtkaD0e2jIdI3tlGwF5l56TAms1M3XgABXAsoEVoGCAtb+IXF2wyr0BYJNPoC+MthOVIYQAD/RNgSmu1np5FDM2AQBdpcdbalAALID9g2Cu3IaGzs+XNvAAEEEEAACvh/dCbv48skwFsAAAAASUVORK5CYII=", idx: {"druid": {"x": 0, "y": 0, "w": 18, "h": 18, "cloth": ["#beb050", "#8e8e37", "#5d6527"], "skin": ["#edd1d6", "#f3bfad", "#de9e8c", "#f6a371"], "hair": []}, "ranger": {"x": 18, "y": 0, "w": 18, "h": 18, "cloth": ["#72e27f", "#1b4b4f", "#a4ffa6", "#327962"], "skin": ["#edd1d6", "#f3bfad", "#de9e8c", "#f6c4a6"], "hair": []}, "wizard": {"x": 36, "y": 0, "w": 18, "h": 18, "cloth": ["#a9d4fb", "#586dd0", "#789eec", "#5042ac"], "skin": ["#edd1d6", "#f3bfad", "#f6a371", "#dacdc1"], "hair": []}, "paladin": {"x": 54, "y": 0, "w": 18, "h": 18, "cloth": ["#cd7900", "#30b3a7", "#1e5459", "#86f1d6", "#ac162d", "#238585", "#4ddbc2", "#8cd590", "#d31212"], "skin": ["#edd1d6", "#f3bfad", "#de9e8c", "#c7935d"], "hair": []}, "fighter": {"x": 72, "y": 0, "w": 18, "h": 18, "cloth": ["#ae5800", "#fea464", "#7e0e13", "#ba3900", "#fc6a08"], "skin": ["#edd1d6", "#f3bfad", "#de9e8c", "#c7935d"], "hair": []}, "naga_blue": {"x": 90, "y": 0, "w": 18, "h": 18, "cloth": ["#5042ac", "#392269", "#04aeae", "#006f6f", "#789eec", "#a9d4fb", "#4ddbc2", "#586dd0", "#048e8e", "#a5e5da"], "skin": ["#c7935d", "#e84444"], "hair": []}, "naga_gold": {"x": 108, "y": 0, "w": 18, "h": 18, "cloth": ["#beb050", "#8e8e37", "#f26e26", "#5d6527"], "skin": ["#c7935d"], "hair": []}, "naga_spear": {"x": 126, "y": 0, "w": 18, "h": 18, "cloth": ["#a9d4fb", "#398dd5", "#3056ac", "#353287"], "skin": ["#e84444"], "hair": []}, "naga_pink": {"x": 144, "y": 0, "w": 18, "h": 18, "cloth": ["#ca4464", "#7c2c52", "#cc75af", "#fbb3e6", "#4ddbc2"], "skin": ["#ecb2a4", "#edd1d6", "#f17878", "#c7935d"], "hair": []}, "naga_green": {"x": 162, "y": 0, "w": 18, "h": 18, "cloth": ["#a9d4fb", "#72e27f", "#ae5800", "#586dd0", "#789eec", "#c1f567", "#3056ac", "#1b4b4f", "#94cc47", "#327962"], "skin": ["#c7935d", "#e84444"], "hair": []}, "villager": {"x": 0, "y": 18, "w": 18, "h": 18, "cloth": ["#3056ac", "#dfb2c6", "#398dd5", "#a9d4fb", "#353287"], "skin": [], "hair": []}, "peasant": {"x": 18, "y": 18, "w": 18, "h": 18, "cloth": ["#fea464", "#dfb2c6", "#a5e5da", "#ac2027"], "skin": ["#dd8944"], "hair": []}, "merchant": {"x": 36, "y": 18, "w": 18, "h": 18, "cloth": ["#891a37", "#c74453", "#dfb2c6", "#aa1e42"], "skin": ["#ea7e82"], "hair": []}, "maiden": {"x": 54, "y": 18, "w": 18, "h": 18, "cloth": ["#dfb2c6"], "skin": [], "hair": []}, "elder": {"x": 72, "y": 18, "w": 18, "h": 18, "cloth": ["#dfb2c6", "#7e0e13", "#ba3900", "#fc6a08"], "skin": ["#edd1d6", "#f3bfad", "#dacdc1"], "hair": []}, "archer": {"x": 90, "y": 18, "w": 18, "h": 18, "cloth": ["#682a19", "#a15735", "#c7935d", "#dab580"], "skin": [], "hair": []}, "shaman": {"x": 108, "y": 18, "w": 18, "h": 18, "cloth": ["#563890", "#8a5cc0", "#c6a0e8"], "skin": [], "hair": []}, "goblinboss": {"x": 126, "y": 18, "w": 18, "h": 18, "cloth": [], "skin": [], "hair": []}, "koboldsling": {"x": 144, "y": 18, "w": 18, "h": 18, "cloth": [], "skin": [], "hair": ["#e07a1a"]}, "koboldmage": {"x": 162, "y": 18, "w": 18, "h": 18, "cloth": ["#891a37", "#c7203c"], "skin": [], "hair": ["#e07a1a"]}, "orchunter": {"x": 0, "y": 36, "w": 18, "h": 18, "cloth": ["#682a19", "#a15735", "#c7935d", "#dab580"], "skin": [], "hair": []}, "orcmage": {"x": 18, "y": 36, "w": 18, "h": 18, "cloth": ["#563890", "#8a5cc0", "#c6a0e8", "#c7935d", "#dab580"], "skin": [], "hair": []}, "orcchief": {"x": 36, "y": 36, "w": 18, "h": 18, "cloth": ["#891a37", "#c7203c", "#c7935d", "#dab580"], "skin": [], "hair": []}, "bonearcher": {"x": 54, "y": 36, "w": 18, "h": 18, "cloth": [], "skin": [], "hair": []}, "skelguard": {"x": 72, "y": 36, "w": 18, "h": 18, "cloth": [], "skin": [], "hair": []}, "boneknight": {"x": 90, "y": 36, "w": 18, "h": 18, "cloth": ["#c7203c"], "skin": [], "hair": []}, "ghast": {"x": 108, "y": 36, "w": 18, "h": 18, "cloth": [], "skin": [], "hair": []}, "barbarian": {"x": 126, "y": 36, "w": 18, "h": 18, "cloth": [], "skin": ["#b8746a", "#c7935d", "#f6c4a6", "#de9e8c"], "hair": ["#e07a1a"]}, "cleric": {"x": 144, "y": 36, "w": 18, "h": 18, "cloth": [], "skin": ["#c7935d", "#de9e8c", "#f6c4a6"], "hair": ["#e0c8a0"]}, "rogue": {"x": 162, "y": 36, "w": 18, "h": 18, "cloth": [], "skin": ["#f6c4a6"], "hair": []}, "monk": {"x": 0, "y": 54, "w": 18, "h": 18, "cloth": [], "skin": ["#f6c4a6", "#de9e8c"], "hair": ["#e07a1a", "#e0c8a0"]}, "goblin": {"x": 18, "y": 54, "w": 18, "h": 18, "cloth": ["#682a19", "#a15735", "#c7935d", "#dab580"], "skin": [], "hair": []}, "kobold": {"x": 36, "y": 54, "w": 18, "h": 18, "cloth": [], "skin": [], "hair": ["#e07a1a"]}, "orc": {"x": 54, "y": 54, "w": 18, "h": 18, "cloth": ["#682a19", "#a15735", "#c7935d", "#dab580"], "skin": [], "hair": []}, "skeleton": {"x": 72, "y": 54, "w": 18, "h": 18, "cloth": [], "skin": [], "hair": []}, "ghoul": {"x": 90, "y": 54, "w": 18, "h": 18, "cloth": [], "skin": [], "hair": []}, "vampirelord": {"x": 108, "y": 54, "w": 18, "h": 18, "cloth": ["#891a37", "#c7203c"], "skin": [], "hair": []}, "vampspawn": {"x": 126, "y": 54, "w": 18, "h": 18, "cloth": [], "skin": [], "hair": []}, "gunslinger": {"x": 144, "y": 54, "w": 18, "h": 18, "cloth": [], "skin": [], "hair": []}, "demon": {"x": 162, "y": 54, "w": 18, "h": 18, "cloth": ["#891a37", "#c7203c"], "skin": [], "hair": []}, "smith": {"x": 0, "y": 72, "w": 18, "h": 18, "cloth": ["#682a19", "#a15735"], "skin": [], "hair": ["#e07a1a"]}, "hyrum": {"x": 18, "y": 72, "w": 18, "h": 18, "cloth": ["#682a19", "#a15735", "#c7935d"], "skin": [], "hair": []}, "b_rat": {"x": 36, "y": 72, "w": 16, "h": 16, "cloth": ["#ea7e82", "#ff4a4a"], "skin": [], "hair": []}, "b_wolf": {"x": 54, "y": 72, "w": 16, "h": 16, "cloth": [], "skin": [], "hair": []}, "b_bear": {"x": 72, "y": 72, "w": 16, "h": 16, "cloth": ["#a15735", "#c7935d", "#dab580", "#682a19"], "skin": [], "hair": []}, "b_spider": {"x": 90, "y": 72, "w": 16, "h": 16, "cloth": ["#c7203c", "#891a37"], "skin": [], "hair": []}, "b_bat": {"x": 108, "y": 72, "w": 16, "h": 16, "cloth": ["#ff4a4a"], "skin": [], "hair": []}, "b_ooze": {"x": 126, "y": 72, "w": 16, "h": 16, "cloth": ["#4ac06a", "#9af08a"], "skin": [], "hair": []}, "b_ghost": {"x": 144, "y": 72, "w": 16, "h": 16, "cloth": [], "skin": [], "hair": []}, "b_mimic": {"x": 162, "y": 72, "w": 16, "h": 16, "cloth": ["#a15735", "#c7203c", "#c7935d", "#682a19", "#891a37"], "skin": [], "hair": []}, "b_lurker": {"x": 0, "y": 90, "w": 16, "h": 16, "cloth": [], "skin": [], "hair": []}, "b_tentacle": {"x": 18, "y": 90, "w": 16, "h": 16, "cloth": ["#c6a0e8", "#8a5cc0", "#563890"], "skin": [], "hair": []}, "druid_h": {"x": 36, "y": 90, "w": 18, "h": 18, "cloth": ["#beb050", "#8e8e37", "#5d6527"], "skin": ["#edd1d6", "#f3bfad", "#de9e8c", "#f6a371"], "hair": []}, "ranger_h": {"x": 54, "y": 90, "w": 18, "h": 18, "cloth": ["#72e27f", "#1b4b4f", "#a4ffa6", "#327962"], "skin": ["#edd1d6", "#f3bfad", "#de9e8c", "#f6c4a6"], "hair": []}, "wizard_h": {"x": 72, "y": 90, "w": 18, "h": 18, "cloth": ["#a9d4fb", "#586dd0", "#789eec", "#5042ac"], "skin": ["#edd1d6", "#f3bfad", "#f6a371", "#dacdc1"], "hair": []}, "paladin_h": {"x": 90, "y": 90, "w": 18, "h": 18, "cloth": ["#cd7900", "#30b3a7", "#1e5459", "#86f1d6", "#ac162d", "#238585", "#4ddbc2", "#8cd590", "#d31212"], "skin": ["#edd1d6", "#f3bfad", "#de9e8c", "#c7935d"], "hair": []}, "ricky": {"x": 108, "y": 90, "w": 18, "h": 18, "cloth": ["#beb050", "#b3794d", "#682a19", "#c8685e", "#8e8e37", "#cb804a", "#dab580", "#f6a371", "#a15735", "#a8484a", "#5d6527"], "skin": [], "hair": []}, "fighter_b": {"x": 126, "y": 90, "w": 18, "h": 18, "cloth": ["#5a0c14", "#7e0e13", "#8a1820", "#b8282c", "#d84848"], "skin": ["#c7935d"], "hair": []}, "paladin_b": {"x": 144, "y": 90, "w": 18, "h": 18, "cloth": ["#103a3e", "#1e5459", "#238585", "#30b3a7"], "skin": [], "hair": []}, "ranger_b": {"x": 162, "y": 90, "w": 18, "h": 18, "cloth": ["#1b4b4f", "#24584a", "#327962", "#53a96f", "#72e27f", "#a4ffa6"], "skin": ["#f3bfad", "#f6c4a6"], "hair": []}, "wizard_b": {"x": 0, "y": 108, "w": 18, "h": 18, "cloth": ["#3e3290", "#5042ac", "#586dd0", "#789eec", "#a9d4fb"], "skin": ["#dacdc1", "#edd1d6", "#f3bfad"], "hair": []}, "druid_b": {"x": 18, "y": 108, "w": 18, "h": 18, "cloth": ["#44563e", "#5d6527", "#8e8e37", "#beb050"], "skin": ["#de9e8c", "#edd1d6", "#f3bfad", "#f6a371"], "hair": []}, "barbarian_b": {"x": 36, "y": 108, "w": 18, "h": 18, "cloth": [], "skin": ["#b8746a", "#c7935d", "#de9e8c", "#f6c4a6"], "hair": ["#e07a1a", "#f0a040"]}, "rogue_b": {"x": 54, "y": 108, "w": 18, "h": 18, "cloth": [], "skin": ["#f6c4a6"], "hair": []}, "cleric_b": {"x": 72, "y": 108, "w": 18, "h": 18, "cloth": [], "skin": ["#c7935d", "#f3bfad"], "hair": ["#c0a070", "#d4b888", "#e0c8a0"]}, "monk_b": {"x": 90, "y": 108, "w": 18, "h": 18, "cloth": [], "skin": ["#de9e8c", "#e8b090", "#f6c4a6"], "hair": ["#e07a1a", "#e0c8a0"]}, "gunslinger_b": {"x": 108, "y": 108, "w": 18, "h": 18, "cloth": [], "skin": [], "hair": []}, "ogre": {"x": 0, "y": 126, "w": 32, "h": 32, "cloth": [], "skin": []}}, img: null, ready: false };
+const ART = { uri: "data:image/png;base64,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", idx: {"druid": {"x": 0, "y": 0, "w": 18, "h": 18, "cloth": ["#beb050", "#5d6527", "#8e8e37"], "skin": ["#de9e8c", "#f3bfad", "#edd1d6", "#f6a371"], "hair": []}, "ranger": {"x": 18, "y": 0, "w": 18, "h": 18, "cloth": ["#327962", "#72e27f", "#a4ffa6", "#1b4b4f"], "skin": ["#de9e8c", "#f6c4a6", "#f3bfad", "#edd1d6"], "hair": []}, "wizard": {"x": 36, "y": 0, "w": 18, "h": 18, "cloth": ["#789eec", "#a9d4fb", "#5042ac", "#586dd0"], "skin": ["#dacdc1", "#f3bfad", "#edd1d6", "#f6a371"], "hair": []}, "paladin": {"x": 54, "y": 0, "w": 18, "h": 18, "cloth": ["#d31212", "#cd7900", "#30b3a7", "#86f1d6", "#8cd590", "#238585", "#1e5459", "#ac162d", "#4ddbc2"], "skin": ["#de9e8c", "#f3bfad", "#edd1d6", "#c7935d"], "hair": []}, "fighter": {"x": 72, "y": 0, "w": 18, "h": 18, "cloth": ["#ae5800", "#fc6a08", "#fea464", "#ba3900", "#7e0e13"], "skin": ["#de9e8c", "#f3bfad", "#edd1d6", "#c7935d"], "hair": []}, "naga_blue": {"x": 90, "y": 0, "w": 18, "h": 18, "cloth": ["#a9d4fb", "#586dd0", "#006f6f", "#a5e5da", "#04aeae", "#789eec", "#4ddbc2", "#392269", "#048e8e", "#5042ac"], "skin": ["#e84444", "#c7935d"], "hair": []}, "naga_gold": {"x": 108, "y": 0, "w": 18, "h": 18, "cloth": ["#beb050", "#5d6527", "#8e8e37", "#f26e26"], "skin": ["#c7935d"], "hair": []}, "naga_spear": {"x": 126, "y": 0, "w": 18, "h": 18, "cloth": ["#3056ac", "#398dd5", "#a9d4fb", "#353287"], "skin": ["#e84444"], "hair": []}, "naga_pink": {"x": 144, "y": 0, "w": 18, "h": 18, "cloth": ["#cc75af", "#7c2c52", "#fbb3e6", "#4ddbc2", "#ca4464"], "skin": ["#ecb2a4", "#f17878", "#edd1d6", "#c7935d"], "hair": []}, "naga_green": {"x": 162, "y": 0, "w": 18, "h": 18, "cloth": ["#3056ac", "#327962", "#ae5800", "#72e27f", "#789eec", "#c1f567", "#a9d4fb", "#94cc47", "#586dd0", "#1b4b4f"], "skin": ["#e84444", "#c7935d"], "hair": []}, "villager": {"x": 0, "y": 18, "w": 18, "h": 18, "cloth": ["#3056ac", "#a9d4fb", "#353287", "#dfb2c6", "#398dd5"], "skin": [], "hair": []}, "peasant": {"x": 18, "y": 18, "w": 18, "h": 18, "cloth": ["#a5e5da", "#fea464", "#ac2027", "#dfb2c6"], "skin": ["#dd8944"], "hair": []}, "merchant": {"x": 36, "y": 18, "w": 18, "h": 18, "cloth": ["#aa1e42", "#c74453", "#891a37", "#dfb2c6"], "skin": ["#ea7e82"], "hair": []}, "maiden": {"x": 54, "y": 18, "w": 18, "h": 18, "cloth": ["#dfb2c6"], "skin": [], "hair": []}, "elder": {"x": 72, "y": 18, "w": 18, "h": 18, "cloth": ["#dfb2c6", "#fc6a08", "#ba3900", "#7e0e13"], "skin": ["#dacdc1", "#f3bfad", "#edd1d6"], "hair": []}, "archer": {"x": 90, "y": 18, "w": 18, "h": 18, "cloth": ["#682a19", "#a15735", "#c7935d", "#dab580"], "skin": [], "hair": []}, "shaman": {"x": 108, "y": 18, "w": 18, "h": 18, "cloth": ["#563890", "#8a5cc0", "#c6a0e8"], "skin": [], "hair": []}, "goblinboss": {"x": 126, "y": 18, "w": 18, "h": 18, "cloth": [], "skin": [], "hair": []}, "koboldsling": {"x": 144, "y": 18, "w": 18, "h": 18, "cloth": [], "skin": [], "hair": ["#e07a1a"]}, "koboldmage": {"x": 162, "y": 18, "w": 18, "h": 18, "cloth": ["#891a37", "#c7203c"], "skin": [], "hair": ["#e07a1a"]}, "orchunter": {"x": 0, "y": 36, "w": 18, "h": 18, "cloth": ["#682a19", "#a15735", "#c7935d", "#dab580"], "skin": [], "hair": []}, "orcmage": {"x": 18, "y": 36, "w": 18, "h": 18, "cloth": ["#563890", "#8a5cc0", "#c6a0e8", "#c7935d", "#dab580"], "skin": [], "hair": []}, "orcchief": {"x": 36, "y": 36, "w": 18, "h": 18, "cloth": ["#891a37", "#c7203c", "#c7935d", "#dab580"], "skin": [], "hair": []}, "bonearcher": {"x": 54, "y": 36, "w": 18, "h": 18, "cloth": [], "skin": [], "hair": []}, "skelguard": {"x": 72, "y": 36, "w": 18, "h": 18, "cloth": [], "skin": [], "hair": []}, "boneknight": {"x": 90, "y": 36, "w": 18, "h": 18, "cloth": ["#c7203c"], "skin": [], "hair": []}, "ghast": {"x": 108, "y": 36, "w": 18, "h": 18, "cloth": [], "skin": [], "hair": []}, "barbarian": {"x": 126, "y": 36, "w": 18, "h": 18, "cloth": [], "skin": ["#c7935d", "#f6c4a6", "#de9e8c", "#b8746a"], "hair": ["#e07a1a"]}, "cleric": {"x": 144, "y": 36, "w": 18, "h": 18, "cloth": [], "skin": ["#c7935d", "#f6c4a6", "#de9e8c"], "hair": ["#e0c8a0"]}, "rogue": {"x": 162, "y": 36, "w": 18, "h": 18, "cloth": [], "skin": ["#f6c4a6"], "hair": []}, "monk": {"x": 0, "y": 54, "w": 18, "h": 18, "cloth": [], "skin": ["#f6c4a6", "#de9e8c"], "hair": ["#e07a1a", "#e0c8a0"]}, "goblin": {"x": 18, "y": 54, "w": 18, "h": 18, "cloth": ["#682a19", "#a15735", "#c7935d", "#dab580"], "skin": [], "hair": []}, "kobold": {"x": 36, "y": 54, "w": 18, "h": 18, "cloth": [], "skin": [], "hair": ["#e07a1a"]}, "orc": {"x": 54, "y": 54, "w": 18, "h": 18, "cloth": ["#682a19", "#a15735", "#c7935d", "#dab580"], "skin": [], "hair": []}, "skeleton": {"x": 72, "y": 54, "w": 18, "h": 18, "cloth": [], "skin": [], "hair": []}, "ghoul": {"x": 90, "y": 54, "w": 18, "h": 18, "cloth": [], "skin": [], "hair": []}, "vampirelord": {"x": 108, "y": 54, "w": 18, "h": 18, "cloth": ["#891a37", "#c7203c"], "skin": [], "hair": []}, "vampspawn": {"x": 126, "y": 54, "w": 18, "h": 18, "cloth": [], "skin": [], "hair": []}, "gunslinger": {"x": 144, "y": 54, "w": 18, "h": 18, "cloth": [], "skin": [], "hair": []}, "demon": {"x": 162, "y": 54, "w": 18, "h": 18, "cloth": ["#891a37", "#c7203c"], "skin": [], "hair": []}, "smith": {"x": 0, "y": 72, "w": 18, "h": 18, "cloth": ["#682a19", "#a15735"], "skin": [], "hair": ["#e07a1a"]}, "hyrum": {"x": 18, "y": 72, "w": 18, "h": 18, "cloth": ["#682a19", "#a15735", "#c7935d"], "skin": [], "hair": []}, "mindflayer": {"x": 36, "y": 72, "w": 18, "h": 18, "cloth": ["#563890", "#8a5cc0", "#c6a0e8"], "skin": [], "hair": []}, "cambion": {"x": 54, "y": 72, "w": 18, "h": 18, "cloth": ["#682a19", "#891a37", "#c7203c"], "skin": [], "hair": []}, "nighthag": {"x": 72, "y": 72, "w": 18, "h": 18, "cloth": ["#563890", "#8a5cc0"], "skin": [], "hair": []}, "satyr": {"x": 90, "y": 72, "w": 18, "h": 18, "cloth": ["#a15735"], "skin": [], "hair": []}, "minotaur": {"x": 108, "y": 72, "w": 18, "h": 18, "cloth": ["#682a19", "#a15735", "#c7935d", "#dab580"], "skin": [], "hair": []}, "golem": {"x": 126, "y": 72, "w": 18, "h": 18, "cloth": [], "skin": [], "hair": []}, "quickling": {"x": 144, "y": 72, "w": 18, "h": 18, "cloth": ["#563890", "#8a5cc0", "#c6a0e8"], "skin": [], "hair": []}, "shadowdemon": {"x": 162, "y": 72, "w": 18, "h": 18, "cloth": [], "skin": [], "hair": []}, "imp": {"x": 0, "y": 90, "w": 18, "h": 18, "cloth": ["#891a37", "#c7203c"], "skin": [], "hair": []}, "b_rat": {"x": 18, "y": 90, "w": 16, "h": 16, "cloth": ["#ea7e82", "#ff4a4a"], "skin": [], "hair": []}, "b_wolf": {"x": 36, "y": 90, "w": 16, "h": 16, "cloth": [], "skin": [], "hair": []}, "b_bear": {"x": 54, "y": 90, "w": 16, "h": 16, "cloth": ["#682a19", "#dab580", "#c7935d", "#a15735"], "skin": [], "hair": []}, "b_spider": {"x": 72, "y": 90, "w": 16, "h": 16, "cloth": ["#891a37", "#c7203c"], "skin": [], "hair": []}, "b_bat": {"x": 90, "y": 90, "w": 16, "h": 16, "cloth": ["#ff4a4a"], "skin": [], "hair": []}, "b_ooze": {"x": 108, "y": 90, "w": 16, "h": 16, "cloth": ["#9af08a", "#4ac06a"], "skin": [], "hair": []}, "b_ghost": {"x": 126, "y": 90, "w": 16, "h": 16, "cloth": [], "skin": [], "hair": []}, "b_mimic": {"x": 144, "y": 90, "w": 16, "h": 16, "cloth": ["#891a37", "#c7203c", "#682a19", "#c7935d", "#a15735"], "skin": [], "hair": []}, "b_lurker": {"x": 162, "y": 90, "w": 16, "h": 16, "cloth": [], "skin": [], "hair": []}, "b_tentacle": {"x": 0, "y": 108, "w": 16, "h": 16, "cloth": ["#c6a0e8", "#8a5cc0", "#563890"], "skin": [], "hair": []}, "druid_h": {"x": 18, "y": 108, "w": 18, "h": 18, "cloth": ["#beb050", "#5d6527", "#8e8e37"], "skin": ["#de9e8c", "#f3bfad", "#edd1d6", "#f6a371"], "hair": []}, "ranger_h": {"x": 36, "y": 108, "w": 18, "h": 18, "cloth": ["#327962", "#72e27f", "#a4ffa6", "#1b4b4f"], "skin": ["#de9e8c", "#f6c4a6", "#f3bfad", "#edd1d6"], "hair": []}, "wizard_h": {"x": 54, "y": 108, "w": 18, "h": 18, "cloth": ["#789eec", "#a9d4fb", "#5042ac", "#586dd0"], "skin": ["#dacdc1", "#f3bfad", "#edd1d6", "#f6a371"], "hair": []}, "paladin_h": {"x": 72, "y": 108, "w": 18, "h": 18, "cloth": ["#d31212", "#cd7900", "#30b3a7", "#86f1d6", "#8cd590", "#238585", "#1e5459", "#ac162d", "#4ddbc2"], "skin": ["#de9e8c", "#f3bfad", "#edd1d6", "#c7935d"], "hair": []}, "ricky": {"x": 90, "y": 108, "w": 18, "h": 18, "cloth": ["#a8484a", "#b3794d", "#a15735", "#c8685e", "#682a19", "#beb050", "#5d6527", "#8e8e37", "#dab580", "#cb804a", "#f6a371"], "skin": [], "hair": []}, "fighter_b": {"x": 108, "y": 108, "w": 18, "h": 18, "cloth": ["#5a0c14", "#7e0e13", "#8a1820", "#b8282c", "#d84848"], "skin": ["#c7935d"], "hair": []}, "paladin_b": {"x": 126, "y": 108, "w": 18, "h": 18, "cloth": ["#103a3e", "#1e5459", "#238585", "#30b3a7"], "skin": [], "hair": []}, "ranger_b": {"x": 144, "y": 108, "w": 18, "h": 18, "cloth": ["#1b4b4f", "#24584a", "#327962", "#53a96f", "#72e27f", "#a4ffa6"], "skin": ["#f3bfad", "#f6c4a6"], "hair": []}, "wizard_b": {"x": 162, "y": 108, "w": 18, "h": 18, "cloth": ["#3e3290", "#5042ac", "#586dd0", "#789eec", "#a9d4fb"], "skin": ["#dacdc1", "#edd1d6", "#f3bfad"], "hair": []}, "druid_b": {"x": 0, "y": 126, "w": 18, "h": 18, "cloth": ["#44563e", "#5d6527", "#8e8e37", "#beb050"], "skin": ["#de9e8c", "#edd1d6", "#f3bfad", "#f6a371"], "hair": []}, "barbarian_b": {"x": 18, "y": 126, "w": 18, "h": 18, "cloth": [], "skin": ["#b8746a", "#c7935d", "#de9e8c", "#f6c4a6"], "hair": ["#e07a1a", "#f0a040"]}, "rogue_b": {"x": 36, "y": 126, "w": 18, "h": 18, "cloth": [], "skin": ["#f6c4a6"], "hair": []}, "cleric_b": {"x": 54, "y": 126, "w": 18, "h": 18, "cloth": [], "skin": ["#c7935d", "#f3bfad"], "hair": ["#c0a070", "#d4b888", "#e0c8a0"]}, "monk_b": {"x": 72, "y": 126, "w": 18, "h": 18, "cloth": [], "skin": ["#de9e8c", "#e8b090", "#f6c4a6"], "hair": ["#e07a1a", "#e0c8a0"]}, "gunslinger_b": {"x": 90, "y": 126, "w": 18, "h": 18, "cloth": [], "skin": [], "hair": []}, "ogre": {"x": 0, "y": 144, "w": 32, "h": 32, "cloth": [], "skin": []}}, img: null, ready: false };
 const ART_HERO = {
   fighter: "fighter",
   barbarian: "barbarian",
@@ -48725,26 +48725,14 @@ async function lanternRest(long) {
 
 // ---------- the altars: one per floor (but the last), each guarding a gem ----------
 const GEM_GUARD = {
-  moonstone: {
-    keys: ["shaman", "koboldmage", "naga_gold"],
-    title: "Warden of Sleep",
-    text: "a sleeping face, eyes closed, carved above an empty setting"
-  },
-  diamond: {
-    keys: ["skeleton", "skelguard", "skelguard"],
-    title: "Unbroken Sentinel",
-    text: "a shield carved in the stone without a single crack"
-  },
-  ruby: { keys: ["goblin", "goblinboss", "goblinboss"], title: "Crimson Champion", text: "a heart wreathed in flame" },
-  sapphire: {
-    keys: ["koboldmage", "orcmage", "naga_gold"],
-    title: "Keeper of Secrets",
-    text: "an open eye above rows of tiny runes"
-  },
-  emerald: { keys: ["wolf", "spider", "spider"], title: "Grove Guardian", text: "vines curling around a sleeping wolf" },
-  amethyst: { keys: ["goblin", "naga_pink", "naga_pink"], title: "Fleetfoot Duellist", text: "a figure frozen mid-leap" },
-  onyx: { keys: ["bat", "ghoul", "ghoul"], title: "Faceless Shade", text: "a cloaked figure with no face" },
-  jasper: { keys: ["orc", "ogre", "troll"], title: "Stonefist", text: "a mountain, and a fist breaking it" }
+  moonstone: { text: "a sleeping face beneath a crescent moon, and a crooked hand reaching for it" },
+  diamond: { text: "a shield of stone without a single crack" },
+  ruby: { text: "a heart wreathed in flame, held out in an open, clawed hand" },
+  sapphire: { text: "an open eye above a mouth of writhing tentacles" },
+  emerald: { text: "a horned piper, with wolves dancing to its tune" },
+  amethyst: { text: "a tiny figure frozen mid-leap, blurred like smoke" },
+  onyx: { text: "a cloaked figure with no face, swallowing a candle flame" },
+  jasper: { text: "a horned head at the heart of a maze" }
 };
 Object.assign(BLOCKERS, { gemaltar: 1 });
 Object.assign(BUMP_NAME, { gemaltar: "A cold altar" });
@@ -48784,11 +48772,15 @@ D2_DRAW.gemaltar = (f, o, t) => {
   f("#746e7c", 2, 4, 12, 1);
   f("#4a4452", 3, 12, 10, 1);
   f("#3a3442", 5, 6, 6, 4); // the carved frame
-  if (!o.done) {
-    // the gem waiting in its setting
+  if (!o.done && o.known) {
+    // the gem waiting in its setting (dull grey stone until the runes are read or the brazier is lit)
     f(g.rim, 6, 7, 4, 2);
     f(g.col, 7, 7, 2, 2);
     f(g.shine, 7, 7, 1, 1);
+  }
+  else if (!o.done) {
+    f("#4a4452", 6, 7, 4, 2);
+    f("#6a6470", 7, 7, 2, 1);
   }
   f("#2a2430", 5, -1, 6, 5); // the brazier bowl
   f("#4a4050", 5, -1, 6, 1);
@@ -48799,28 +48791,33 @@ D2_DRAW.gemaltar = (f, o, t) => {
     f("#fff4c0", 7 + (fl % 2), -3, 1, 1);
   }
 };
-function makeGuardian(gem, p, gid) {
-  const tier = G.floor <= 1 ? 0 : G.floor === 2 ? 1 : 2;
-  const T = monByKey(GEM_GUARD[gem].keys[tier]) || monByKey("goblinboss");
-  const m = mkMon(T, p.x, p.y);
-  const heroes = G.party.filter(h => !h.dead && h.id !== "beast").length;
-  const L = Math.max(G.level || 1, G.floor);
-  m.hp = m.maxHp = Math.round((14 + 9 * L) * (0.55 + 0.3 * Math.min(5, heroes)));
-  m.ac = Math.max(m.ac, 12 + Math.floor(L / 2));
-  m.hit = Math.max(m.hit, 3 + Math.floor(L / 2));
-  const d = /^(\d+d\d+)([+-]\d+)?$/.exec(m.dmg || "");
-  if (d) m.dmg = `${d[1]}+${Math.max(+(d[2] || 0), 1 + Math.floor(L / 2))}`;
-  m.name = GEM_GUARD[gem].title;
-  m.guardian = gem;
-  m.leader = true;
-  m.peace = false;
-  m.state = "hunt";
-  m.xp = Math.round((m.xp || 10) * 2 + 20 * L);
-  m.gid = gid;
-  return m;
+// which lore skill the party's best reader uses on the runes (Arcana or Religion, whichever is better)
+function altarReader() {
+  const a = bestAt("arcana"),
+    r = bestAt("religion");
+  return skillBonus(r, "religion") > skillBonus(a, "arcana") ? { h: r, sk: "religion" } : { h: a, sk: "arcana" };
+}
+const ALTAR_DC = 13;
+async function studyAltar(o) {
+  const { h, sk } = altarReader();
+  o.studied = true;
+  G.steps += 3;
+  const r = await check(h, sk, ALTAR_DC);
+  const g = GEMS[o.gem];
+  if (!r.ok) {
+    await say(`The ${h.name} traces the worn runes, but can't make sense of them. (${r.txt})`, 1300, true);
+    $("tBox").hidden = true;
+    return;
+  }
+  o.known = true;
+  await say(
+    `The ${h.name} reads the runes: "Here sleeps the ${g.name}. Kindle the flame, and its keeper wakes." And below, in smaller letters: "${GUARD_HINT[o.gem]}" (${r.txt})`,
+    2200,
+    true
+  );
+  $("tBox").hidden = true;
 }
 D2_ACT.gemaltar = async o => {
-  const g = GEMS[o.gem];
   if (o.done) {
     await say(o.msg || "The brazier has burned down to ash, and the setting is empty.", 0, true);
     $("tBox").hidden = true;
@@ -48837,50 +48834,47 @@ D2_ACT.gemaltar = async o => {
     await altarReward(o);
     return;
   }
-  const lit = G.light !== undefined ? !!(G.light && G.fuel > 0) : true;
-  const c = await choose(
-    `A cold altar. Carved above an empty gem setting: ${GEM_GUARD[o.gem].text}. Worn letters around the setting spell one word: ${g.name.toUpperCase()}. A brazier waits on top, unlit.`,
-    [
-      {
-        t: "LIGHT THE BRAZIER",
-        sub: lit
-          ? "With the lantern's flame · wakes the altar's guardian: a hard fight · beat it to win the gem or a magic item"
-          : "You need a light to kindle it",
-        dis: !lit
-      },
-      { t: "LEAVE IT" }
-    ]
-  );
-  $("tBox").hidden = true;
-  if (c !== 0) return;
-  o.lit = true;
-  o.gid = 9700 + (G.altarN = (G.altarN || 0) + 1);
-  const r = roomOf(o.x, o.y);
-  const near = [[0, 1], [1, 1], [-1, 1], [0, 2], [1, 2], [-1, 2], [2, 1], [-2, 1]]
-    .map(([dx, dy]) => ({ x: o.x + dx, y: o.y + dy }))
-    .filter(p => !isWall(p.x, p.y) && !unitAt(p.x, p.y) && !objAt(p.x, p.y));
-  const list = [];
-  const boss = makeGuardian(o.gem, near.shift() || (r && interiorFree(r, false)) || { x: o.x, y: o.y + 1 }, o.gid);
-  list.push(boss);
-  // a bigger party wakes a guard or two as well
-  const heroes = G.party.filter(h => !h.dead && h.id !== "beast").length;
-  for (let i = 0; i < Math.max(0, heroes - 2); i++) {
-    const p = near.shift() || (r && interiorFree(r, false));
-    if (!p) break;
-    const T = monByKey(GEM_GUARD[o.gem].keys[0]);
-    if (!T) break;
-    const m = mkMon(T, p.x, p.y);
-    m.gid = o.gid;
-    m.peace = false;
-    m.state = "hunt";
-    list.push(m);
+  for (;;) {
+    const g = GEMS[o.gem];
+    const lit = G.light !== undefined ? !!(G.light && G.fuel > 0) : true;
+    const { h, sk } = altarReader();
+    const look = o.known
+      ? `A cold altar. Carved above the setting: ${GEM_GUARD[o.gem].text}. A ${g.name} rests in it, dull until the flame wakes it. The runes warn: "${GUARD_HINT[o.gem]}" A brazier waits on top, unlit.`
+      : `A cold altar. Carved above a setting that holds a dull, grey stone: ${GEM_GUARD[o.gem].text}. Worn runes run around the edge. A brazier waits on top, unlit.`;
+    const opts = [];
+    if (!o.studied && !o.known)
+      opts.push({ t: "STUDY THE RUNES", sub: `${SKN[sk] || sk} DC ${ALTAR_DC} · ${oddsTag(h, sk, ALTAR_DC)} · one try · which gem, and what guards it`, k: "study" });
+    opts.push({
+      t: "LIGHT THE BRAZIER",
+      sub: lit
+        ? "With the lantern's flame · wakes the altar's guardian: a hard fight · beat it to win the gem or a magic item"
+        : "You need a light to kindle it",
+      dis: !lit,
+      k: "light"
+    });
+    opts.push({ t: "LEAVE IT", k: "leave" });
+    const c = await choose(look, opts);
+    $("tBox").hidden = true;
+    const k = opts[c] && opts[c].k;
+    if (k === "study") {
+      await studyAltar(o);
+      continue;
+    }
+    if (k !== "light") return;
+    break;
   }
+  const g = GEMS[o.gem];
+  o.lit = true;
+  o.known = true;
+  o.gid = 9700 + (G.altarN = (G.altarN || 0) + 1);
+  const list = spawnGuardians(o);
+  const boss = list[0];
   for (const m of list) G.mons.push(m);
   G.steps += 2;
   fov();
   await say(
-    `The lantern's flame leaps to the brazier, and the ${g.name} in the carving flares with light. Something rises from the shadows behind the altar: the ${boss.name}!`,
-    1500,
+    `The lantern's flame leaps to the brazier, and the stone in the setting flares into a ${g.name}. Something rises from the shadows behind the altar: a ${boss.name}! (${boss.aspectTxt}.)`,
+    1800,
     true
   );
   $("tBox").hidden = true;
@@ -48910,6 +48904,15 @@ async function altarReward(o) {
       sub: `${gemStatText(o.gem) ? gemStatText(o.gem) + " · " : ""}${g.aName} · sells for ${g.price} gold`
     }
   ];
+  if (o.dealt) {
+    o.done = true;
+    addItem(o.gem, 1);
+    o.msg = "The altar is dark now, its setting empty, and its hollow sealed for good.";
+    await say(`The ${g.name} sits loose in its setting, as promised. You take it. The hollow beneath the altar stays shut.`, 1700, true);
+    $("tBox").hidden = true;
+    hud();
+    return;
+  }
   if (item) opts.push({ t: `TAKE THE ${iname.toUpperCase()}`, sub: "A magic item, from the altar's hidden hollow" });
   const c = await choose(
     `The guardian is gone, and the altar's light softens. The ${g.name} sits loose in its setting, and a hollow beneath the altar has opened, holding ${item ? aN(iname) : "nothing"}. You can only take one: the moment you lift it, the other is sealed away.`,
@@ -49110,6 +49113,1013 @@ function a3LanternCol() {
   const n = parseInt(g.col.slice(1), 16);
   const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(v => v / 255);
   return base.map((v, i) => v * 0.75 + c[i] * 1.2 * 0.25);
+}
+
+// ================= the altar guardians: one for each gem, each fighting its own way =================
+// Sapphire: a mind flayer (stuns with mind blasts, grips with tentacles, keeps thralls)
+// Jasper: a minotaur (charges and gores, reckless, rages when bloodied)
+// Emerald: a satyr piper (sings heroes to sleep or fright, shoots from afar, calls beasts)
+// Ruby: a cambion (charms, fire rays, imps, and an infernal bargain)
+// Diamond: a stone golem (slow, shrugs off weapons, slows you; its shell cracks at half health)
+// Moonstone: a night hag (slips into the ethereal, lulls heroes to sleep, feeds on dreams)
+// Amethyst: a quickling pack (hit-and-run blurs; their leader gets fate's favour when bloodied)
+// Onyx: a shadow demon (snuffs out your lights, strong in the dark and weak in the light)
+// Nothing is fixed by floor: each is built from the party's level and size (health, damage, save DCs, minions,
+// legendary actions between your turns, a legendary resistance), and each rolls one of two aspects, so the same
+// guardian can fight differently from one run to the next.
+
+// ---------- the creatures ----------
+Object.assign(MTRAITS, {
+  mindflayer: { atk: "Tentacles", type: "psychic", dv: true, mind: "smart", abil: { str: 0, dex: 1, con: 1, int: 4, wis: 3, cha: 3 } },
+  minotaur: { atk: "Greataxe", type: "slashing", dv: true, mind: "brute", large: true, abil: { str: 4, dex: 0, con: 3, int: -2, wis: 1, cha: -1 } },
+  satyr: { atk: "Shortbow", type: "piercing", mind: "smart", abil: { str: 0, dex: 3, con: 1, int: 1, wis: 1, cha: 3 } },
+  cambion: {
+    atk: "Spear",
+    type: "piercing",
+    dv: true,
+    fiend: true,
+    mind: "smart",
+    resist: ["fire", "cold", "poison"],
+    extra: { dice: "1d6", type: "fire" },
+    abil: { str: 2, dex: 2, con: 2, int: 2, wis: 2, cha: 4 }
+  },
+  golem: {
+    atk: "Slam",
+    type: "bludgeoning",
+    dv: true,
+    mind: "mindless",
+    large: true,
+    immune: ["poison", "psychic"],
+    abil: { str: 4, dex: -1, con: 4, int: -4, wis: 0, cha: -5 }
+  },
+  nighthag: {
+    atk: "Claws",
+    type: "slashing",
+    dv: true,
+    fiend: true,
+    mind: "smart",
+    resist: ["fire", "cold"],
+    abil: { str: 2, dex: 2, con: 2, int: 2, wis: 2, cha: 3 }
+  },
+  quickling: { atk: "Needle-blade", type: "piercing", dv: true, mind: "smart", nimble: true, flyby: true, abil: { str: -1, dex: 4, con: 0, int: 0, wis: 1, cha: 0 } },
+  shadowdemon: {
+    atk: "Shadow Claws",
+    type: "necrotic",
+    dv: true,
+    fiend: true,
+    stealthy: true,
+    mind: "smart",
+    vuln: ["radiant"],
+    resist: ["necrotic", "cold"],
+    abil: { str: -2, dex: 4, con: 1, int: 1, wis: 1, cha: 2 }
+  },
+  imp: { atk: "Stinger", type: "piercing", flyer: true, fiend: true, resist: ["fire"], poison: { dc: 11, dice: "1d6" }, mind: "smart", abil: { str: -2, dex: 3, con: 0, int: 0, wis: 1, cha: 1 } }
+});
+for (const k of ["mindflayer", "minotaur", "satyr", "cambion", "golem", "nighthag", "quickling", "shadowdemon", "imp"]) HUMAN[k] = 1;
+// rough looks for before the art has loaded
+Object.assign(LOOKS, {
+  mindflayer: { skin: "#c6a0e8", eye: "#f0f0ff", robe: "#2e2e3c", arm: "#2e2e3c", trim: "#c9a400", boots: "#2e2e3c", belt: "#c9a400" },
+  minotaur: { skin: "#a15735", eye: "#ff4a4a", top: "#682a19", legs: "#512c00", boots: "#3a1e10", belt: "#512c00", horns: 1 },
+  satyr: { skin: "#f6c4a6", hair: "#512c00", eye: "#3a1e10", top: "#f6c4a6", legs: "#512c00", boots: "#3e3842", belt: "#512c00", horns: 1 },
+  cambion: { skin: "#c7203c", eye: "#ffe94a", top: "#2e2e3c", legs: "#2e2e3c", boots: "#682a19", belt: "#c9a400", horns: 1 },
+  golem: { skin: "#9c938a", eye: "#e6f2f4", top: "#9c938a", legs: "#6a6266", boots: "#6a6266", belt: "#6a6266" },
+  nighthag: { skin: "#88986e", hair: "#3e3842", hs: "wild", eye: "#ff4a4a", robe: "#563890", arm: "#563890", trim: "#8a5cc0", boots: "#3e3842", belt: "#3e3842" },
+  quickling: { small: 1, skin: "#c6a0e8", eye: "#ffffff", top: "#563890", legs: "#8a5cc0", boots: "#563890", belt: "#563890", ears: 1 },
+  shadowdemon: { skin: "#3e3842", eye: "#ffe94a", top: "#2e2e3c", legs: "#2e2e3c", boots: "#1a1c26", belt: "#1a1c26" },
+  imp: { small: 1, skin: "#c7203c", eye: "#ffe94a", top: "#891a37", legs: "#891a37", boots: "#891a37", belt: "#891a37", horns: 1 }
+});
+Object.assign(SMALL, { quickling: 1, imp: 1 });
+Object.assign(LORE_SK, {
+  mindflayer: "arcana",
+  minotaur: "nature",
+  satyr: "nature",
+  cambion: "religion",
+  golem: "arcana",
+  nighthag: "religion",
+  quickling: "nature",
+  shadowdemon: "religion",
+  imp: "religion"
+});
+Object.assign(MLANG, { mindflayer: "Deep Speech", cambion: "Infernal", nighthag: "Abyssal", satyr: "Sylvan", quickling: "Sylvan", imp: "Infernal" });
+// the shades: a dark copy of the ghost
+MON2.shade = pal => {
+  const src = MON2.ghost(pal);
+  const c = document.createElement("canvas");
+  c.width = src.width;
+  c.height = src.height;
+  const g = c.getContext("2d");
+  g.filter = "brightness(0.25) saturate(0.4)";
+  g.drawImage(src, 0, 0);
+  g.filter = "none";
+  g.fillStyle = "#ffe94a";
+  g.fillRect(6, 5, 1, 1);
+  g.fillRect(9, 5, 1, 1);
+  return c;
+};
+MTRAITS.shade = Object.assign({}, MTRAITS.ghost || {}, {
+  atk: "Chilling Touch",
+  type: "necrotic",
+  flyer: true,
+  mind: "smart",
+  resist: ["necrotic", "cold"],
+  vuln: ["radiant"]
+});
+
+Object.assign(COND_INFO, {
+  charmed: ["star", "Charmed", "Entranced: does nothing on their turn. Getting hurt snaps them out of it."],
+  ethereal: ["eye", "Ethereal", "Slipped out of the world: nothing can touch them."]
+});
+Object.assign(COND_TAG, { charmed: "CHARM", ethereal: "ETHER" });
+
+// ---------- how strong to make them: from the party, not the floor ----------
+function guardianBudget() {
+  const N = Math.max(1, G.party.filter(h => !h.dead && h.id !== "beast").length);
+  const L = Math.max(1, G.level || 1);
+  return {
+    N,
+    L,
+    dc: Math.min(17, 10 + Math.ceil(L / 2) + (N >= 4 ? 1 : 0)),
+    dmgB: 1 + Math.floor(L / 2),
+    hpK: 0.6 + 0.28 * Math.min(6, N),
+    legend: N >= 4 ? 2 : N === 3 ? 1 : 0,
+    lres: (N >= 3 ? 1 : 0) + (L >= 5 ? 1 : 0)
+  };
+}
+function gSpots(o, n) {
+  const out = [];
+  for (let r = 1; r <= 4 && out.length < n; r++)
+    for (let dy = -r; dy <= r && out.length < n; dy++)
+      for (let dx = -r; dx <= r && out.length < n; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== r || dy < 0) continue;
+        const x = o.x + dx,
+          y = o.y + dy;
+        if (isWall(x, y) || unitAt(x, y) || objAt(x, y) || doorAt(x, y)) continue;
+        if (out.some(p => p.x === x && p.y === y)) continue;
+        out.push({ x, y });
+      }
+  return out;
+}
+function mkGuardBoss(gem, T, p, gid, b) {
+  // (an altar's guardian, not the floor's boss: no boss loot, and the run isn't won by it)
+  const m = mkMon(Object.assign({ hp: 1, xp: 10, from: 1 }, T), p.x, p.y);
+  m.hp = m.maxHp = Math.max(8, Math.round((10 + 8 * b.L) * b.hpK * (T.mult || 1)));
+  m.hit = 3 + Math.ceil(b.L / 2) + (T.hitB || 0);
+  m.ac = T.ac + Math.floor(b.L / 3);
+  m.dmg = `${b.L <= 2 && T.diceLo ? T.diceLo : T.dice}+${b.dmgB + (T.dmgB || 0)}`; // (gentler dice for a level 1-2 party)
+  m.xp = Math.round(30 + 25 * b.L * Math.min(1.6, b.hpK));
+  m.gid = gid;
+  m.guardian = gem;
+  m.leader = true;
+  m.peace = false;
+  m.state = "hunt";
+  m.legendMax = b.legend;
+  m.legend = b.legend;
+  m.lres = b.lres;
+  m.gdc = b.dc;
+  m.gb = b;
+  return m;
+}
+// bound to the altar: they don't flee, beg, yell for help or give up
+function guardResolve(m) {
+  Object.assign(m, { lastStand: true, yieldAsked: true, called: true, moraleDone: true, halfDone: true, lastBeast: true });
+  if (m.tr && m.tr.morale) m.tr = Object.assign({}, m.tr, { morale: false });
+  return m;
+}
+function mkGuardMinion(T, p, gid, b) {
+  const m = mkMon(Object.assign({ xp: 5, from: 1 }, T), p.x, p.y);
+  if (T.tr) m.tr = Object.assign({}, m.tr, T.tr);
+  m.hp = m.maxHp = Math.max(4, Math.round(T.hp + 2.5 * (b.L - 1)));
+  m.hit = Math.max(m.hit || 3, 2 + Math.ceil(b.L / 2));
+  m.gid = gid;
+  m.peace = false;
+  m.state = "hunt";
+  m.guardMinion = true;
+  m.xp = Math.round(5 + 6 * b.L);
+  return m;
+}
+const GUARD_HINT = {
+  sapphire: "Beware the one who eats minds.",
+  jasper: "Beware the horned one of the maze.",
+  emerald: "Beware the piper and the beasts that answer.",
+  ruby: "Beware the one who offers bargains.",
+  diamond: "Beware the stone that does not break.",
+  moonstone: "Beware the hag who walks in dreams.",
+  amethyst: "Beware the swift ones you cannot catch.",
+  onyx: "Beware the shadow that eats the light."
+};
+// each guardian's two possible aspects (one is chosen when it wakes)
+const GUARD_ASPECTS = {
+  sapphire: [
+    ["puppeteer", "Puppeteer: more thralls hold the line for it"],
+    ["devourer", "Devourer: it feeds on stunned minds in its grip"]
+  ],
+  jasper: [
+    ["bloodrage", "Bloodrage: the more it bleeds, the harder it hits"],
+    ["labyrinth", "Labyrinth Lord: the halls themselves fight for it"]
+  ],
+  emerald: [
+    ["wildhunt", "Wild Hunt: more beasts answer its call"],
+    ["revelry", "Fey Revelry: its pipes play quicker, and they can charm"]
+  ],
+  ruby: [
+    ["hellfire", "Hellfire: its fire burns hotter"],
+    ["silver", "Silver Tongue: it charms more often, and it will offer you a deal"]
+  ],
+  diamond: [
+    ["ironheart", "Ironheart: blades and blows barely mark it"],
+    ["runic", "Runic Core: it slows you again and again"]
+  ],
+  moonstone: [
+    ["dreameater", "Dreameater: it feeds on sleepers to heal itself"],
+    ["coven", "Coven: dream shades walk with it"]
+  ],
+  amethyst: [
+    ["blurred", "Blurred: their leader is almost impossible to pin down"],
+    ["swarm", "Swarm: there are more of them"]
+  ],
+  onyx: [
+    ["lightless", "Lightless: it snuffs your lights again and again"],
+    ["shades", "Shades: shadows of its own fight beside it"]
+  ]
+};
+const GT = {
+  sapphire: { name: "Mind Flayer", sprite: "mindflayer", ac: 14, dice: "2d6", diceLo: "1d8", range: 1, speed: 6, mult: 0.9 },
+  jasper: { name: "Minotaur", sprite: "minotaur", ac: 13, dice: "2d8", diceLo: "1d10", range: 1, speed: 8, mult: 1.3, hitB: 1 },
+  emerald: { name: "Satyr Piper", sprite: "satyr", ac: 14, dice: "1d8", range: 8, speed: 8, mult: 0.75 },
+  ruby: { name: "Cambion", sprite: "cambion", ac: 15, dice: "1d8", range: 1, speed: 7, mult: 1.0 },
+  diamond: { name: "Stone Golem", sprite: "golem", ac: 16, dice: "2d8", diceLo: "1d10", range: 1, speed: 4, mult: 1.6 },
+  moonstone: { name: "Night Hag", sprite: "nighthag", ac: 15, dice: "2d6", diceLo: "1d8", range: 1, speed: 6, mult: 0.9 },
+  amethyst: { name: "Quickling Swiftblade", sprite: "quickling", ac: 16, dice: "1d6", range: 1, speed: 12, mult: 0.45, hitB: 1 },
+  onyx: { name: "Shadow Demon", sprite: "shadowdemon", ac: 13, dice: "2d6", diceLo: "1d8", range: 1, speed: 8, mult: 0.95 }
+};
+const GM = {
+  thrall: { name: "Thrall", sprite: "peasant", hp: 9, ac: 11, hit: 3, dmg: "1d6+1", range: 1, speed: 6 },
+  imp: { name: "Imp", sprite: "imp", hp: 7, ac: 13, hit: 4, dmg: "1d4+2", range: 1, speed: 8 },
+  shade: { name: "Shade", sprite: "shade", hp: 8, ac: 12, hit: 3, dmg: "1d6+1", range: 1, speed: 6 },
+  dreamshade: {
+    name: "Dream Shade",
+    sprite: "ghost",
+    hp: 8,
+    ac: 12,
+    hit: 3,
+    dmg: "1d6+1",
+    range: 1,
+    speed: 6,
+    tr: { atk: "Nightmare Touch", type: "psychic", resist: ["necrotic"], immune: ["poison"] }
+  },
+  quickling: { name: "Quickling", sprite: "quickling", hp: 5, ac: 15, hit: 4, dmg: "1d4+2", range: 1, speed: 12 }
+};
+const GBEASTS = {
+  wolf: { name: "Wolf", sprite: "wolf", hp: 11, ac: 13, hit: 4, dmg: "2d4+2", range: 1, speed: 8 },
+  rat: { name: "Giant Rat", sprite: "rat", hp: 5, ac: 11, hit: 4, dmg: "1d4+2", range: 1, speed: 6 },
+  bat: { name: "Giant Bat", sprite: "bat", hp: 6, ac: 12, hit: 4, dmg: "1d6+2", range: 1, speed: 10 },
+  spider: { name: "Giant Spider", sprite: "spider", hp: 18, ac: 14, hit: 5, dmg: "1d8+3", range: 1, speed: 6 },
+  bear: {
+    name: "Brown Bear",
+    sprite: "duobear",
+    hp: 22,
+    ac: 11,
+    hit: 5,
+    dmg: "2d6+2",
+    range: 1,
+    speed: 6,
+    tr: { atk: "Claws", type: "slashing", mind: "beast", abil: { str: 4, dex: 0, con: 3, int: -4, wis: 1, cha: -2 } }
+  }
+};
+function beastFor(b) {
+  return GBEASTS[b.L <= 2 ? pick(["wolf", "rat", "bat", "wolf"]) : pick(["wolf", "wolf", "spider", "bear"])];
+}
+// ---------- waking a guardian ----------
+function spawnGuardians(o) {
+  const b = guardianBudget();
+  const gem = o.gem;
+  const T = GT[gem];
+  const asp = pick(GUARD_ASPECTS[gem]);
+  const sp = gSpots(o, 12);
+  const at = () => sp.shift() || nearFree(o.x, o.y + 1) || { x: o.x, y: o.y + 1 };
+  const boss = mkGuardBoss(gem, T, at(), o.gid, b);
+  boss.aspect = asp[0];
+  boss.aspectTxt = asp[1];
+  if (gem === "jasper" || gem === "diamond") boss.giant = true;
+  if (gem === "emerald" || gem === "ruby") boss.tr = Object.assign({}, boss.tr);
+  if (gem === "ruby" && boss.aspect === "hellfire") boss.tr.extra = { dice: "2d6", type: "fire" };
+  if (gem === "amethyst") boss.tr = Object.assign({}, boss.tr, { multi: 2 });
+  if (gem === "jasper" && b.L >= 5) boss.tr = Object.assign({}, boss.tr, { multi: 2 });
+  const list = [boss];
+  const add = (Tm, n) => {
+    for (let i = 0; i < n; i++) {
+      const p = at();
+      if (!Tm) continue;
+      list.push(mkGuardMinion(Tm, p, o.gid, b));
+    }
+  };
+  const extra = Math.max(0, b.N - 2);
+  if (gem === "sapphire") add(GM.thrall, 1 + extra + (boss.aspect === "puppeteer" ? 1 : 0));
+  if (gem === "ruby") add(GM.imp, Math.max(0, b.N - 1));
+  if (gem === "emerald") for (let i = 0; i < 1 + Math.max(0, b.N - 1) + (boss.aspect === "wildhunt" ? 1 : 0); i++) add(beastFor(b), 1);
+  if (gem === "moonstone") add(GM.dreamshade, extra + (boss.aspect === "coven" ? 2 : 0));
+  if (gem === "amethyst") {
+    add(GM.quickling, Math.max(2, b.N) + (boss.aspect === "swarm" ? 2 : 0));
+    for (const m of list) {
+      m.tr = Object.assign({}, m.tr, { multi: 2, flyby: true, nimble: true });
+      m.quick = true;
+    }
+    boss.legendMax = boss.legend = 0; // the pack is its own answer to a big party
+  }
+  if (gem === "onyx") add(GM.shade, extra + (boss.aspect === "shades" ? 2 : 0));
+  // the satyr's beasts and the thralls are the guardian's servants (the emerald's calm can still reach the beasts)
+  for (const m of list.slice(1)) m.guardServant = gem;
+  for (const m of list) guardResolve(m);
+  boss.blastReady = true;
+  boss.pipesReady = true;
+  boss.charmReady = true;
+  boss.slowReady = true;
+  boss.snuffReady = true;
+  boss.sleepReady = true;
+  return list;
+}
+
+// ---------- in a fight: legendary resistance, and conditions on heroes ----------
+{
+  const base = saveRoll;
+  saveRoll = function (u, a, dc, o) {
+    const r = base(u, a, dc, o);
+    if (!r.ok && u && u.guardian && (u.lres || 0) > 0 && C) {
+      u.lres--;
+      float(u, "RESISTS", "#ffe060");
+      log(`The ${esc(u.name)} shrugs it off (legendary resistance, ${u.lres} left).`, "magic");
+      return Object.assign({}, r, { ok: true, txt: `${r.txt} · legendary resistance` });
+    }
+    return r;
+  };
+}
+// stunned or charmed heroes lose their turn; a charm breaks when the hero is hurt
+{
+  const base = heroTurn;
+  heroTurn = function (u) {
+    if (u && u.side === "h" && C && !u.down && !u.dead && (u.st.stunned || u.st.charmed)) {
+      busy = true;
+      buildPanel();
+      (async () => {
+        if (u.st.stunned) {
+          delete u.st.stunned;
+          float(u, "STUNNED", "#d0a0ff");
+          await say(`The ${u.name} is stunned and loses this turn.`, 850);
+        } else {
+          const ch = u.st.charmed;
+          float(u, "CHARMED", "#ff9ad0");
+          await say(`The ${u.name} stands entranced by the ${ch.by || "spell"}, and does nothing.`, 900);
+          const s = saveRoll(u, "wis", ch.dc || 12);
+          ch.n = (ch.n || 2) - 1;
+          if (s.ok || ch.n <= 0) {
+            delete u.st.charmed;
+            float(u, "FREE", "#ffffff");
+            await say(`The ${u.name} shakes off the charm. (${s.txt})`, 800);
+          } else log(`${esc(u.name)} is still charmed (${s.txt}).`, "hurt");
+        }
+        busy = true;
+        nextTurn();
+      })();
+      return;
+    }
+    const r = base(u);
+    if (u && u.side === "h" && u.st && u.st.slowed) {
+      u.st.slowed--;
+      if (u.st.slowed <= 0) delete u.st.slowed;
+    }
+    return r;
+  };
+}
+{
+  const base = speedOf;
+  speedOf = function (u) {
+    const s = base(u);
+    return u && u.side === "h" && u.st && u.st.slowed && C ? Math.max(1, Math.ceil(s / 2)) : s;
+  };
+}
+{
+  const base = dealDamage;
+  dealDamage = async function (u, amt, type, o) {
+    // the night hag in the ethereal: nothing touches her
+    if (u && u.st && u.st.ethereal && amt > 0) {
+      float(u, "ETHEREAL", "#c8c0ff");
+      log(`The blow passes straight through the ${esc(u.name)}.`, "miss");
+      return 0;
+    }
+    // the stone golem shrugs off blades and blows
+    if (u && u.guardian === "diamond" && !u.cracked && amt > 0 && ["slashing", "piercing", "bludgeoning"].includes(type)) {
+      const dr = 1 + Math.floor(((u.gb && u.gb.L) || 1) / 2) + (u.aspect === "ironheart" ? 2 : 0);
+      const n = Math.min(amt, dr);
+      amt -= n;
+      if (n) float(u, `-${n} STONE`, "#c8ccd0");
+    }
+    if (u && u.side === "h" && u.st && u.st.charmed && amt > 0) {
+      delete u.st.charmed;
+      float(u, "SNAPS OUT", "#ffffff");
+    }
+    return base(u, amt, type, o);
+  };
+}
+effect("guardianFighting", "Altar guardians: the minotaur's recklessness, the shadow demon and the light, the blurred quickling", {
+  attackMods: c => {
+    const a = c.a,
+      t = c.t;
+    if (a && a.reckless) c.adv.push("reckless");
+    if (t && t.reckless) c.adv.push("it's reckless");
+    if (a && a.guardian === "onyx" && litAt(a.x, a.y)) c.dis.push("in the light");
+    if (t && t.guardian === "onyx" && !litAt(t.x, t.y)) c.dis.push("it's hidden in the dark");
+    if (t && t.guardian === "amethyst" && t.aspect === "blurred") c.dis.push("a blur");
+  }
+});
+// the mind flayer's tentacles grip what they hit
+effect("mindGrip", "The mind flayer's tentacles", {
+  afterHit: async c => {
+    if (!c.a || c.a.guardian !== "sapphire" || !c.w || !c.w.melee || !c.t || c.t.side !== "h") return;
+    if (c.t.dead || c.t.down || c.t.st.restrained) return;
+    c.t.st.restrained = { dc: c.a.gdc || 12, by: "tentacle", src: c.a };
+    float(c.t, "GRIPPED", "#c6a0e8");
+    await say(`The ${c.a.name}'s tentacles wrap around the ${c.t.name}'s head! (Escape: Strength save DC ${c.a.gdc || 12})`, 900);
+  }
+});
+
+// ---------- movement helpers ----------
+async function gStepToward(m, t, budget, noOA) {
+  const dist = dijkstra(m, 80);
+  let best = null,
+    bc = 1e9;
+  for (const [k, v] of dist) {
+    const x = k % G.W,
+      y = (k / G.W) | 0;
+    if (unitAt(x, y) && unitAt(x, y) !== m) continue;
+    if (Math.max(Math.abs(t.x - x), Math.abs(t.y - y)) !== 1) continue;
+    if (v.c < bc) {
+      bc = v.c;
+      best = k;
+    }
+  }
+  if (best === null) return false;
+  const path = truncatePath(dist, pathTo(dist, best), budget);
+  if (path.length) await walk(m, path, noOA ? { noOA: true } : {});
+  return cheb(m, t) <= 1;
+}
+async function gRetreat(m, budget) {
+  const dist = dijkstra(m, budget + 1);
+  const foes = heroesUp();
+  let best = null,
+    bs = -1;
+  for (const [k, v] of dist) {
+    if (v.c > budget) continue;
+    const x = k % G.W,
+      y = (k / G.W) | 0;
+    if (unitAt(x, y) && unitAt(x, y) !== m) continue;
+    const s = Math.min(...foes.map(h => Math.max(Math.abs(h.x - x), Math.abs(h.y - y))));
+    if (s > bs) {
+      bs = s;
+      best = k;
+    }
+  }
+  if (best !== null) await walk(m, pathTo(dist, best), { noOA: true });
+}
+const gFoes = m => targetsOf(m).filter(h => h.side === "h" || h.team === "pc");
+const gNear = (m, r) => heroesUp().filter(h => cheb(h, m) <= r && los(m.x, m.y, h.x, h.y));
+function gSave(h, a, dc, opts) {
+  const s = saveRoll(h, a, dc, opts);
+  log(`${esc(h.name)}: ${s.txt}.`, s.ok ? "miss" : "hurt");
+  return s;
+}
+const gRecharge = (m, k, lo) => {
+  if (!m[k] && rnd(6) >= (lo || 5)) m[k] = true;
+};
+function gSay(m, txt, ms) {
+  fx.push({ type: "wave", u: m, t: now() });
+  return say(txt, ms || 1100);
+}
+
+// ---------- each guardian's turn (true: its turn is used up) ----------
+const GUARD_TURN = {
+  async sapphire(m, b) {
+    gRecharge(m, "blastReady", 5);
+    // the devourer feeds on a stunned mind already in its grip
+    if (m.aspect === "devourer") {
+      const v = heroesUp().find(h => cheb(h, m) <= 1 && h.st.restrained && h.st.restrained.src === m && h.st.stunned);
+      if (v) {
+        const n = roll(`3d8+${b.dmgB}`).total;
+        await gSay(m, `The ${m.name} pulls the stunned ${v.name} close and feeds on their mind! (${n} psychic)`);
+        await dealDamage(v, n, "psychic", { src: m });
+        return true;
+      }
+    }
+    const tg = gNear(m, 4);
+    if (m.blastReady && (tg.length >= 2 || (tg.length && C.round <= 2 && b.N >= 2))) {
+      m.blastReady = false;
+      await gSay(m, `MIND BLAST! A wave of psychic force rolls out of the ${m.name}. (Intelligence save, DC ${m.gdc})`, 1200);
+      for (const h of tg) {
+        const s = gSave(h, "int", m.gdc);
+        const n = roll(`${b.L <= 2 ? "1d8" : "2d6"}+${b.dmgB}`).total;
+        if (!s.ok) {
+          h.st.stunned = true;
+          float(h, "STUNNED", "#d0a0ff");
+        }
+        await dealDamage(h, s.ok ? Math.floor(n / 2) : n, "psychic", { src: m });
+      }
+      return true;
+    }
+    return false;
+  },
+  async jasper(m, b) {
+    m.reckless = true;
+    if (m.aspect === "labyrinth" && Math.random() < 0.5) {
+      const v = pick(heroesUp());
+      if (v) {
+        await gSay(m, `The ${m.name} slams its axe into the wall. Stone falls on the ${v.name}! (Dexterity save, DC ${m.gdc})`);
+        const s = gSave(v, "dex", m.gdc);
+        const n = roll(`1d6+${b.L}`).total;
+        if (!s.ok) {
+          v.st.prone = true;
+          float(v, "PRONE", "#ffffff");
+        }
+        await dealDamage(v, s.ok ? Math.floor(n / 2) : n, "bludgeoning", {});
+      }
+    }
+    if (gFoes(m).some(h => cheb(h, m) <= 1)) return false;
+    // the charge: rush a hero and gore them
+    const t = heroesUp()
+      .filter(h => cheb(h, m) >= 2 && cheb(h, m) <= m.speed + 1)
+      .sort((a, c) => cheb(a, m) - cheb(c, m))[0];
+    if (!t) return false;
+    float(m, "CHARGE!", "#ffe060");
+    if (!(await gStepToward(m, t, m.speed))) return true;
+    const gd = `${Math.min(2, Math.ceil(b.L / 2))}d8`;
+    const gore = { name: "Gore", dice: gd, type: "piercing", range: 1, melee: true, spell: false };
+    await attack(m, t, gore, {
+      onHit: async tt => {
+        const n = roll(gd).total;
+        await say(`The charge drives the horns home! (+${n} piercing)`, 800);
+        await dealDamage(tt, n, "piercing", { src: m });
+        if (tt.hp > 0 && !tt.down) {
+          const s = gSave(tt, "str", m.gdc);
+          if (!s.ok) {
+            tt.st.prone = true;
+            float(tt, "THROWN DOWN", "#ffffff");
+          }
+        }
+      }
+    });
+    return true;
+  },
+  async emerald(m, b) {
+    gRecharge(m, "pipesReady", m.aspect === "revelry" ? 3 : 4);
+    const tg = gNear(m, 5);
+    if (m.pipesReady && tg.length) {
+      m.pipesReady = false;
+      const awake = tg.filter(h => !h.st.asleep);
+      const song = m.aspect === "revelry" && Math.random() < 0.4 ? "charm" : awake.length >= 2 ? "lullaby" : "fright";
+      if (song === "lullaby") {
+        await gSay(m, `The ${m.name} plays a drowsy lullaby on its pipes. (Wisdom save, DC ${m.gdc}, or fall asleep)`);
+        for (const h of awake) {
+          const s = gSave(h, "wis", m.gdc);
+          if (!s.ok) {
+            h.st.asleep = true;
+            h.st.prone = true;
+            float(h, "ASLEEP", "#c0a0ff");
+          }
+        }
+      } else if (song === "charm") {
+        const h = awake.sort((a, c) => c.hp - a.hp)[0];
+        await gSay(m, `The ${m.name} plays a sweet, wild tune straight at the ${h.name}. (Wisdom save, DC ${m.gdc})`);
+        const s = gSave(h, "wis", m.gdc);
+        if (!s.ok) {
+          h.st.charmed = { by: m.name, dc: m.gdc, n: 2 };
+          float(h, "CHARMED", "#ff9ad0");
+        }
+      } else {
+        await gSay(m, `The ${m.name} blows a shrieking, frightening tune! (Wisdom save, DC ${m.gdc}, or be frightened)`);
+        for (const h of tg) {
+          const s = gSave(h, "wis", m.gdc, { fear: true });
+          if (!s.ok) {
+            h.st.frightened = 2;
+            float(h, "FRIGHTENED", "#ffffff");
+          }
+        }
+      }
+      return true;
+    }
+    // too close for comfort: dance away, then shoot
+    if (heroesUp().some(h => cheb(h, m) <= 1)) {
+      await gRetreat(m, Math.ceil(m.speed / 2));
+      const t = gFoes(m).filter(h => los(m.x, m.y, h.x, h.y) && cheb(h, m) <= 8).sort((a, c) => a.hp - c.hp)[0];
+      if (t) await attack(m, t, weaponOf(m), {});
+      return true;
+    }
+    return false;
+  },
+  async ruby(m, b) {
+    gRecharge(m, "charmReady", m.aspect === "silver" ? 4 : 5);
+    if (m.aspect === "silver" && !m.dealt && m.hp <= m.maxHp * 0.6) {
+      m.dealt = true;
+      if (await cambionBargain(m)) return true;
+    }
+    const near = gNear(m, 6).filter(h => !h.st.charmed);
+    if (m.charmReady && near.length && (near.length >= 2 || C.round <= 2)) {
+      m.charmReady = false;
+      const h = near.sort((a, c) => c.hp - a.hp)[0];
+      await gSay(m, `The ${m.name} smiles at the ${h.name}: "Why fight me, friend?" (Wisdom save, DC ${m.gdc})`);
+      const s = gSave(h, "wis", m.gdc);
+      if (!s.ok) {
+        h.st.charmed = { by: m.name, dc: m.gdc, n: 2 };
+        float(h, "CHARMED", "#ff9ad0");
+      }
+      return true;
+    }
+    if (!gFoes(m).some(h => cheb(h, m) <= 1)) {
+      const rays = gFoes(m).filter(h => cheb(h, m) <= 8 && los(m.x, m.y, h.x, h.y));
+      if (rays.length) {
+        const ray = { name: "Fire Ray", dice: m.aspect === "hellfire" ? "3d6" : "2d6", type: "fire", range: 8, melee: false, spell: true };
+        for (let i = 0; i < 2; i++) {
+          const t = pick(rays.filter(h => h.hp > 0 && !h.down));
+          if (!t) break;
+          await attack(m, t, ray, {});
+        }
+        return true;
+      }
+    }
+    return false;
+  },
+  async diamond(m, b) {
+    gRecharge(m, "slowReady", m.aspect === "runic" ? 4 : 5);
+    const tg = gNear(m, 3).filter(h => !h.st.slowed);
+    if (m.slowReady && tg.length) {
+      m.slowReady = false;
+      await gSay(m, `The ${m.name}'s core pulses. The air turns thick as stone. (Wisdom save, DC ${m.gdc}, or be slowed)`);
+      for (const h of tg) {
+        const s = gSave(h, "wis", m.gdc);
+        if (!s.ok) {
+          h.st.slowed = 2;
+          float(h, "SLOWED", "#c8ccd0");
+        }
+      }
+      return false; // and it still swings
+    }
+    return false;
+  },
+  async moonstone(m, b) {
+    gRecharge(m, "sleepReady", 5);
+    // back out of the ethereal, right beside a sleeper (or whoever's weakest), striking first
+    if (m.st.ethereal) {
+      delete m.st.ethereal;
+      const t = heroesUp().sort((a, c) => (c.st.asleep ? 1 : 0) - (a.st.asleep ? 1 : 0) || a.hp - c.hp)[0];
+      if (t) {
+        const p = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]
+          .map(([dx, dy]) => ({ x: t.x + dx, y: t.y + dy }))
+          .find(q => !isWall(q.x, q.y) && !unitAt(q.x, q.y) && !blocksObj(q.x, q.y));
+        if (p) {
+          m.x = p.x;
+          m.y = p.y;
+          m.dx = m.x * TS;
+          m.dy = m.y * TS;
+        }
+        fov();
+        await gSay(m, `The ${m.name} steps out of thin air right beside the ${t.name}!`, 900);
+        if (cheb(m, t) <= 1) {
+          if (m.aspect === "dreameater" && t.st.asleep) {
+            const n = roll(`3d6+${b.dmgB}`).total;
+            await say(`She feeds on the ${t.name}'s nightmares! (${n} psychic, and she heals as much)`, 1000);
+            m.hp = Math.min(m.maxHp, m.hp + n);
+            await dealDamage(t, n, "psychic", { src: m });
+          } else await attack(m, t, weaponOf(m), {});
+        }
+        delete m.st.invisible;
+        return true;
+      }
+      delete m.st.invisible;
+    }
+    const tg = gNear(m, 4).filter(h => !h.st.asleep);
+    if (m.sleepReady && tg.length >= 1) {
+      m.sleepReady = false;
+      await gSay(m, `The ${m.name} hums a dreadful lullaby. (Wisdom save, DC ${m.gdc}, or fall asleep)`);
+      for (const h of tg) {
+        const s = gSave(h, "wis", m.gdc);
+        if (!s.ok) {
+          h.st.asleep = true;
+          h.st.prone = true;
+          float(h, "ASLEEP", "#c0a0ff");
+        }
+      }
+      return true;
+    }
+    // every other round she slips into the ethereal, where nothing can touch her
+    if (C.round % 2 === 1 && !m.ethDone) {
+      m.ethDone = C.round;
+      m.st.ethereal = true;
+      m.st.invisible = true;
+      await gSay(m, `The ${m.name} fades from sight into the ethereal. Nothing can touch her there.`);
+      return true;
+    }
+    if (m.ethDone && C.round - m.ethDone >= 2) m.ethDone = 0;
+    return false;
+  },
+  async amethyst(m, b) {
+    // hit and run: dart in, strike twice, dart away (they never provoke opportunity attacks)
+    const t = gFoes(m)
+      .filter(h => h.side === "h")
+      .sort((a, c) => acOf(a) - acOf(c) || a.hp - c.hp)[0];
+    if (!t) return false;
+    let left = m.speed;
+    if (cheb(m, t) > 1) {
+      const before = { x: m.x, y: m.y };
+      await gStepToward(m, t, Math.floor(m.speed * 0.6), true);
+      left -= Math.max(Math.abs(m.x - before.x), Math.abs(m.y - before.y));
+    }
+    if (cheb(m, t) <= 1) {
+      for (let i = 0; i < 2 && t.hp > 0 && !t.down && !t.dead; i++) await attack(m, t, weaponOf(m), {});
+      if (m.hp > 0) await gRetreat(m, Math.max(2, left));
+    }
+    return true;
+  },
+  async onyx(m, b) {
+    gRecharge(m, "snuffReady", m.aspect === "lightless" ? 3 : 5);
+    const lit = G.light && G.fuel > 0;
+    if (m.snuffReady && (lit || G.torches.some(t => !t.out && cheb(t, m) <= 8))) {
+      m.snuffReady = false;
+      await gSay(m, `The ${m.name} spreads its arms, and the darkness drinks the light! The lantern goes out.`, 1300);
+      G.light = false;
+      for (const t of G.torches) if (!t.out && cheb(t, m) <= 8) t.out = true;
+      G.dropLights = (G.dropLights || []).filter(l => cheb(l, m) > 8);
+      computeLight();
+      fov();
+      hud();
+      return true;
+    }
+    // it hates the light: from a lit square it slips toward the dark before it strikes
+    if (litAt(m.x, m.y)) {
+      const t = gFoes(m).sort((a, c) => cheb(a, m) - cheb(c, m))[0];
+      if (t) {
+        const dist = dijkstra(m, m.speed);
+        let best = null,
+          bs = 1e9;
+        for (const [k, v] of dist) {
+          const x = k % G.W,
+            y = (k / G.W) | 0;
+          if ((unitAt(x, y) && unitAt(x, y) !== m) || v.c > m.speed) continue;
+          if (Math.max(Math.abs(t.x - x), Math.abs(t.y - y)) !== 1) continue;
+          const s = (litAt(x, y) ? 10 : 0) + v.c;
+          if (s < bs) {
+            bs = s;
+            best = k;
+          }
+        }
+        if (best !== null) {
+          await walk(m, pathTo(dist, best), {});
+          if (cheb(m, t) <= 1) {
+            await attack(m, t, weaponOf(m), {});
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+};
+// halfway down, each one has its moment
+const GUARD_PHASE = {
+  async sapphire(m, b) {
+    m.blastReady = true;
+    const p = gSpots(m, 30).filter(q => heroesUp().every(h => cheb(h, q) >= 3)).pop();
+    if (p) {
+      m.x = p.x;
+      m.y = p.y;
+      m.dx = m.x * TS;
+      m.dy = m.y * TS;
+    }
+    await gSay(m, `The ${m.name} folds space around itself and reappears out of reach. Its mind gathers for another blast!`, 1300);
+  },
+  async jasper(m, b) {
+    await gSay(m, `The ${m.name} bellows, blood running down its horns. It swings twice as fast now!`);
+    m.tr = Object.assign({}, m.tr, { multi: 2 });
+    if (m.aspect === "bloodrage") m.dmg = m.dmg.replace(/\+(\d+)$/, (s, n) => `+${+n + 2}`);
+    for (const h of gNear(m, 6)) {
+      const s = gSave(h, "wis", m.gdc, { fear: true });
+      if (!s.ok) {
+        h.st.frightened = 2;
+        float(h, "FRIGHTENED", "#ffffff");
+      }
+    }
+  },
+  async emerald(m, b) {
+    const n = 2 + (m.aspect === "wildhunt" ? 1 : 0);
+    await gSay(m, `The ${m.name} blows a long, wild note, and more beasts come running out of the dark!`);
+    for (let i = 0; i < n; i++) {
+      const p = nearFree(m.x, m.y);
+      if (!p) break;
+      const q = mkGuardMinion(beastFor(b), p, m.gid, b);
+      q.guardServant = "emerald";
+      guardResolve(q);
+      q.inCombat = true;
+      q.state = "combat";
+      q.init = rnd(20) + 2;
+      G.mons.push(q);
+      C.units.push(q);
+    }
+    renderStrip();
+  },
+  async ruby(m, b) {
+    await gSay(m, `The ${m.name} laughs, and the air splits: imps tumble out of the rift!`);
+    for (let i = 0; i < Math.max(1, Math.floor(b.N / 2)); i++) {
+      const p = nearFree(m.x, m.y);
+      if (!p) break;
+      const q = guardResolve(mkGuardMinion(GM.imp, p, m.gid, b));
+      q.inCombat = true;
+      q.state = "combat";
+      q.init = rnd(20) + 3;
+      G.mons.push(q);
+      C.units.push(q);
+    }
+    m.charmReady = true;
+    renderStrip();
+  },
+  async diamond(m, b) {
+    m.cracked = true;
+    m.tr = Object.assign({}, m.tr, { multi: 2 });
+    await gSay(m, `The ${m.name}'s stone shell cracks wide open, and its core blazes! Weapons bite properly now, but it swings twice!`, 1400);
+  },
+  async moonstone(m, b) {
+    await gSay(m, `The ${m.name} splits in two! One of them is only a reflection... but which?`, 1200);
+    const p = nearFree(m.x, m.y);
+    if (p) {
+      const q = mkMon({ name: m.name, sprite: "nighthag", hp: 1, ac: m.ac, hit: m.hit, dmg: "1d4", range: 1, speed: 6, xp: 0, from: 1 }, p.x, p.y);
+      q.gid = m.gid;
+      q.illusion = true;
+      guardResolve(q);
+      q.inCombat = true;
+      q.state = "combat";
+      q.init = rnd(20) + 2;
+      G.mons.push(q);
+      C.units.push(q);
+      renderStrip();
+    }
+  },
+  async amethyst(m, b) {
+    m.gemNat20 = true;
+    await gSay(m, `Violet light flickers around the ${m.name}: fate favours its next strike!`, 1000);
+  },
+  async onyx(m, b) {
+    m.snuffReady = true;
+    m.st.invisible = true;
+    await gSay(m, `The ${m.name} melts into the shadows, invisible until it strikes again.`, 1100);
+  }
+};
+// legendary actions: a big party gives the guardian moves between heroes' turns
+const GUARD_LEGEND = {
+  async sapphire(m, b) {
+    const t = gNear(m, 8).sort((a, c) => a.hp - c.hp)[0];
+    if (!t) return;
+    await gSay(m, `Legendary action! A psychic lash from the ${m.name} at the ${t.name}. (Intelligence save, DC ${m.gdc})`, 900);
+    const s = gSave(t, "int", m.gdc);
+    const n = roll(`1d8+${b.dmgB}`).total;
+    await dealDamage(t, s.ok ? Math.floor(n / 2) : n, "psychic", { src: m });
+  },
+  async emerald(m, b) {
+    if (heroesUp().some(h => cheb(h, m) <= 1)) {
+      await say(`Legendary action! The ${m.name} skips away.`, 700);
+      await gRetreat(m, 3);
+    } else {
+      const t = gFoes(m).filter(h => los(m.x, m.y, h.x, h.y) && cheb(h, m) <= 8).sort((a, c) => a.hp - c.hp)[0];
+      if (t) {
+        await say(`Legendary action! The ${m.name} looses an arrow.`, 700);
+        await attack(m, t, weaponOf(m), {});
+      }
+    }
+  },
+  async ruby(m, b) {
+    const t = gFoes(m).filter(h => cheb(h, m) <= 8 && los(m.x, m.y, h.x, h.y)).sort((a, c) => a.hp - c.hp)[0];
+    if (!t) return;
+    await say(`Legendary action! The ${m.name} flicks a fire ray at the ${t.name}.`, 700);
+    await attack(m, t, { name: "Fire Ray", dice: "2d6", type: "fire", range: 8, melee: false, spell: true }, {});
+  },
+  async moonstone(m, b) {
+    const t = gNear(m, 6).find(h => !h.st.frightened);
+    if (!t) return;
+    await gSay(m, `Legendary action! The ${m.name} whispers the ${t.name}'s worst fear. (Wisdom save, DC ${m.gdc})`, 900);
+    const s = gSave(t, "wis", m.gdc, { fear: true });
+    if (!s.ok) {
+      t.st.frightened = 2;
+      float(t, "FRIGHTENED", "#ffffff");
+    }
+  },
+  async onyx(m, b) {
+    const t = gFoes(m).sort((a, c) => a.hp - c.hp)[0];
+    if (!t) return;
+    const p = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]
+      .map(([dx, dy]) => ({ x: t.x + dx, y: t.y + dy }))
+      .filter(q => !isWall(q.x, q.y) && !unitAt(q.x, q.y) && !blocksObj(q.x, q.y))
+      .sort((a, c) => (litAt(a.x, a.y) ? 1 : 0) - (litAt(c.x, c.y) ? 1 : 0))[0];
+    if (!p) return;
+    m.x = p.x;
+    m.y = p.y;
+    m.dx = m.x * TS;
+    m.dy = m.y * TS;
+    fov();
+    await say(`Legendary action! The ${m.name} steps out of the shadows beside the ${t.name}.`, 800);
+    await attack(m, t, weaponOf(m), {});
+  }
+};
+async function guardLegendDefault(m) {
+  const near = heroesUp().filter(h => cheb(h, m) <= 1);
+  if (near.length) {
+    await say(`Legendary action! The ${m.name} strikes between turns.`, 700);
+    await attack(m, near.sort((a, c) => a.hp - c.hp)[0], weaponOf(m), {});
+  } else {
+    const t = heroesUp().sort((a, c) => cheb(a, m) - cheb(c, m))[0];
+    if (t) {
+      await say(`Legendary action! The ${m.name} closes in.`, 700);
+      await gStepToward(m, t, 3);
+    }
+  }
+}
+{
+  const base = legendaryAction;
+  legendaryAction = async function () {
+    const g = G.mons.find(
+      m => m.guardian && m.inCombat && m.hp > 0 && (m.legend || 0) > 0 && !m.st.asleep && !m.st.paralysed && !m.st.ethereal
+    );
+    if (g && Math.random() < 0.7) {
+      g.legend--;
+      C.cur = g;
+      renderStrip();
+      try {
+        await (GUARD_LEGEND[g.guardian] || guardLegendDefault)(g, g.gb || guardianBudget());
+      } catch (e) {
+        console.warn(e);
+      }
+      return;
+    }
+    return base();
+  };
+}
+{
+  const base = monsterPreTurn;
+  monsterPreTurn = async function (m) {
+    if (m && m.illusion && C) {
+      // the hag's reflection only pretends
+      const t = heroesUp().find(h => cheb(h, m) <= 1);
+      if (t) await say(`The ${m.name} rakes at the ${t.name}... and its claws pass straight through. Only a reflection!`, 900);
+      return true;
+    }
+    if (m && m.guardian && C && m.hp > 0) {
+      m.legend = m.legendMax || 0;
+      const b = m.gb || guardianBudget();
+      if (!m.phased && m.hp <= m.maxHp / 2 && GUARD_PHASE[m.guardian]) {
+        m.phased = true;
+        try {
+          await GUARD_PHASE[m.guardian](m, b);
+        } catch (e) {
+          console.warn(e);
+        }
+      }
+      try {
+        if (GUARD_TURN[m.guardian] && (await GUARD_TURN[m.guardian](m, b))) return true;
+      } catch (e) {
+        console.warn(e);
+      }
+    } else if (m && m.quick && C && m.hp > 0) {
+      try {
+        if (await GUARD_TURN.amethyst(m, m.gb || guardianBudget())) return true;
+      } catch (e) {
+        console.warn(e);
+      }
+    }
+    return base(m);
+  };
+}
+// the cambion's bargain: let it walk away, and the gem is yours (but the altar's hollow stays shut)
+async function cambionBargain(m) {
+  const prev = busy;
+  busy = true;
+  const c = await choose(
+    `The ${m.name} lowers its spear and smiles. "Enough. I'm bored of bleeding. Let me walk away, and I'll leave the gem for you. Refuse, and I'll burn you all."`,
+    [
+      { t: "TAKE THE DEAL", sub: "It leaves. You get the gem, but the altar's other prize stays sealed" },
+      { t: "REFUSE", sub: "Fight on" }
+    ]
+  );
+  $("tBox").hidden = true;
+  busy = prev;
+  if (c !== 0) {
+    m.charmReady = true;
+    await gSay(m, `"Pity," says the ${m.name}, and its eyes catch fire.`, 900);
+    return false;
+  }
+  const o = G.objs.find(q => q.type === "gemaltar" && q.gid === m.gid);
+  if (o) o.dealt = true;
+  for (const q of G.mons.filter(q => q.gid === m.gid && q.hp > 0)) {
+    q.hp = 0;
+    q._dead = true;
+    q.inCombat = false;
+  }
+  G.mons = G.mons.filter(q => q.gid !== m.gid || q.hp > 0);
+  await say(`The ${m.name} bows mockingly and steps into a rift of fire. Its imps go with it.`, 1300);
+  renderStrip();
+  return true;
 }
 
 // ================= PC layout: a detailed card for each hero, on the right =================
