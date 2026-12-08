@@ -2640,7 +2640,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 07 Dec 2026, 23:31 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 08 Dec 2026, 08:20 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -48873,7 +48873,7 @@ D2_ACT.gemaltar = async o => {
   G.steps += 2;
   fov();
   await say(
-    `The lantern's flame leaps to the brazier, and the stone in the setting flares into a ${g.name}. Something rises from the shadows behind the altar: a ${boss.name}! (${boss.aspectTxt}.)`,
+    `The lantern's flame leaps to the brazier, and the stone in the setting flares into a ${g.name}. Something stirs in the shadows of the room: a ${boss.name}! (${boss.aspectTxt}.)`,
     1800,
     true
   );
@@ -49259,6 +49259,21 @@ function gSpots(o, n) {
       }
   return out;
 }
+// free squares in the altar's room, shuffled; never right beside a hero if it can be helped
+function roomSpots(o) {
+  const r = G.rooms.find(r => o.x >= r.x && o.x < r.x + r.w && o.y >= r.y && o.y < r.y + r.h);
+  if (!r) return gSpots(o, 12);
+  const free = [];
+  for (let y = r.y; y < r.y + r.h; y++)
+    for (let x = r.x; x < r.x + r.w; x++) {
+      if (isWall(x, y) || unitAt(x, y) || objAt(x, y) || doorAt(x, y)) continue;
+      free.push({ x, y });
+    }
+  const far = shuffle(free.filter(p => G.party.every(h => h.dead || cheb(h, p) >= 2)));
+  const near = shuffle(free.filter(p => !far.includes(p)));
+  const out = far.concat(near);
+  return out.length >= 3 ? out : out.concat(gSpots(o, 12).filter(q => !out.some(p => p.x === q.x && p.y === q.y)));
+}
 function mkGuardBoss(gem, T, p, gid, b) {
   // (an altar's guardian, not the floor's boss: no boss loot, and the run isn't won by it)
   const m = mkMon(Object.assign({ hp: 1, xp: 10, from: 1 }, T), p.x, p.y);
@@ -49396,7 +49411,8 @@ function spawnGuardians(o) {
   const gem = o.gem;
   const T = GT[gem];
   const asp = pick(GUARD_ASPECTS[gem]);
-  const sp = gSpots(o, 12);
+  // they can wake anywhere in the room (not always by the altar), so you can't set up for them in advance
+  const sp = roomSpots(o);
   const at = () => sp.shift() || nearFree(o.x, o.y + 1) || { x: o.x, y: o.y + 1 };
   const boss = mkGuardBoss(gem, T, at(), o.gid, b);
   boss.aspect = asp[0];
