@@ -137,7 +137,6 @@ canvas#screen {
 .strip {
   display: flex;
   gap: 6px;
-  pointer-events: none;
   margin: 6px 0 2px;
   padding: 0 4px;
   overflow: hidden;
@@ -151,8 +150,17 @@ canvas#screen {
   border: 2px solid var(--box-edge);
   border-radius: 5px;
 }
+.strip canvas {
+  pointer-events: auto;
+  cursor: pointer;
+}
 .strip canvas.m {
-  border-color: #c0443a;
+  border-color: #e0483c;
+  background: #f2b8ae; /* enemies: red */
+}
+.strip canvas.al {
+  border-color: #5fbf5a;
+  background: #cdeec4; /* fighting on your side: green */
 }
 .strip canvas.cur {
   border-color: var(--gold);
@@ -223,7 +231,9 @@ canvas#screen {
   grid-column: 1 / -1;
   order: 9;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap; /* (one line only, so a new status never makes the cards taller and the screen smaller) */
+  overflow: hidden;
+  white-space: nowrap;
   gap: 1px 4px;
   margin-top: 2px;
   pointer-events: none;
@@ -2556,6 +2566,111 @@ button.mklead:focus-visible {
   vertical-align: middle;
 }
 
+/* five or more in the party (allies teamed up): all the cards in one row, smaller */
+.party.many {
+  grid-template-columns: repeat(var(--n, 5), minmax(0, 1fr));
+  gap: 3px;
+}
+.party.many .pc {
+  grid-template-columns: 10px 1fr;
+  gap: 0 3px;
+  padding: 3px 3px;
+}
+.party.many .pc > canvas {
+  width: 9px;
+  height: 16px;
+}
+.party.many .pc {
+  grid-template-columns: 9px 1fr;
+}
+.party.many .pc .nm {
+  font-size: 10px;
+}
+.party.many .pc .hp {
+  font-size: 9px;
+  letter-spacing: -0.3px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.party.many .pc .acb {
+  display: none;
+}
+.party.many .pc .bn {
+  font-size: 7px;
+}
+.party.many .lantb,
+.party.many .mklead {
+  transform: scale(0.6);
+  transform-origin: top right;
+}
+.party.many .mklead:not(.on) {
+  display: none;
+}
+.party.many .pc .nm {
+  padding-right: 0;
+}
+
+/* the crown sits small in the top corner, and the name stops short of it */
+.pc .mklead {
+  padding: 1px;
+}
+.pc .mklead canvas {
+  width: 15px;
+  height: 11px;
+}
+.pc .nm {
+  padding-right: 16px;
+}
+
+/* the menu opened mid-choice: look but don't touch */
+.peekoff {
+  opacity: 0.55;
+}
+.peeknote {
+  background: rgba(255, 211, 74, 0.12);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+
+/* the AC and ability score breakdown on the character sheet */
+.brk {
+  font-size: 12px;
+  line-height: 1.4;
+  margin: 6px 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.18);
+}
+.brk .brkh {
+  display: block;
+  font-family: var(--pixel);
+  font-size: 9px;
+  margin-bottom: 3px;
+  opacity: 0.85;
+}
+
+/* the fight guide at the top of NOTES */
+.cguide {
+  margin: 4px 0 10px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.18);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.cguide summary {
+  font-family: var(--pixel);
+  font-size: 10px;
+  cursor: pointer;
+}
+.cguide p {
+  margin: 6px 0;
+}
+.condlist {
+  margin: 4px 0 4px 16px;
+  padding: 0;
+}
+
 </style>
 
 <div class="app" id="app">
@@ -2640,7 +2755,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 08 Dec 2026, 17:54 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 09 Dec 2026, 23:51 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -6645,7 +6760,12 @@ function shopStock() {
 }
 
 // ---------- light & sight ----------
+// line of sight works both ways: if a straight line can be drawn either way between two squares, they see each other
+// (a stepped line drawn from one end can clip a corner that the same line from the other end slips past)
 function los(x0, y0, x1, y1) {
+  return losOneWay(x0, y0, x1, y1) || losOneWay(x1, y1, x0, y0);
+}
+function losOneWay(x0, y0, x1, y1) {
   let dx = Math.abs(x1 - x0),
     dy = -Math.abs(y1 - y0),
     sx = x0 < x1 ? 1 : -1,
@@ -6763,6 +6883,8 @@ function enterable(u, x, y) {
   if (gnd(x, y) === GROUND.deep && tooHeavyToSwim(u)) return false;
   const d = doorAt(x, y);
   if (d && !d.open && (d.locked || !canOpenDoors(u) || (d.wedged && u.side === "m"))) return false;
+  // (a hero who's already used their free object interaction this turn can't open another door)
+  if (d && !d.open && C && u.side === "h" && C.cur === u && C.objUsed) return false;
   if (blocksObj(x, y)) return false;
   if (G.npc && G.npc.x === x && G.npc.y === y) return false;
   return true;
@@ -6779,12 +6901,21 @@ function stepCost(u, ax, ay, bx, by) {
   return c;
 }
 function hazardPenalty(u, x, y) {
-  if (u.side === "h") return 0;
+  if (u.side === "h") {
+    // heroes' paths go round hazards they can see (fire, acid, thorns), if there's a way round
+    if (!seen(x, y)) return 0;
+    let p = 0;
+    if (fireAt(x, y)) p += 12;
+    if (gnd(x, y) === GROUND.acid) p += 8;
+    if (G.spikes && G.spikes.has(y * G.W + x)) p += 6;
+    return p;
+  }
   const mind = u.tr.mind;
   let p = 0;
   const g = gnd(x, y);
   if (g === GROUND.deep) p += 3;
-  if (fireAt(x, y)) p += mind === "mindless" ? 0 : 10;
+  // anything with a mind stays out of fire unless there's no other way
+  if (fireAt(x, y) && !(u.tr.immune || []).includes("fire")) p += mind === "mindless" ? 0 : 25;
   if (g === GROUND.acid) p += mind === "mindless" ? 0 : 8;
   if (g === GROUND.oil) p += mind === "smart" ? 2 : 0;
   if (g === GROUND.crack) p += mind === "smart" ? 3 : 0;
@@ -9074,6 +9205,15 @@ async function walk(u, path, o) {
     }
     const d = doorAt(x, y);
     if (d && !d.open) {
+      // in a fight, opening a door on the way is a hero's one free object interaction for the turn
+      if (C && u.side === "h" && C.cur === u) {
+        if (C.objUsed) {
+          float(u, "DOOR SHUT", "#ffffff");
+          return false;
+        }
+        C.objUsed = true;
+        float(u, "OPENS DOOR", "#e0c080");
+      }
       d.open = true;
       computeLight();
     }
@@ -9104,6 +9244,21 @@ async function pushUnit(u, dx, dy, n) {
     }
     if (!enterable(u, nx, ny) || unitAt(nx, ny)) {
       float(u, "THUD", "#ffffff");
+      const sl = G._slam;
+      if (sl && sl.dmg > 1) {
+        G._slam = null;
+        const other = unitAt(nx, ny);
+        const half = Math.floor(sl.dmg / 2);
+        if (other && other !== u) {
+          if (!(sl.spare && sl.spare(other)) && !other.dead && !other.down && (other.side === "h" || other.hp > 0)) {
+            await say(`The ${u.name} slams into the ${other.name}! (${half} bludgeoning)`, 800);
+            await dealDamage(other, half, "bludgeoning", { src: sl.src });
+          }
+        } else if (!other) {
+          await say(`The ${u.name} slams into the ${isWall(nx, ny) ? "wall" : "obstacle"}! (${half} bludgeoning)`, 800);
+          await dealDamage(u, half, "bludgeoning", { src: sl.src });
+        }
+      }
       return;
     }
     const fe = elevAt(u.x, u.y);
@@ -9453,9 +9608,35 @@ function renderStrip() {
       else drawPortrait(x, heroSpr(u.look || u.id, "f", 0, u.race));
     } else if (HUMAN[u.sprite]) drawPortrait(x, heroSpr(u.sprite, "f"));
     else drawPortrait(x, monSpr(u.sprite));
-    c.className = (u.side === "m" ? "m" : "") + (i === 0 ? " cur" : "") + (u.down ? " dn" : "");
+    // enemies red, anyone fighting on your side green; tap one to see who it is on the map
+    const foe = u.side === "m" && u.team !== "pc" && u.team !== "ally";
+    c.className = (foe ? "m" : u.side === "m" ? "al" : "") + (i === 0 ? " cur" : "") + (u.down ? " dn" : "");
+    c.title = u.name;
+    c.addEventListener("click", e => {
+      e.stopPropagation();
+      stripTap(u);
+    });
     el.appendChild(c);
   }
+}
+// tapping a face in the turn order: a ring flashes round that creature on the map, and a line says who it is
+function stripTap(u) {
+  if (!C || !u) return;
+  G.hl = { u, until: now() + 1800 };
+  const foe = u.side === "m" && u.team !== "pc" && u.team !== "ally";
+  const hp = u.side === "h" ? u.hp : u.hp;
+  const mx = u.maxHp || hp;
+  const how =
+    u.side === "h"
+      ? `${u.hp}/${u.maxHp} HP`
+      : hp >= mx
+        ? "unhurt"
+        : hp > mx / 2
+          ? "hurt"
+          : hp > mx / 4
+            ? "badly hurt"
+            : "nearly dead";
+  prompt(`${u.side === "h" ? u.nick || u.name : "The " + u.name}${foe ? " (enemy)" : u.side === "m" ? " (on your side)" : ""}: ${how}${C.cur === u ? " · its turn now" : ""}.`);
 }
 function checkEnd() {
   if (mode !== "combat") return true;
@@ -10511,8 +10692,11 @@ const SPELL_RUN = {
     });
   },
   thunderwave: async u => {
-    const list = unitsIn(u.x, u.y, 1, u.sub !== "evoker").filter(v => v !== u);
-    const allies = list.filter(v => v.side === "h").length;
+    // (an Evoker's Sculpt Spells spares the party and anyone fighting on its side)
+    const friend = v => v.side === "h" || (v.side === "m" && (v.team === "pc" || v.team === "ally"));
+    const spare = u.sub === "evoker" ? friend : null;
+    const list = unitsIn(u.x, u.y, 1, true).filter(v => v !== u && v.side !== "n" && !(spare && spare(v)));
+    const allies = list.filter(friend).length;
     const barrels = G.objs.filter(o => o.type === "barrel" && !o.gone && cheb(o, u) === 1);
     if (!list.length && !barrels.length) {
       prompt("Nobody is next to you. Thunderwave hits everything in the 8 squares around you.");
@@ -10540,9 +10724,17 @@ const SPELL_RUN = {
       const s = saveRoll(v, "con", dc);
       const dm = roll(`${1 + lvl}d8`).total;
       log(`${esc(v.name)}: ${s.txt}.`, "magic");
+      const hp0 = v.hp;
       await dealDamage(v, s.ok ? Math.floor(dm / 2) : dm, "thunder", { src: u, spellLvl: lvl });
-      if (!s.ok && !v.dead && !v.down && (v.side === "h" || v.hp > 0))
-        await pushUnit(v, Math.sign(v.x - u.x), Math.sign(v.y - u.y), 2);
+      if (!s.ok && !v.dead && !v.down && (v.side === "h" || v.hp > 0) && !v.big) {
+        // slammed into someone: they take half of what it took; slammed into a wall: it takes half again
+        G._slam = { dmg: Math.max(0, hp0 - v.hp) || dm, src: u, spare };
+        try {
+          await pushUnit(v, Math.sign(v.x - u.x), Math.sign(v.y - u.y), 2);
+        } finally {
+          G._slam = null;
+        }
+      }
     }
     afterAction();
   },
@@ -10734,7 +10926,7 @@ async function castFireball(u, x, y, lvl, dc) {
     `FIREBALL! ${dm} fire damage. Everyone in the blast makes a DEX save (DC ${dc}) to halve it.`,
     1100
   );
-  for (const [a, b] of areaTiles(x, y, 2)) if (gnd(a, b) === GROUND.oil) igniteAt(a, b);
+  for (const [a, b] of areaTiles(x, y, 2)) igniteAt(a, b); // (oil, and anything wooden: crates, tables, webs, doors)
   for (const v of list) {
     if (v.dead || (v.side === "m" && v.hp <= 0)) continue;
     const s = saveRoll(v, "dex", dc);
@@ -10892,7 +11084,8 @@ function actionButtonsBasics(u) {
   if (u.st.restrained)
     B.push({
       t: "ESCAPE",
-      sub: `Action: Strength save to break free (DC ${u.st.restrained.dc}) · ${saveOdds(u, "str", u.st.restrained.dc)}`,
+      escape: true,
+      sub: `Action: Strength save DC ${u.st.restrained.dc} · ${saveOdds(u, "str", u.st.restrained.dc)} · success frees you from the ${u.st.restrained.by || "hold"}: you can move again, your attacks lose their disadvantage, and attacks on you lose their advantage`,
       dis: !act,
       f: async () => {
         busy = true;
@@ -11942,6 +12135,21 @@ async function stepBasics(dx, dy, act) {
       startCombat({ bumped: m, by: [m] });
       return;
     }
+    // someone fighting on your side (an ally's animal, a friend tagging along): just swap places with them
+    if (m.team === "pc" && !m.inCombat && !act) {
+      const ox = L.x,
+        oy = L.y;
+      m.x = ox;
+      m.y = oy;
+      m.dx = ox * TS;
+      m.dy = oy * TS;
+      L.x = nx;
+      L.y = ny;
+      G.steps++;
+      fov();
+      hud();
+      return;
+    }
     if (m.rival && m.peace) {
       if (!act) {
         hintA(`${rivalCo(m).name}: rival adventurers.`);
@@ -12880,7 +13088,15 @@ async function interact(o) {
 }
 async function parley(m) {
   const gid = m.gid;
-  const grp = G.mons.filter(q => q.gid === gid && q.hp > 0);
+  // the whole band you're talking to: its own group, plus any of the same kind close by who are part of the stand-off
+  const kin = clanKind(m);
+  const grp = G.mons.filter(
+    q =>
+      q.hp > 0 &&
+      (q.gid === gid ||
+        (!q.peace && !q.team && !q.boss && clanKind(q) === kin && cheb(q, m) <= 6 && (seen(q.x, q.y) || q.state === "hunt")))
+  );
+  for (const q of grp) if (q.gid !== gid) q.gid = gid; // (they settle it together, one way or the other)
   grp.forEach(q => (q.bubble = now() + 900));
   const toll = 10 * G.floor;
   const per = bestAt("persuasion"),
@@ -13564,6 +13780,18 @@ async function pressA() {
     return;
   }
   const fd = L.face === "b" ? [0, -1] : L.face === "f" ? [0, 1] : [L.flip ? -1 : 1, 0];
+  // pressing A at a stretch of wall with a hidden crack in it: running your hands over it, you find it
+  {
+    const hid = typeof crackAt === "function" && crackAt(L.x + fd[0], L.y + fd[1]);
+    if (hid && !hid.found) {
+      hid.found = true;
+      log("Found a crack in the wall.", "gold");
+      await say("Running a hand along the wall, you feel a draught: there's a crack here, with a space behind it!", 1100);
+      $("tBox").hidden = true;
+      await tryMove(fd[0], fd[1], true);
+      return;
+    }
+  }
   const dirs = [fd].concat(DIRS8.filter(d => d[0] !== fd[0] || d[1] !== fd[1]));
   for (const [dx, dy] of dirs) {
     const x = L.x + dx,
@@ -13899,9 +14127,18 @@ function toggleSneak(force) {
   G.sneak = force !== undefined ? force : !G.sneak;
   if (G.sneak) rollSneak();
   else for (const h of G.party) h.sneak = 0;
+  // what the lantern means for sneaking
+  let lan = "";
+  if (G.sneak && typeof lanternLit === "function") {
+    const lit = lanternLit(),
+      onyx = gemAny("onyx");
+    if (lit && onyx) lan = " The Onyx swallows the lantern's glow: no penalty for the light.";
+    else if (lit) lan = " Your lantern is lit: everyone has DISADVANTAGE on Stealth while it shines. Put it out to sneak better.";
+    if (!lit && G.gem && GEMS[G.gem]) lan += ` With the lantern out, the ${GEMS[G.gem].name}'s passive is switched off.`;
+  }
   toast(
     G.sneak
-      ? "Sneaking: slower, quieter. Enemies must beat your Stealth with their Perception to notice you. Half the party has to pass."
+      ? "Sneaking: slower, quieter. Enemies must beat your Stealth with their Perception to notice you. Half the party has to pass." + lan
       : "No longer sneaking."
   );
   hud();
@@ -18220,25 +18457,20 @@ effect("wardingFlare", "Light Domain: reaction to give an attacker disadvantage"
     }
   }
 });
-effect("protect", "Fighter: reaction to protect an adjacent ally (disadvantage on the attack)", {
+// GUARD AN ALLY (a bonus action anyone can take): until the guard's next turn, the first attack on that ally while
+// the guard stands next to them is made with disadvantage (it uses the guard's reaction)
+effect("protect", "Guard an ally: the first attack on them has disadvantage (the guard's reaction)", {
   beforeRoll: async c => {
     const t = c.t,
       a = c.a;
-    if (!(isHero(t) && a.side === "m" && c.mode >= 0)) return;
-    const f = heroesUp().find(
-      h => h.id === "fighter" && h !== t && !h.wild && cheb(h, t) <= 1 && canReact(h)
-    );
-    if (
-      f &&
-      (await askReact(
-        f,
-        `Protect the ${t.name} from the ${a.name}'s attack? (uses the ${f.name}'s reaction: disadvantage)`
-      ))
-    ) {
-      f.reaction = false;
-      c.mode = c.mode > 0 ? 0 : -1;
-      await say(`The ${f.name} steps in to protect the ${t.name}! (disadvantage)`, 800);
-    }
+    if (!t || !a || a.side !== "m" || c.mode < 0) return;
+    const f = heroesUp().find(h => h.guarding === t && h !== t && cheb(h, t) <= 1 && canReact(h));
+    if (!f) return;
+    f.reaction = false;
+    delete f.guarding;
+    c.mode = c.mode > 0 ? 0 : -1;
+    float(f, "GUARD!", "#a0d0ff");
+    await say(`The ${f.name} steps in front of the ${t.name}! (disadvantage)`, 800);
   }
 });
 effect("critRange", "Champion crits on 19–20; sleeping and surprised-by-assassin targets take crits", {
@@ -21166,9 +21398,10 @@ function renderGear(el, h, withWear) {
   const grid = document.createElement("div");
   grid.className = "slotgrid";
   box.appendChild(grid);
-  const tile = (label, icon, name, info, cls, onTap) => {
+  const tile = (label, icon, name, info, cls, onTap, itemId) => {
     const b = document.createElement(onTap ? "button" : "div");
     if (onTap) b.type = "button";
+    if (itemId) b.dataset.item = itemId; // (press and hold for its full description)
     b.className = "gtile " + (cls || "");
     b.appendChild(icon);
     const t = document.createElement("div");
@@ -21208,7 +21441,8 @@ function renderGear(el, h, withWear) {
           }
           unequipWeapon(h, w);
           renderMenu();
-        }
+        },
+        id
       );
     } else {
       const ww = weaponOf(h, w);
@@ -21246,7 +21480,8 @@ function renderGear(el, h, withWear) {
         }
         removeArmour(h);
         renderMenu();
-      }
+      },
+      ai
     );
   } else
     tile(
@@ -21323,7 +21558,8 @@ function renderGear(el, h, withWear) {
         const why = removeItem(h, id);
         if (why) alertMenu(why);
         else renderMenu();
-      }
+      },
+      id
     );
   }
   // the totals
@@ -22418,6 +22654,11 @@ function choose(q, opts) {
       b.id = "ch-" + i;
       b.disabled = !!o.dis;
       b.innerHTML = `<b>${esc(o.t)}</b>${o.sub ? `<small>${esc(o.sub)}</small>` : ""}`;
+      if (o.tip) b.dataset.tip = o.tip; // (press and hold for the full description)
+      if (o.item) {
+        b.dataset.item = o.item;
+        b.dataset.fullTip = "1";
+      }
       b.addEventListener("pointerdown", () => {
         b._armed = true;
       });
@@ -22506,6 +22747,9 @@ function hud() {
     );
     box.appendChild(d);
   }
+  // a big party (allies who've teamed up): every card in one row, made smaller, so the game screen doesn't shrink
+  box.classList.toggle("many", box.children.length > 4);
+  box.style.setProperty("--n", box.children.length);
   $("glT").textContent = G.goal ? (G.goal.done ? "✓ " : G.goal.failed ? "✗ " : "") + G.goal.desc : "–";
   $("fdT").textContent = G.bag.ration || 0;
   $("wdT").textContent = G.bag.firewood || 0;
@@ -23730,11 +23974,22 @@ function buildRaceCards(ci) {
 // ---------- party / bag / rest menu ----------
 let menuTab = "party";
 let menuHero = null; // when set, the PARTY tab shows just this hero as a character card
+let menuPeek = false; // opened in the middle of something (a choice, a level-up, someone else's turn): look, don't touch
 function openMenu(tab, tries, hero) {
-  if (!G || G.demo || (mode !== "explore" && mode !== "combat")) return;
-  if (mode === "combat" && (choosing || !C || !C.cur || C.cur.side !== "h")) return;
-  if (busy) {
-    if ((tries || 0) < 20) setTimeout(() => openMenu(tab, (tries || 0) + 1, hero), 60);
+  if (!G || G.demo) return;
+  const free = mode === "explore" || mode === "combat";
+  const midTurn = mode === "combat" && (choosing || !C || !C.cur || C.cur.side !== "h");
+  if (free && !midTurn && !choosing && busy && (tries || 0) < 5) {
+    setTimeout(() => openMenu(tab, (tries || 0) + 1, hero), 60);
+    return;
+  }
+  menuPeek = !free || midTurn || !!choosing || busy;
+  if (menuPeek) {
+    // you can always look at the party and the bag, even mid-choice: just not use things until it's done
+    menuTab = tab === "bag" ? "bag" : "party";
+    menuHero = hero === undefined ? null : hero;
+    renderMenu();
+    show("ovMenu");
     return;
   }
   menuTab = tab || menuTab;
@@ -23752,6 +24007,9 @@ function backToShop() {
   else if (shopObj) renderShop();
 }
 function closeMenu() {
+  menuPeek = false;
+  $("tab-rest").hidden = false;
+  $("menuSave").hidden = false;
   if (shopPeek) return backToShop();
   show(null);
 }
@@ -23819,7 +24077,7 @@ function renderMenu() {
       d.insertAdjacentHTML(
         "beforeend",
         `<div class="sh-h"><b>${h.nick ? esc(h.nick) + ", " : ""}${esc(RACES[h.race || "human"].name)} ${esc(h.name)}${subOf(h) ? " · " + esc(subOf(h).name) : ""}</b>${h.trait ? `<br><span class="sm">${TRAITS[h.trait].name} (likes ${TRAITS[h.trait].likes}; dislikes ${TRAITS[h.trait].dislikes}) · mood: ${(h.appr || 0) >= 5 ? "Loyal (+1 to hit and saves)" : (h.appr || 0) <= -5 ? "Unhappy (might leave!)" : (h.appr || 0) > 0 ? "Content" : (h.appr || 0) < 0 ? "Grumbling" : "Neutral"}</span>` : h.isYou ? '<br><span class="sm">That\'s you.</span>' : ""} Lv ${G.level}${h.exh ? ` <span class="tag">EXHAUSTION ${h.exh}</span>` : ""}${idx === 0 ? ' <span class="tag">LEADER</span>' : ""}<br><span class="sm">HP ${h.hp + (h.thp || 0)}/${h.gemHp ? `<span style="color:#7dff5a">${h.maxHp}</span>` : h.maxHp}${h.thp ? ` (${h.thp} temporary)` : ""} · AC ${acOf(h)} · Speed ${speedOf(h)} · Hit Dice ${h.hdLeft}/${h.hdMax} (d${h.def.hd}) · Prof +${prof()}</span></div>
-        ${focus === null ? lanternSheetHTML(h) + effectsListHTML(h) : ""}<div class="abl">${abl}</div>
+        ${focus === null ? lanternSheetHTML(h) + effectsListHTML(h) : ""}<div class="abl">${abl}</div>${typeof breakdownHTML === "function" ? breakdownHTML(h) : ""}
         <p class="sm"><b>${esc(w.name)}</b> ${sgn(atkBonus(h, w))} to hit, ${esc(w.dice)}${dmgBonus(h, w) ? sgn(dmgBonus(h, w)) : ""} ${w.type}${w.melee ? "" : ", range " + w.range}${a.save ? "" : ` · <b>${esc(a.name)}</b> ${sgn(atkBonus(h, a))}, ${esc(a.dice)}${dmgBonus(h, a) ? sgn(dmgBonus(h, a)) : ""}`}<br>
         Saves: ${h.info.saves.map(s => ABN[s] + " " + sgn(saveBonus(h, s))).join(", ")} · Passive Perception ${passive(h, "perception")}<br>Skills: ${sk}<br>${res}${res && slots ? "<br>" : ""}${slots}</p>`
       );
@@ -23893,7 +24151,9 @@ function renderMenu() {
         det.className = "fullsheet";
         det.innerHTML = "<summary>FULL CHARACTER SHEET</summary>";
         det.appendChild(d);
-        el.appendChild(det);
+        const slot = el.querySelector(".sheetslot");
+        if (slot) slot.appendChild(det);
+        else el.appendChild(det);
         heroCardBottom(el, focus);
       } else el.appendChild(d);
     });
@@ -24752,6 +25012,104 @@ const GLYPH_PAL = {
   m: "#e0e0e0"
 };
 const GLYPHS = {
+  fang: [
+    "............",
+    ".kkkkkkkkkk.",
+    "kRRRRRRRRRRk",
+    "kwRwRRRRwRwk",
+    "kw.w.RR.w.wk",
+    "k.....RR...k",
+    "k...........",
+    "kw..w..w..wk",
+    "kwR.wRRwR.wk",
+    "kRRRRRRRRRRk",
+    ".kkkkkkkkkk.",
+    "............"
+  ],
+  claw: [
+    "..w...w...w.",
+    "..sw..sw..sw",
+    "...s...s...s",
+    "...s...s...s",
+    "..ns..ns..ns",
+    "..nN..nN..nN",
+    "..nnnnnnnnN.",
+    "..nnnnnnnnN.",
+    "...nnnnnnN..",
+    "....nnnnN...",
+    ".....nnN....",
+    "............"
+  ],
+  crossbow: [
+    ".....ss.....",
+    ".....ws.....",
+    "nnnnnwsnnnnn",
+    "N....ws....N",
+    ".N...ws...N.",
+    "..N..ws..N..",
+    "...N.ns.N...",
+    "....kNNk....",
+    ".....nN.....",
+    ".....nN.....",
+    ".....nN.....",
+    ".....NN....."
+  ],
+  axe: [
+    "....sss.....",
+    "...swwss....",
+    "..swwsssn...",
+    "..swssssn...",
+    "...ssssnN...",
+    "....ss.nN...",
+    "......nN....",
+    ".....nN.....",
+    "....nN......",
+    "...nN.......",
+    "..nN........",
+    "..N........."
+  ],
+  hammer: [
+    "..sssss.....",
+    ".swwwwss....",
+    ".swsssss....",
+    ".sssssSs....",
+    "..SSnSS.....",
+    "....nN......",
+    "....nN......",
+    "....nN......",
+    "....nN......",
+    "....nN......",
+    "....nN......",
+    "....NN......"
+  ],
+  dagger: [
+    "............",
+    ".........ws.",
+    "........wss.",
+    ".......wss..",
+    "......wss...",
+    ".....wss....",
+    "...g.ss.....",
+    "....gs......",
+    "...nGg......",
+    "..nN........",
+    ".nN.........",
+    "............"
+  ],
+  spear: [
+    "..........w.",
+    ".........ws.",
+    "........wss.",
+    ".......ns...",
+    "......nN....",
+    ".....nN.....",
+    "....nN......",
+    "...nN.......",
+    "..nN........",
+    ".nN.........",
+    "nN..........",
+    "N..........."
+  ],
   sword: [
     "..........ss",
     "........ssws",
@@ -25231,7 +25589,20 @@ function iconFor(o, u) {
   const t = (o.t || "").toUpperCase();
   if (o.weapon) {
     const w = o.weapon;
-    return w.spell ? (/FLAME|FIRE/.test(t) ? "fire" : "bolt") : w.melee ? "sword" : "bow";
+    if (w.spell) return /FLAME|FIRE/.test(t) ? "fire" : /POISON|ACID/.test(t) ? "drop" : /CHILL|NECRO|TOLL/.test(t) ? "skull" : "bolt";
+    // the right picture for the weapon (or the beast's natural weapon)
+    const n = `${t} ${(w.name || "").toUpperCase()}`;
+    if (/BITE|FANG|JAW/.test(n)) return "fang";
+    if (/CLAW|TALON|RAKE|SWIPE/.test(n)) return "claw";
+    if (/CROSSBOW/.test(n)) return "crossbow";
+    if (/BOW/.test(n)) return "bow";
+    if (/UNARMED|FIST|PUNCH|SLAM/.test(n)) return "fist";
+    if (/AXE/.test(n)) return "axe";
+    if (/MACE|HAMMER|MAUL|CLUB|FLAIL|MORNINGSTAR/.test(n)) return "hammer";
+    if (/DAGGER|KNIFE|SICKLE/.test(n)) return "dagger";
+    if (/SPEAR|PIKE|JAVELIN|TRIDENT|GLAIVE|HALBERD|LANCE/.test(n)) return "spear";
+    if (/STAFF/.test(n)) return "staff";
+    return w.melee ? "sword" : "bow";
   }
   for (const [re, n] of ICON_RULES) if (re.test(t)) return n;
   return "star";
@@ -25787,14 +26158,20 @@ function buildPanel() {
     });
   }
   const itemTiles = ib.map(o => Object.assign({ item: itemIdFor(o.t) }, o));
-  const list =
+  // stuck (webbed, grabbed, in a pit): the way out goes first
+  const isEscape = o => o.escape || /^(ESCAPE|CLIMB OUT|BREAK FREE)/.test(o.t || "");
+  const esc0 = ab.filter(isEscape).concat(fb.filter(isEscape));
+  const fb2 = fb.filter(o => !isEscape(o)),
+    ab2 = ab.filter(o => !isEscape(o));
+  const list0 =
     C.panel === "main"
-      ? weapons.concat(fb, ab)
+      ? esc0.concat(weapons, fb2, ab2)
       : C.panel === "skills"
-        ? fb
+        ? fb2
         : C.panel === "actions"
-          ? weapons.concat(ab)
+          ? esc0.concat(weapons, ab2)
           : itemTiles;
+  const list = list0;
   for (const o of list) grid.appendChild(hotTile(o, u, my));
   if (!list.length)
     grid.insertAdjacentHTML(
@@ -25860,8 +26237,7 @@ function portraitTap(i) {
   const h = G && G.party[i];
   if (!h || G.demo) return;
   if (mode === "explore") {
-    if (busy) return;
-    openMenu("party", 0, i);
+    openMenu("party", 0, i); // (mid-question or mid-level-up it opens just for looking)
     return;
   }
   if (mode === "combat" && !busy && C && C.cur && C.cur.side === "h") {
@@ -26077,6 +26453,10 @@ function heroCardTop(el, i) {
     fx.forEach(e => row.appendChild(effectChip(h, e, false)));
     el.appendChild(row);
   }
+  // (the FULL CHARACTER SHEET drop-down goes here, above the abilities)
+  const slot = document.createElement("div");
+  slot.className = "sheetslot";
+  el.appendChild(slot);
   const abil = heroWild(h).concat(classActions(h));
   if (abil.length) {
     el.insertAdjacentHTML("beforeend", "<h3>ABILITIES</h3>");
@@ -28335,6 +28715,15 @@ async function rivalJoin(co) {
     names.push(`${h.nick} the ${h.name}`);
   }
   co.allied = true;
+  // their animal comes along too: it fights on your side and follows the party
+  for (const w of G.mons)
+    if (w.petOf === co.id && w.hp > 0) {
+      w.team = "pc";
+      w.neutral = true;
+      w.peace = true;
+      w.allyPet = co.id;
+      w.tr = Object.assign({}, w.tr, { morale: false });
+    }
   co.gold0 = G.gold;
   co.fights = 0;
   if (co.treach === undefined)
@@ -29952,7 +30341,7 @@ D2_ACT.pit = async o => {
 {
   const base = stepCost;
   stepCost = function (u, ax, ay, bx, by) {
-    return base(u, ax, ay, bx, by) + (pitAt(ax, ay) ? 3 : 0);
+    return base(u, ax, ay, bx, by) + (pitAt(ax, ay) && !cantFall(u) ? 3 : 0);
   };
 }
 // someone in a pit is drawn lower down, half hidden
@@ -29965,7 +30354,7 @@ D2_ACT.pit = async o => {
 {
   const base = drawMon;
   drawMon = function (m, camX, camY, t) {
-    base(m, camX, camY - (pitAt(m.x, m.y) && m.dx === m.x * TS && m.dy === m.y * TS ? 6 : 0), t);
+    base(m, camX, camY - (pitAt(m.x, m.y) && !cantFall(m) && m.dx === m.x * TS && m.dy === m.y * TS ? 6 : 0), t);
   };
 }
 
@@ -34922,6 +35311,15 @@ function removeArmour(h) {
                   alertMenu("Swap weapons outside of a fight.");
                   return;
                 }
+                if (shopPeek) {
+                  // (at a shop: ask here, then come back to the party screen rather than the shop)
+                  show(null);
+                  const msg = await equipFlow(h, id);
+                  renderMenu();
+                  show("ovMenu");
+                  if (msg) alertMenu(msg);
+                  return;
+                }
                 closeMenu();
                 const msg = await equipFlow(h, id);
                 if (msg) toast(msg);
@@ -36122,6 +36520,11 @@ const isSpiderU = u =>
       t.done = false;
       return false;
     } // too light, or walks on the ceiling
+    // fliers (bats and the like) never touch the floor
+    if (u && u.side === "m" && (u.key === "bat" || u.sprite === "bat" || (u.tr && u.tr.flyer))) {
+      t.done = false;
+      return false;
+    }
     if (isSpiderU(u) && t.type === "pit") {
       t.found = true;
       t.done = true;
@@ -36298,6 +36701,20 @@ function addPets() {
 // companions follow their people and share their mood
 function syncPets() {
   for (const w of G.mons) {
+    // an allied company's animal follows your party around
+    if (w.allyPet !== undefined && w.hp > 0 && !w.inCombat) {
+      const co = (G.rivals || []).find(c => c.id === w.allyPet);
+      if (!co || !co.allied) {
+        w.allyPet = undefined;
+        w.team = undefined;
+        w.neutral = false;
+        continue;
+      }
+      w.peace = true;
+      const L = G.party[0];
+      if (L && cheb(w, L) > 2) stepToward(w, L.x, L.y);
+      continue;
+    }
     if (w.petOf === undefined || w.hp <= 0 || w.inCombat) continue;
     const co = (G.rivals || []).find(c => c.id === w.petOf);
     const mem = co ? rivalMembers(co) : [];
@@ -36440,7 +36857,7 @@ const BOSSES = {
       xp: 60,
       sprite: "goblinboss"
     },
-    minions: [["goblin", "archer", "goblin"], ["kobold", "koboldsling", "goblin"], null]
+    minions: [["goblin", "archer", "goblin"], ["goblin", "goblin", "wolf"], null] // (his own kind, and their wolves)
   },
   warchief: {
     floors: [3, 4],
@@ -38023,25 +38440,7 @@ Object.assign(SPELL_RUN, {
         await say(`The ${u.name} vanishes in a puff of silver mist and steps out somewhere else.`, 800);
       }
     }),
-  thunderwave: async u => {
-    busy = true;
-    C.actions--;
-    const lvl = useSlot(u, 1);
-    delete u.st.hidden;
-    makeNoise(u.x, u.y, 18);
-    fx.push({ type: "wave", u, t: now() });
-    await say("THUNDERWAVE! A wave of booming force bursts out.", 800);
-    const dc = spellDC(u);
-    for (const v of unitsIn(u.x, u.y, 1, true).filter(v => v !== u && v.side !== "n")) {
-      const s = saveRoll(v, "con", dc);
-      const d = roll(`${lvl + 1}d8`).total;
-      log(`${esc(v.name)}: ${s.txt}.`, "magic");
-      await dealDamage(v, s.ok ? Math.floor(d / 2) : d, "thunder", { src: u, spellLvl: lvl });
-      if (!s.ok && (v.side === "h" ? !v.down : v.hp > 0) && !v.big)
-        await pushUnit(v, Math.sign(v.x - u.x), Math.sign(v.y - u.y), 2);
-    }
-    afterAction();
-  },
+  // (Thunderwave itself is in the combat engine: it knows about Evokers sparing their friends, barrels and knock-backs)
   shatter: u =>
     targetMode({
       kind: "tile",
@@ -39626,17 +40025,25 @@ function fightWaits() {
 let abilOpen = false,
   abilShut = 0;
 quickAbilities = async function () {
-  if (performance.now() - abilShut < 700) return; // the same tap that just closed the list
+  if (performance.now() - abilShut < 250) return; // the same tap that just closed the list (a person can't tap again that fast)
   if (abilOpen && choosing) {
+    // tapping ABILITIES again closes the list
+    abilShut = performance.now();
     const bs = [...document.querySelectorAll("#chBtns button")];
     const b = bs[bs.length - 1];
     if (b) {
       b._armed = true;
       b.click();
     }
+    abilShut = performance.now();
     return;
   }
-  if (mode !== "explore" || busy || !G || G.over) return;
+  if (mode !== "explore" || !G || G.over) return;
+  // still walking or finishing something: open the list as soon as that's done, rather than ignoring the tap
+  if (busy || sayState) {
+    whenFree(() => quickAbilities());
+    return;
+  }
   const all = fightWaits();
   for (const h of G.party)
     for (const a of classActions(h)) all.push(Object.assign({}, a, { t: `${h.name.toUpperCase()}: ${a.t}` }));
@@ -43600,7 +44007,49 @@ function spellKeyOf(label) {
     .replace(/^(SCROLL|WAND|CUNNING|CAST|UPCAST):\s*/, "")
     .replace(/\s*\(.*\)$/, "")
     .trim();
-  return spellByName[t] || null;
+  if (spellByName[t]) return spellByName[t];
+  // "CLERIC: CURE WOUNDS" (the ability list), "CAST CURE WOUNDS AT 2ND LEVEL" and the like
+  const u = t.replace(/^[A-Z' -]+:\s*/, "").replace(/^(CAST|UPCAST)\s+/, "").replace(/\s+(AT|·|-|:).*$/, "").trim();
+  return spellByName[u] || null;
+}
+// an item (gem, magic item, weapon...) named on a button or a tile: its full description
+function itemOfEl(el) {
+  if (!el || typeof ITEMS === "undefined") return null;
+  if (el.dataset && el.dataset.item && ITEMS[el.dataset.item]) return el.dataset.item;
+  const lab = (el.querySelector("b") || el).textContent.toUpperCase();
+  let best = null,
+    bl = 0;
+  for (const k in ITEMS) {
+    const it = ITEMS[k];
+    if (!it || !it.name || !it.desc) continue;
+    const nm = String(it.name).toUpperCase();
+    if (nm.length > bl && nm.length >= 4 && lab.includes(nm)) {
+      best = k;
+      bl = nm.length;
+    }
+  }
+  return best;
+}
+function itemTipHTML(id, full) {
+  const it = ITEMS[id];
+  const name = full ? it.name : itemName(id);
+  const desc = full ? it.desc : itemDesc(id);
+  const kind = it.kind === "gem" ? "Gem" : it.kind === "gear" ? "Magic item" : it.kind === "weapon" ? "Weapon" : it.kind === "armour" ? "Armour" : "";
+  return `<b>${esc(name)}</b>${kind ? `<small>${esc(kind)}</small>` : ""}<span>${esc(desc || "")}</span>`;
+}
+// what a press-and-hold on this element should show (or null)
+function holdTipOf(target) {
+  const b = target && target.closest && target.closest("button, .gtile, .item");
+  if (!b) return null;
+  if (b.dataset.tip) return b.dataset.tip;
+  const k = spellOfButton(b);
+  if (k && SPELLS[k]) return spellTipHTML(k);
+  // items: only on choices, menus and shops (the combat bar has its own hold-for-info)
+  if (b.closest("#chBtns, #menuBody, #shopBody, .gearlist")) {
+    const id = itemOfEl(b);
+    if (id) return itemTipHTML(id, !!b.dataset.fullTip);
+  }
+  return null;
 }
 function spellTipHTML(k) {
   const s = SPELLS[k];
@@ -43639,14 +44088,13 @@ function spellOfButton(b) {
 document.addEventListener(
   "pointerdown",
   e => {
-    const b = e.target && e.target.closest && e.target.closest("button");
-    const k = spellOfButton(b);
     clearTimeout(spellTip.t);
     spellTip.eat = false; // a new press is a new tap
-    if (!k || !SPELLS[k]) return;
+    const html = holdTipOf(e.target);
+    if (!html) return;
     spellTip.t = setTimeout(() => {
       const el = spellTipEl();
-      el.innerHTML = spellTipHTML(k);
+      el.innerHTML = html;
       el.hidden = false;
       spellTip.shown = true;
     }, 400);
@@ -43668,7 +44116,7 @@ document.addEventListener(
 document.addEventListener(
   "contextmenu",
   e => {
-    if (spellOfButton(e.target && e.target.closest && e.target.closest("button"))) e.preventDefault();
+    if (holdTipOf(e.target)) e.preventDefault();
   },
   true
 );
@@ -48765,7 +49213,13 @@ function placeGemAltar() {
   if (!pool.length) pool = GEM_FINDS.filter(k => !owned.has(k));
   if (!pool.length) pool = GEM_FINDS.slice();
   const gem = pick(pool);
-  for (const r of shuffle(G.rooms.filter(r => !r.role && !r.shape && r.w >= 4 && r.h >= 4))) {
+  const inR = (r, q) => q && q.x >= r.x && q.x < r.x + r.w && q.y >= r.y && q.y < r.y + r.h;
+  // not where friendly folk are camped (Hyrum and Ricky, a merchant, someone resting, peaceful travellers)
+  const busyRoom = r =>
+    G.objs.some(o => (o.type === "duo" || o.type === "merchant" || o.type === "camp") && inR(r, o)) ||
+    inR(r, G.npc) ||
+    G.mons.some(m => m.peace && inR(r, m));
+  for (const r of shuffle(G.rooms.filter(r => !r.role && !r.shape && r.w >= 4 && r.h >= 4 && !busyRoom(r)))) {
     const sp = edgeSpots(r, "top").filter(p => d2free(p.x, p.y) && !nearDoorway(p.x, p.y));
     if (!sp.length) continue;
     const p = sp.sort((a, b) => Math.abs(a.x - r.cx) - Math.abs(b.x - r.cx))[0];
@@ -48922,7 +49376,8 @@ async function altarReward(o) {
   const opts = [
     {
       t: `TAKE THE ${g.name.toUpperCase()}`,
-      sub: `${gemStatText(o.gem) ? gemStatText(o.gem) + " · " : ""}${g.aName} · sells for ${g.price} gold`
+      sub: `${gemStatText(o.gem) ? gemStatText(o.gem) + " · " : ""}${g.aName} · sells for ${g.price} gold · hold for details`,
+      item: o.gem
     }
   ];
   if (o.dealt) {
@@ -48934,7 +49389,7 @@ async function altarReward(o) {
     hud();
     return;
   }
-  if (item) opts.push({ t: `TAKE THE ${iname.toUpperCase()}`, sub: "A magic item, from the altar's hidden hollow" });
+  if (item) opts.push({ t: `TAKE THE ${iname.toUpperCase()}`, sub: "A magic item, from the altar's hidden hollow · hold for details", item });
   const c = await choose(
     `The guardian is gone, and the altar's light softens. The ${g.name} sits loose in its setting, and a hollow beneath the altar has opened, holding ${item ? aN(iname) : "nothing"}. You can only take one: the moment you lift it, the other is sealed away.`,
     opts
@@ -49299,7 +49754,7 @@ function mkGuardBoss(gem, T, p, gid, b) {
   // (an altar's guardian, not the floor's boss: no boss loot, and the run isn't won by it)
   const m = mkMon(Object.assign({ hp: 1, xp: 10, from: 1 }, T), p.x, p.y);
   m.hp = m.maxHp = Math.max(8, Math.round((10 + 8 * b.L) * b.hpK * (T.mult || 1)));
-  m.hit = 3 + Math.ceil(b.L / 2) + (T.hitB || 0);
+  m.hit = 5 + Math.floor(b.L / 2) + (T.hitB || 0); // (+5 at level 1, +7 at level 4-5: they land their blows against armoured heroes)
   m.ac = T.ac + Math.floor(b.L / 3);
   m.dmg = `${b.L <= 2 && T.diceLo ? T.diceLo : T.dice}+${b.dmgB + (T.dmgB || 0)}`; // (gentler dice for a level 1-2 party)
   // about half a level's worth at any level (XP goes to the whole party, so a bigger party doesn't earn more)
@@ -49326,7 +49781,7 @@ function mkGuardMinion(T, p, gid, b) {
   const m = mkMon(Object.assign({ xp: 5, from: 1 }, T), p.x, p.y);
   if (T.tr) m.tr = Object.assign({}, m.tr, T.tr);
   m.hp = m.maxHp = Math.max(4, Math.round(T.hp + 2.5 * (b.L - 1)));
-  m.hit = Math.max(m.hit || 3, 2 + Math.ceil(b.L / 2));
+  m.hit = Math.max(m.hit || 3, 4 + Math.floor(b.L / 2));
   m.gid = gid;
   m.peace = false;
   m.state = "hunt";
@@ -50232,6 +50687,577 @@ const GUARD_SCATTER = {
   };
 }
 
+// ================= combat tweaks: guarding an ally, smarter readied attacks, fire, torches in hand =================
+
+// ---------- GUARD AN ALLY: a bonus action anyone can take (the guard's reaction gives the first attack on them disadvantage) ----------
+{
+  const base = actionButtons;
+  actionButtons = function (u) {
+    const B = base(u);
+    try {
+      // in Wild Shape you can still ready a bite or a swipe
+      if (C && u && u.side === "h" && u.wild && !B.some(b => /^READY/.test(b.t))) {
+        const w = weaponOf(u, "main");
+        B.push({
+          t: "READY AN ACTION",
+          sub: `Action · your ${w.name.toLowerCase()} lashes out at the first enemy that comes into reach before your next turn (uses your reaction)`,
+          dis: !(hasAction() && C.attacksLeft === 0),
+          f: async () => {
+            busy = true;
+            C.actions--;
+            u.readied = "main";
+            await say(`The ${u.wild.form} crouches, ready to strike...`, 800);
+            afterAction();
+          }
+        });
+      }
+      if (C && u && u.side === "h" && !u.wild && u.id !== "beast") {
+        const near = G.party
+          .filter(h => h !== u && !h.dead && !h.down && cheb(h, u) <= 1)
+          .concat(G.mons.filter(m => m.hp > 0 && m.inCombat && (m.team === "pc" || m.team === "ally") && cheb(m, u) <= 1));
+        B.push({
+          t: u.guarding ? `GUARDING THE ${u.guarding.name.toUpperCase()}` : "GUARD AN ALLY",
+          icon: "shield",
+          sub: u.guarding
+            ? "Until your next turn, the first attack on them has disadvantage (uses your reaction)"
+            : near.length
+              ? "Bonus action · stand by an ally next to you: until your next turn, the first attack on them has disadvantage (uses your reaction)"
+              : "Bonus action · needs an ally right next to you",
+          dis: !!u.guarding || !C.bonus || !near.length || !u.reaction,
+          f: () =>
+            targetMode({
+              kind: "ally",
+              npcOK: true,
+              range: 1,
+              label: "Guard who? Tap an ally right next to you.",
+              onPick: async (x, y, t) => {
+                if (!t || t === u) {
+                  prompt("Pick someone else to guard: an ally right next to you.");
+                  return;
+                }
+                busy = true;
+                C.bonus = false;
+                u.guarding = t;
+                float(u, "GUARDING", "#a0d0ff");
+                await say(`The ${u.name} stands guard over the ${t.name}.`, 700);
+                afterAction();
+              }
+            })
+        });
+      }
+    } catch (e) {
+      console.warn(e);
+    }
+    return B;
+  };
+}
+// a guard stands down at the start of their next turn
+{
+  const base = heroTurn;
+  heroTurn = function (u) {
+    if (u && u.guarding) delete u.guarding;
+    return base(u);
+  };
+}
+if (typeof COND_INFO !== "undefined") COND_INFO.guarding = ["shield", "Guarding", "Standing guard over an ally: the first attack on them has disadvantage."];
+
+// ---------- readied attacks ----------
+// a ranged readied attack waits while the enemy is behind cover, as long as its move might still bring it out;
+// if it ends its turn still in cover (or in reach of someone), the shot goes off anyway
+{
+  const base = readiedStrike;
+  readiedStrike = async function (m) {
+    if (!m || m.neutral || m.peace || m.duo) return base(m);
+    if (!m._readyCoverOK) {
+      const covered = [];
+      for (const h of heroesUp()) {
+        if (!h.readied || !canReact(h) || readyThrowOf(h)) continue;
+        const w = weaponOf(h, h.readied);
+        if (w && !w.melee && inReachW(h, m, w) && coverOf(h, m) >= 2) covered.push(h);
+      }
+      if (covered.length) {
+        m._readyWait = true;
+        // hold those shots for now (the others still fire as normal)
+        const keep = covered.map(h => [h, h.readied]);
+        for (const [h] of keep) h.readied = null;
+        try {
+          return await base(m);
+        } finally {
+          for (const [h, r] of keep) if (!h.readied && h.reaction !== false) h.readied = r;
+        }
+      }
+    }
+    return base(m);
+  };
+}
+{
+  const base = monsterTurn;
+  monsterTurn = async function (m) {
+    const r = await base(m);
+    // it stopped behind cover: the waiting archer takes the shot now, cover and all
+    try {
+      if (m && m._readyWait && m.hp > 0 && C && mode === "combat") {
+        m._readyWait = false;
+        m._readyCoverOK = true;
+        await readiedStrike(m);
+      }
+    } catch (e) {
+      console.warn(e);
+    } finally {
+      if (m) {
+        m._readyWait = false;
+        m._readyCoverOK = false;
+      }
+    }
+    return r;
+  };
+}
+// an enemy that starts its turn already in reach of a readied melee weapon (a glaive at 2 squares, say) is struck
+// as it acts, rather than once it has stepped right up close (where a reach weapon has disadvantage)
+{
+  const base = monsterPreTurn;
+  monsterPreTurn = async function (m) {
+    try {
+      if (m && C && m.hp > 0 && !m.neutral && !m.peace && !m.duo)
+        for (const h of heroesUp()) {
+          if (!h.readied || !canReact(h) || readyThrowOf(h)) continue;
+          const w = weaponOf(h, h.readied);
+          if (!w || !w.melee || (w.reach || 1) < 2) continue;
+          if (cheb(h, m) === w.reach && canSee(h, m)) {
+            if (await readiedStrike(m)) return true;
+          }
+        }
+    } catch (e) {
+      console.warn(e);
+    }
+    if (m && m.hp <= 0) return true;
+    return base(m);
+  };
+}
+
+// ---------- enemies and fire: standing in it at the start of its turn, anything with a mind burns, then gets out ----------
+{
+  const base = monsterPreTurn;
+  monsterPreTurn = async function (m) {
+    try {
+      if (m && C && m.hp > 0 && fireAt(m.x, m.y) && m.tr && m.tr.mind !== "mindless" && !(m.tr.immune || []).includes("fire")) {
+        const dist = dijkstra(m, Math.max(2, Math.ceil((m.speed || 6) / 2)));
+        let best = null,
+          bc = 1e9;
+        for (const [k, v] of dist) {
+          const x = k % G.W,
+            y = (k / G.W) | 0;
+          if (fireAt(x, y) || (unitAt(x, y) && unitAt(x, y) !== m)) continue;
+          if (v.c < bc) {
+            bc = v.c;
+            best = k;
+          }
+        }
+        if (best !== null) {
+          // (the flames still bite first: once it's out, the usual start-of-turn burn won't hit it again)
+          await say(`The ${m.name} is standing in flames!`, 600);
+          await dealDamage(m, roll("2d4").total, "fire", {});
+          if (m.hp <= 0) return true;
+          float(m, "OUT OF THE FIRE", "#ffb070");
+          await walk(m, pathTo(dist, best), {});
+          if (m.hp <= 0) return true;
+        }
+      }
+    } catch (e) {
+      console.warn(e);
+    }
+    return base(m);
+  };
+}
+
+// ---------- a two-handed main weapon, a one-handed backup: switching to the backup frees a hand for the shield ----------
+effect("backupShield", "Fighting with a one-handed backup weapon lets you use your shield", {
+  beforeRoll: async c => {
+    const a = c.a,
+      w = c.w;
+    if (!C || !a || a.side !== "h" || a.wild || !w || w.spell || !shieldOf(a)) return;
+    const main = weaponOf(a, "main"),
+      alt = weaponOf(a, "alt");
+    if (!needsBothHands(main) || !alt || alt.name !== w.name || needsBothHands(w)) {
+      if (a.wieldAlt && needsBothHands(w)) a.wieldAlt = 0;
+      return;
+    }
+    C.t0 = C.t0 || Date.now();
+    if (a.wieldAlt !== C.t0) {
+      a.wieldAlt = C.t0;
+      float(a, "SHIELD UP", "#c0c8d0");
+      log(`${esc(a.name)} draws the ${esc(w.name)} and takes up the shield (AC ${acOf(a)}).`, "miss");
+    }
+  }
+});
+{
+  const base = shieldHandFree;
+  shieldHandFree = function (u) {
+    if (C && u && u.wieldAlt && u.wieldAlt === C.t0 && !u.wild) return true;
+    return base(u);
+  };
+}
+
+// ---------- oil barrels: set alight, they burn for a moment, then burst and flood the floor with burning oil ----------
+{
+  const base = breakBarrel;
+  breakBarrel = async function (o, fire, dx, dy) {
+    if (!o || o.gone) return;
+    if (fire && !o._burst && !o.burnBarrel) {
+      o.burnBarrel = 2; // (rounds in a fight, a few steps out of one)
+      G.fire.set(o.y * G.W + o.x, 3);
+      computeLight();
+      if (G.vis) fov();
+      float(o, "IT'S BURNING", "#ffb040");
+      await say("The oil barrel catches fire! It's going to burst...", 900);
+      return;
+    }
+    o._burst = true;
+    // (smashing a barrel that's already burning lets the burning oil out)
+    return base(o, fire || !!o.burnBarrel, dx, dy);
+  };
+}
+function burstBurningBarrel(o) {
+  o.gone = true;
+  o._burst = true;
+  const tiles = [[o.x, o.y]];
+  for (const [ax, ay] of DIRS8) tiles.push([o.x + ax, o.y + ay]);
+  spill(o.x, o.y, tiles);
+  igniteAt(o.x, o.y);
+  fx.push({ type: "boom", x: o.x, y: o.y, big: true, t: now() });
+  makeNoise(o.x, o.y, 12);
+  log("The burning barrel bursts! Flaming oil floods the floor around it.", "hurt");
+  if (mode === "explore" && seen(o.x, o.y)) toast("The burning barrel bursts, and flaming oil floods the floor!");
+}
+{
+  const base = tickFire;
+  tickFire = function (...a) {
+    const r = base(...a);
+    try {
+      for (const o of G.objs) {
+        if (o.type !== "barrel" || o.gone) continue;
+        if (o.burnBarrel) {
+          o.burnBarrel--;
+          if (o.burnBarrel <= 0) burstBurningBarrel(o);
+          else G.fire.set(o.y * G.W + o.x, 3);
+        } else if (DIRS8.some(([ax, ay]) => G.fire.has((o.y + ay) * G.W + o.x + ax)) || G.fire.has(o.y * G.W + o.x)) {
+          // a fire right next to it: the barrel catches
+          o.burnBarrel = 2;
+          G.fire.set(o.y * G.W + o.x, 3);
+          log("An oil barrel catches fire!", "hurt");
+        }
+      }
+      computeLight();
+    } catch (e) {
+      console.warn(e);
+    }
+    return r;
+  };
+}
+// a burning barrel glows like a torch
+{
+  const base = lightSources;
+  lightSources = function (...a) {
+    const s = base(...a);
+    try {
+      for (const o of G.objs) if (o.type === "barrel" && o.burnBarrel && !o.gone) s.push({ x: o.x, y: o.y, r: 3 });
+    } catch (e) {}
+    return s;
+  };
+}
+
+// ---------- fire spells and fiery weapons light what they touch: oil, webs, wood, doors, barrels ----------
+async function fireTouch(x, y) {
+  let did = false;
+  for (const o of G.objs.filter(q => !q.gone && q.x === x && q.y === y)) {
+    if (o.type === "barrel") {
+      await breakBarrel(o, true, 0, 0);
+      did = true;
+    } else if (isWooden(o) && !o.burn) {
+      setAlight(o);
+      did = true;
+    }
+  }
+  if (gnd(x, y) === GROUND.oil && !G.fire.has(y * G.W + x)) {
+    igniteAt(x, y);
+    did = true;
+  }
+  if (did) {
+    computeLight();
+    if (G.vis) fov();
+  }
+  return did;
+}
+effect("fireTouches", "Fire attacks set oil and anything wooden alight where they land", {
+  afterAttack: async c => {
+    if (!c || !c.w || c.w.type !== "fire" || !c.t) return;
+    if (await fireTouch(c.t.x, c.t.y)) {
+      await say("Flames catch where the fire lands!", 700);
+      if (typeof scorch === "function") await scorch();
+    }
+  }
+});
+
+// ================= torches in hand, setting things alight, breaking furniture up for firewood =================
+
+// ---------- a torch in hand: for heroes who aren't carrying the lantern ----------
+// It burns almost as long as a full lantern, lights a smaller circle, and takes a hand: no two-handed weapon (or bow)
+// while you hold it, and no shield either. Lighting or putting it out is your free object interaction in a fight.
+const TORCH_FUEL = Math.floor(FUEL_MAX * 0.85);
+const TWO_HAND_NAMES = /GREATAXE|GREATSWORD|GREATCLUB|MAUL|PIKE|HALBERD|GLAIVE|LONGBOW|SHORTBOW|CROSSBOW|LANCE/i;
+const twoHanded = w => !!w && !w.spell && (needsBothHands(w) || TWO_HAND_NAMES.test(w.name || ""));
+const holdsTorch = h => !!(h && h.torch && h.torch.lit && !h.dead && !h.down && !h.wild);
+function torchBlock(h) {
+  if (!h || h.dead || h.down) return "they're down";
+  if (h.wild) return "not in animal form";
+  if (h.id === "beast") return "no hands";
+  if (typeof bearerOf === "function" && bearerOf() === h) return "they're carrying the lantern";
+  if (twoHanded(weaponOf(h, "main")) && twoHanded(weaponOf(h, "alt") || { name: "" }))
+    return "both their weapons need two hands";
+  return null;
+}
+function lightHandTorch(h) {
+  if (!h.torch || h.torch.fuel <= 0) {
+    if (!(G.bag.torch > 0)) return "No torches in the bag.";
+    takeItem("torch");
+    h.torch = { fuel: TORCH_FUEL, lit: false };
+  }
+  h.torch.lit = true;
+  computeLight();
+  if (G.vis !== undefined) fov();
+  hud();
+  float(h, "TORCH LIT", "#ffb040");
+  return `The ${h.name} lights a torch. It takes a hand: ${twoHanded(weaponOf(h, "main")) ? `they'll fight with their ${weaponOf(h, "alt").name} while they hold it, ` : ""}and no shield while it's lit.`;
+}
+function putOutHandTorch(h) {
+  if (!h.torch) return;
+  h.torch.lit = false;
+  computeLight();
+  if (G.vis !== undefined) fov();
+  hud();
+  float(h, "TORCH OUT", "#c0c0c0");
+}
+// it burns down as time passes
+{
+  const base = burnFuel;
+  burnFuel = function (n) {
+    try {
+      for (const h of G.party)
+        if (h.torch && h.torch.lit) {
+          h.torch.fuel -= n;
+          if (h.torch.fuel <= 0) {
+            h.torch = null;
+            log(`${esc(h.name)}'s torch burns out.`, "miss");
+            if (mode === "explore") toast(`The ${h.name}'s torch gutters and burns out.`);
+          }
+        }
+    } catch (e) {}
+    return base(n);
+  };
+}
+// a lit torch is a light (a little smaller than the lantern)
+{
+  const base = lightSources;
+  lightSources = function (...a) {
+    const s = base(...a);
+    try {
+      for (const h of G.party) if (holdsTorch(h)) s.push({ x: h.x, y: h.y, r: 3 });
+    } catch (e) {}
+    return s;
+  };
+}
+// a torch takes the shield hand
+{
+  const base = shieldHandFree;
+  shieldHandFree = function (u) {
+    if (holdsTorch(u)) return false;
+    return base(u);
+  };
+}
+// and with a torch in one hand, a two-handed weapon can't be used: the other weapon is used instead
+{
+  const base = weaponOf;
+  weaponOf = function (u, k) {
+    const w = base(u, k);
+    if (u && u.side === "h" && holdsTorch(u) && (k === undefined || k === "main") && twoHanded(w)) {
+      const alt = base(u, "alt");
+      if (alt && !twoHanded(alt) && !alt.save) return alt;
+    }
+    return w;
+  };
+}
+// the buttons: in a fight (free object interaction) and out of one (on the hero's card)
+function torchButtons(h, inFight) {
+  const B = [];
+  if (!h || h.side !== "h") return B;
+  const why = torchBlock(h);
+  if (holdsTorch(h)) {
+    B.push({
+      t: "PUT OUT THE TORCH",
+      icon: "fire",
+      sub: `${inFight ? "Free (your object interaction) · " : ""}frees the hand · ${Math.ceil((h.torch.fuel / TORCH_FUEL) * 100)}% left`,
+      dis: inFight && C.objUsed,
+      f: async () => {
+        if (inFight) C.objUsed = true;
+        putOutHandTorch(h);
+        if (inFight) buildPanel();
+        else toast(`The ${h.name} puts the torch out (it can be lit again).`);
+      }
+    });
+  } else if (!why || why === "they're down") {
+    if (why) return B;
+    const have = (h.torch && h.torch.fuel > 0) || G.bag.torch > 0;
+    B.push({
+      t: "LIGHT A TORCH",
+      icon: "fire",
+      sub: have
+        ? `${inFight ? "Free (your object interaction) · " : ""}a light of their own (smaller than the lantern's) · takes a hand: no two-handed weapon or shield while it's lit`
+        : "No torches in the bag",
+      dis: !have || (inFight && C.objUsed),
+      f: async () => {
+        if (inFight) C.objUsed = true;
+        const msg = lightHandTorch(h);
+        if (inFight) {
+          buildPanel();
+          prompt(msg);
+        } else toast(msg);
+      }
+    });
+  }
+  return B;
+}
+{
+  const base = actionButtons;
+  actionButtons = function (u) {
+    const B = base(u);
+    try {
+      if (C && u && u.side === "h" && !u.wild && u.id !== "beast") B.push(...torchButtons(u, true));
+    } catch (e) {
+      console.warn(e);
+    }
+    return B;
+  };
+}
+{
+  const base = classActions;
+  classActions = function (h) {
+    const B = base(h);
+    try {
+      if (!C && mode === "explore" && h && h.side === "h") B.push(...torchButtons(h, false));
+    } catch (e) {}
+    return B;
+  };
+}
+// the hand torch drawn on the hero: a little flame by their side
+{
+  const base = drawHero;
+  drawHero = function (h, camX, camY, t) {
+    const r = base(h, camX, camY, t);
+    try {
+      if (holdsTorch(h)) {
+        const sx = Math.round(h.dx - camX) + (h.flip ? 1 : 12),
+          sy = Math.round(h.dy - camY) + 4;
+        const f = Math.sin(t / 80) > 0 ? 1 : 0;
+        ctx.fillStyle = "#5a3a1e";
+        ctx.fillRect(sx, sy + 3, 1, 4);
+        ctx.fillStyle = "#ff8a30";
+        ctx.fillRect(sx - 1, sy, 3, 3 - f);
+        ctx.fillStyle = "#ffe070";
+        ctx.fillRect(sx, sy + 1 - f, 1, 1);
+      }
+    } catch (e) {}
+    return r;
+  };
+}
+if (typeof COND_INFO !== "undefined") COND_INFO.torch = ["fire", "Torch", "Holding a lit torch: a light of their own, but one hand is full."];
+
+// ---------- setting things alight with a torch or the lantern (out of a fight; it doesn't use the torch up) ----------
+// ---------- and breaking wooden furniture up for firewood ----------
+const FIREWOOD_FROM = { bed: 2, pew: 2, table: 2, crate: 1, shelf: 1, rack: 1, cask: 1, toppled: 1 };
+const haveFlame = () =>
+  (typeof lanternLit === "function" ? lanternLit() : G.light && G.fuel > 0) || G.party.some(holdsTorch) || G.bag.torch > 0;
+function furnExtras(o) {
+  const X = [];
+  if (FIREWOOD_FROM[o.type] && !o.burn && !o.burnt)
+    X.push({
+      t: "BREAK IT UP FOR FIREWOOD",
+      sub: `+${FIREWOOD_FROM[o.type]} firewood · takes a while, and it's noisy`,
+      k: "wood"
+    });
+  if (isWooden(o) && !o.burn)
+    X.push({
+      t: "SET IT ALIGHT",
+      sub: haveFlame()
+        ? "With a torch or the lantern's flame (nothing used up) · it burns for a while, and fire spreads to wood next to it"
+        : "You need a flame: the lantern lit, or a torch",
+      dis: !haveFlame(),
+      k: "fire"
+    });
+  return X;
+}
+async function furnExtraDo(o, k) {
+  if (k === "wood") {
+    const n = FIREWOOD_FROM[o.type];
+    o.gone = true;
+    G.steps += 10;
+    makeNoise(o.x, o.y, 10);
+    addItem("firewood", n);
+    await say(`You smash the ${(BUMP_NAME[o.type] || "furniture").replace(/^(A|An) /, "").toLowerCase()} apart: ${n} bundle${n > 1 ? "s" : ""} of firewood. (That wasn't quiet.)`, 1300, true);
+  } else if (k === "fire") {
+    setAlight(o);
+    computeLight();
+    fov();
+    await say("You hold the flame to it until it catches. It's burning now.", 1100, true);
+  }
+  $("tBox").hidden = true;
+  hud();
+}
+// the extra choices are added to whatever the furniture already offers (searching a bed, flipping a table...)
+let furnFor = null;
+{
+  const base = choose;
+  choose = function (q, opts) {
+    const o = furnFor;
+    if (!o || !Array.isArray(opts) || !opts.length) return base(q, opts);
+    furnFor = null;
+    const extra = furnExtras(o);
+    if (!extra.length) return base(q, opts);
+    const last = opts.length - 1; // (the "leave it" choice stays at the bottom)
+    const all = opts.slice(0, last).concat(extra, [opts[last]]);
+    return base(q, all).then(async c => {
+      if (c >= last && c < last + extra.length) {
+        await furnExtraDo(o, extra[c - last].k);
+        return last; // the furniture's own code sees "leave it"
+      }
+      return c >= last + extra.length ? last : c;
+    });
+  };
+}
+{
+  const base = decoInteract;
+  decoInteract = async function (o) {
+    const want = o && !C && (FIREWOOD_FROM[o.type] || (isWooden(o) && BLOCKERS[o.type] && o.type !== "door"));
+    if (!want) return base(o);
+    furnFor = o;
+    try {
+      // some furniture has nothing of its own to offer: then just ask about the wood
+      const had = await base(o);
+      if (furnFor === o) {
+        furnFor = null;
+        const extra = furnExtras(o);
+        if (extra.length) {
+          const c = await choose(`${BUMP_NAME[o.type] || "Some old furniture"}.`, extra.concat([{ t: "LEAVE IT" }]));
+          if (c >= 0 && c < extra.length && !extra[c].dis) await furnExtraDo(o, extra[c].k);
+          $("tBox").hidden = true;
+        }
+      }
+      return had;
+    } finally {
+      furnFor = null;
+    }
+  };
+}
+
 // ================= PC layout: a detailed card for each hero, on the right =================
 // AC, weapon (to hit and damage), proficiency, speed, Hit Dice, what comes back on a short or long rest,
 // spell slots and their newest bonus or problem. Tap a card for the full character sheet.
@@ -50327,6 +51353,190 @@ document.addEventListener("click", e => {
     const r = base(...a);
     try {
       renderPartyDetail();
+    } catch (e) {}
+    return r;
+  };
+}
+
+// ---------- a creature picked from the turn order: a pulsing ring round it on the map for a moment ----------
+function drawPickRing(u, camX, camY, t) {
+  if (!G || !G.hl || G.hl.u !== u || now() > G.hl.until) return;
+  const e = (typeof elevAt === "function" ? elevAt(u.x, u.y) : 0) * 3;
+  const sx = Math.round(u.dx - camX),
+    sy = Math.round(u.dy - camY - e);
+  const a = 0.55 + 0.45 * Math.sin(t / 90);
+  ctx.save();
+  ctx.strokeStyle = `rgba(255,230,90,${a})`;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(sx - 1, sy - 2, 18, 20);
+  ctx.restore();
+}
+{
+  const base = drawMon;
+  drawMon = function (m, camX, camY, t) {
+    const r = base(m, camX, camY, t);
+    drawPickRing(m, camX, camY, t);
+    return r;
+  };
+}
+{
+  const base = drawHero;
+  drawHero = function (h, camX, camY, t) {
+    const r = base(h, camX, camY, t);
+    drawPickRing(h, camX, camY, t);
+    return r;
+  };
+}
+
+// ---------- looking at the menu mid-choice (a level-up, a question, someone else's turn): read-only ----------
+{
+  const base = renderMenu;
+  renderMenu = function (...a) {
+    const r = base(...a);
+    try {
+      const peek = typeof menuPeek !== "undefined" && menuPeek;
+      $("tab-rest").hidden = peek || (typeof shopPeek !== "undefined" && shopPeek);
+      $("tab-notes").hidden = peek;
+      $("menuSave").hidden = peek;
+      if (peek) {
+        const body = $("menuBody");
+        body.insertAdjacentHTML(
+          "afterbegin",
+          `<p class="help peeknote">Just looking: finish what's going on first to use or change things. Close this to get back to it.</p>`
+        );
+        for (const b of body.querySelectorAll("button"))
+          if (!/^[◀▶]$/.test(b.textContent.trim()) && !b.closest("summary")) b.classList.add("peekoff");
+      }
+    } catch (e) {}
+    return r;
+  };
+}
+// (the buttons still answer a press-and-hold with their details; a tap just does nothing)
+document.addEventListener(
+  "click",
+  e => {
+    const b = e.target && e.target.closest && e.target.closest(".peekoff");
+    if (!b || !menuPeek) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+  },
+  true
+);
+
+// ---------- where the numbers come from: AC and ability scores, broken down on the character sheet ----------
+function acBreakdown(h) {
+  if (!h || h.side !== "h") return null;
+  const total = acOf(h);
+  const parts = [];
+  if (h.wild) return { total, parts: [[`${h.wild.form} form`, total]] };
+  // the gem's share: work AC out again with the gem switched off
+  let gem = 0;
+  if (typeof GEMS !== "undefined" && G.gem) {
+    G._noGem = true;
+    try {
+      gem = total - acOf(h);
+    } finally {
+      G._noGem = false;
+    }
+  }
+  const sid = typeof shieldOf === "function" ? shieldOf(h) : null;
+  const sh =
+    sid && !(h.armourOff && h.info.unarmAC) && typeof hasShield === "function" && hasShield(h) ? SHIELDS[sid].ac : 0;
+  const fx = gearFx(h);
+  const items = (h.gear || []).filter(id => ITEMS[id] && ITEMS[id].fx && ITEMS[id].fx.ac);
+  if (sh) parts.push([ITEMS[sid] ? ITEMS[sid].name : "shield", sh]);
+  if (fx.ac) parts.push([items.map(id => itemName(id)).join(" + ") || "magic items", fx.ac]);
+  if (h.st.shieldSpell) parts.push(["Shield spell", 5]);
+  if (h.st.sof) parts.push(["Shield of Faith", 2]);
+  if (h.st.raised) parts.push(["shield raised", 2]);
+  if (h.task === "kit") parts.push(["on watch, kitted up", 1]);
+  if (isH(h, "fighter", "champion", 10) && !h.armourOff) parts.push(["Champion's fighting style", 1]);
+  if (G.curseFloor === G.floor) parts.push(["the floor's curse", -1]);
+  if (h.shieldBroken) parts.push(["broken shield", -2]);
+  if (gem) parts.push([GEMS[G.gem].name, gem]);
+  const rest = total - parts.reduce((a, p) => a + p[1], 0);
+  const ai = h.armourItem && ITEMS[h.armourItem] ? ITEMS[h.armourItem].name : null;
+  const baseName = h.st.barkskin
+    ? "Barkskin"
+    : h.mageArmor && (h.armourOff || !h.armourItem)
+      ? "Mage Armour + DEX"
+      : h.armourOff && h.info.unarmAC
+        ? "unarmoured defence"
+        : ai
+          ? `${ai} + DEX`
+          : h.info.armour === "none"
+            ? "10 + DEX"
+            : `${h.info.armour || "light"} armour + DEX`;
+  parts.unshift([baseName, rest]);
+  return { total, parts };
+}
+function abilityBreakdown(h, a) {
+  const total = score(h, a);
+  const base = h.def[a] + (h.asi[a] || 0);
+  const R = h.race && RACES[h.race];
+  const race = (R && R.asi[a]) || 0;
+  const parts = [["base", base]];
+  if (race) parts.push([R.name, race]);
+  const f = gearFx(h);
+  let sum = base + race;
+  if (f["set" + a] && f["set" + a] > sum) {
+    const it = (h.gear || []).find(id => ITEMS[id] && ITEMS[id].fx && ITEMS[id].fx["set" + a]);
+    return { total, parts: [[`set to ${f["set" + a]} by ${it ? itemName(it) : "a magic item"}`, total]], set: true };
+  }
+  const gem = typeof gemStat === "function" ? gemStat(h, a) : 0;
+  if (gem) parts.push([GEMS[G.gem].name, gem]);
+  sum += gem;
+  if (total !== sum) parts.push([total > sum ? "other magic" : "a curse", total - sum]);
+  return { total, parts };
+}
+function breakdownHTML(h) {
+  const ac = acBreakdown(h);
+  if (!ac) return "";
+  const fmt = (p, i) => (i === 0 ? `${p[1]} ${esc(p[0])}` : `${p[1] < 0 ? "−" : "+"} ${Math.abs(p[1])} ${esc(p[0])}`);
+  const lines = [`<b>AC ${ac.total}</b> = ${ac.parts.map(fmt).join(" ")}`];
+  for (const a of ABILS) {
+    const b = abilityBreakdown(h, a);
+    if (b.parts.length < 2 && !b.set) continue;
+    lines.push(`<b>${ABN[a]} ${b.total}</b> = ${b.set ? esc(b.parts[0][0]) : b.parts.map(fmt).join(" ")}`);
+  }
+  return `<div class="brk"><b class="brkh">WHERE THE NUMBERS COME FROM</b>${lines.map(l => `<div>${l}</div>`).join("")}</div>`;
+}
+
+// ---------- the combat guide (at the top of NOTES): what every fight button does ----------
+const COMBAT_GUIDE = [
+  [
+    "Your turn",
+    "Each turn a hero gets <b>movement</b> (blue squares), one <b>action</b> (green dot), one <b>bonus action</b> (orange triangle) if they have something that uses it, one <b>reaction</b> (purple diamond) between turns, and one free <b>object interaction</b> (open a door, light the lantern). Tap END TURN when you're done. Hold any button for its details."
+  ],
+  ["Attack", "Tap your weapon, then a marked enemy to see the odds, then tap it again to swing. Roll a d20 + your attack bonus; meet or beat their AC to hit. A natural 20 is a critical hit: double the damage dice."],
+  ["Dash", "Action: double your movement this turn."],
+  ["Disengage", "Action: move away this turn without anyone getting an opportunity attack on you."],
+  ["Dodge", "Action: until your next turn, attacks against you have disadvantage, and you have advantage on DEX saves."],
+  ["Help", "Action: the next attack an ally makes against an enemy next to you has advantage."],
+  ["Hide", "Action: a Stealth roll, if you're out of sight (behind cover or in darkness). While hidden, your next attack has advantage."],
+  ["Shove", "Action (or one of your attacks): an Athletics contest. Win, and you push them a square away or knock them prone. Great for pits, fire and ledges."],
+  ["Grapple", "Action (or one of your attacks): an Athletics contest. Win, and their speed is 0 until they break free."],
+  ["Ready an action", "Pick an attack and a trigger: you strike the moment an enemy steps into range, even on their turn (it uses your reaction)."],
+  ["Size up", "Bonus action: an Insight roll to learn an enemy's AC and how much HP it has left."],
+  ["Guard an ally", "Bonus action: stand by an ally. Until your next turn, the first attack aimed at them has disadvantage, using your reaction."],
+  ["Opportunity attacks", "Walk out of an enemy's reach and it gets a free swing at you (its reaction). Disengage, or a fast escape, avoids it. The same goes for them leaving yours."],
+  ["Advantage and disadvantage", "Advantage: roll two d20s and keep the higher. Disadvantage: keep the lower. Having both cancels out."],
+  ["Cover", "Something in the way (a pillar, a crate, another creature) gives +2 or +5 AC. Full cover blocks the attack entirely."],
+  ["Saving throws", "Some spells and traps ask for a save instead of an attack roll: roll a d20 + that ability; meet the DC and you shrug it off (or take half)."],
+  ["Down and dying", "A hero at 0 HP falls and makes death saves each turn: three successes and they're stable, three failures and they die. Any healing, or a potion poured down their throat (an action, from next to them), gets them back up."]
+];
+function combatGuideHTML() {
+  const conds = typeof COND_INFO !== "undefined" ? Object.values(COND_INFO).map(c => `<li><b>${esc(c[1])}</b>: ${esc(c[2])}</li>`).join("") : "";
+  return `<details class="cguide"><summary>HOW FIGHTS WORK</summary>${COMBAT_GUIDE.map(
+    ([t, d]) => `<p><b>${esc(t)}</b><br>${d}</p>`
+  ).join("")}${conds ? `<p><b>Conditions</b></p><ul class="condlist">${conds}</ul>` : ""}</details>`;
+}
+{
+  const base = renderMenu;
+  renderMenu = function (...a) {
+    const r = base(...a);
+    try {
+      if (menuTab === "notes") $("menuBody").insertAdjacentHTML("afterbegin", combatGuideHTML());
     } catch (e) {}
     return r;
   };
@@ -50914,7 +52124,9 @@ tap($("lookBtn"), () => toggleLook());
 tap($("btnMap"), openMap);
 tap($("mapClose"), () => show(null));
 tap($("mapCv"), () => show(null));
-tap($("kB"), () => openMenu());
+// (B opens the menu even mid-question, just to look: it mustn't answer the question for you)
+$("kB").addEventListener("click", () => openMenu());
+$("kB").addEventListener("contextmenu", e => e.preventDefault());
 function tileFromEvent(e) {
   const r = cv.getBoundingClientRect();
   const sx = ((e.clientX - r.left) / r.width) * SW,
@@ -51560,6 +52772,11 @@ Object.assign(GLYPHS, {
     b.insertAdjacentHTML("beforeend", `<span>${label}</span>`);
     b.addEventListener("click", () => {
       if (f === toggleLog) {
+        f();
+        return;
+      }
+      // the party and the bag can always be looked at (mid-fight, mid-question, mid-level-up)
+      if (label === "PARTY" || label === "BAG") {
         f();
         return;
       }
@@ -52564,6 +53781,7 @@ function a3TileColours() {
       for (let x = xs[0]; x !== xs[1]; x += xs[2]) {
         const i = y * GW + x;
         if (!kind[i] || hgt[i] <= 0) continue; // (always, wherever the hero is: no walls popping up and down as you walk)
+        if (kind[i] === 2) continue; // a closed door always stands full height, so it reads as a door (not a gap in the wall)
         const x1 = x + fsx,
           y1 = y + fsy;
         if (!inM(x1, y1)) continue;
