@@ -158,6 +158,10 @@ canvas#screen {
   border-color: #e0483c;
   background: #f2b8ae; /* enemies: red */
 }
+.strip canvas.nt {
+  border-color: #e0c040;
+  background: #f4e4a8; /* neutral: yellow */
+}
 .strip canvas.al {
   border-color: #5fbf5a;
   background: #cdeec4; /* fighting on your side: green */
@@ -2768,7 +2772,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 10 Dec 2026, 02:51 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 10 Dec 2026, 02:57 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -9622,8 +9626,8 @@ function renderStrip() {
     } else if (HUMAN[u.sprite]) drawPortrait(x, heroSpr(u.sprite, "f"));
     else drawPortrait(x, monSpr(u.sprite));
     // enemies red, anyone fighting on your side green; tap one to see who it is on the map
-    const foe = u.side === "m" && u.team !== "pc" && u.team !== "ally";
-    c.className = (foe ? "m" : u.side === "m" ? "al" : "") + (i === 0 ? " cur" : "") + (u.down ? " dn" : "");
+    const att = attitudeOf(u);
+    c.className = (att === "foe" ? "m" : att === "ally" ? "al" : att === "neutral" ? "nt" : "") + (i === 0 ? " cur" : "") + (u.down ? " dn" : "");
     c.title = u.name;
     c.addEventListener("click", e => {
       e.stopPropagation();
@@ -9633,10 +9637,33 @@ function renderStrip() {
   }
 }
 // tapping a face in the turn order: a ring flashes round that creature on the map, and a line says who it is
+// who a creature is to you: "hero", "ally" (fighting on your side), "neutral" (not after you), or "foe"
+function attitudeOf(u) {
+  if (!u || u.side === "h") return "hero";
+  if (u.side === "n") return "neutral";
+  if (u.team === "pc" || u.team === "ally") return "ally";
+  if (u.neutral || u.peace || u.duo) return "neutral";
+  return "foe";
+}
+// what sort of creature it is, in a word or two (so a bandit isn't mistaken for a rival adventurer)
+function whoKind(u) {
+  if (u.duo) return "a friend";
+  if (u.skirmish) {
+    const sk = (G.skirmishes || []).find(k => k.id === u.skirmish);
+    const sd = sk && sk.sides.find(x => x.team === u.team);
+    if (sd) return sd.bandit ? `a bandit · ${sd.label}` : sd.adv ? `an adventurer · ${sd.label}` : sd.label;
+  }
+  if (u.rival !== undefined && u.rival !== null && typeof rivalCo === "function" && rivalCo(u)) return `an adventurer, ${rivalCo(u).name}`;
+  if (u.recruitUnit) return "a lost adventurer";
+  if (u.skirmish && u.rival !== undefined) return "an adventurer";
+  if (u.key === "bandit" || /bandit|thug|brigand/i.test(u.name || "")) return "a bandit";
+  return "";
+}
 function stripTap(u) {
   if (!C || !u) return;
   G.hl = { u, until: now() + 1800 };
-  const foe = u.side === "m" && u.team !== "pc" && u.team !== "ally";
+  const att = attitudeOf(u);
+  const foe = att === "foe";
   const hp = u.side === "h" ? u.hp : u.hp;
   const mx = u.maxHp || hp;
   const how =
@@ -9649,7 +9676,11 @@ function stripTap(u) {
           : hp > mx / 4
             ? "badly hurt"
             : "nearly dead";
-  prompt(`${u.side === "h" ? u.nick || u.name : "The " + u.name}${foe ? " (enemy)" : u.side === "m" ? " (on your side)" : ""}: ${how}${C.cur === u ? " · its turn now" : ""}.`);
+  const k = u.side === "h" ? "" : whoKind(u);
+  const tag = foe ? "HOSTILE: fighting you" : att === "ally" ? "on your side" : att === "neutral" ? "neutral: not fighting you" : "";
+  prompt(
+    `${u.side === "h" ? u.nick || u.name : "The " + u.name}${k ? ` (${k})` : ""}${tag ? ` · ${tag}` : ""} · ${how}${C.cur === u ? " · its turn now" : ""}.`
+  );
 }
 function checkEnd() {
   if (mode !== "combat") return true;
@@ -23736,7 +23767,8 @@ function drawCombatMarkers(t, camX, camY) {
     if (!seen(m.x, m.y) || !inReachW(u, m, w)) continue;
     const sx = m.dx - camX,
       sy = m.dy - camY - elevAt(m.x, m.y) * 3;
-    brackets(sx, sy, m === C.sel ? "#ffe060" : "#ff4a3a", t);
+    // (in reach: red for something fighting you, yellow for a neutral you could still attack; white once picked)
+    brackets(sx, sy, m === C.sel ? "#ffffff" : attitudeOf(m) === "neutral" ? "#f0c840" : "#ff4a3a", t);
   }
 }
 function drawFx(t, camX, camY) {
@@ -30768,6 +30800,8 @@ function spawnSkirmish() {
           p.y
         );
         m.rival = 0;
+        // (say who's who: bandits are named as bandits, so they aren't mistaken for the adventurers they're fighting)
+        if (S0.bandit && !/bandit/i.test(m.name)) m.name = `Bandit ${m.name}`;
       } else {
         const ks = S0.keys.filter(k => monByKey(k) && monByKey(k).from <= G.floor);
         m = mkMon(monByKey(pick(ks)), p.x, p.y);
@@ -51599,6 +51633,35 @@ function combatGuideHTML() {
   };
 }
 
+// ---------- in a fight, a coloured ring under every creature: red hostile, yellow neutral, green on your side ----------
+const ATT_COL = { foe: "232,72,60", neutral: "236,196,64", ally: "95,200,90" };
+{
+  const base = drawMon;
+  drawMon = function (m, camX, camY, t) {
+    try {
+      if (mode === "combat" && C && m && m.hp > 0 && m.inCombat !== false && (C.units.includes(m) || m.inCombat)) {
+        const c = ATT_COL[attitudeOf(m)];
+        if (c) {
+          const big = m.big ? 2 : 1;
+          const e = (typeof elevAt === "function" ? elevAt(m.x, m.y) : 0) * 3;
+          const cx = Math.round(m.dx - camX) + 8 * big,
+            cy = Math.round(m.dy - camY - e) + 15 * big - (big > 1 ? 1 : 0);
+          ctx.save();
+          ctx.fillStyle = `rgba(${c},0.35)`;
+          ctx.strokeStyle = `rgba(${c},0.95)`;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.ellipse(cx, cy, 7 * big, 3 * big, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+    } catch (e) {}
+    return base(m, camX, camY, t);
+  };
+}
+
 // ================= the stats line as little pictures instead of words =================
 // floor: a staircase · fatigue: a lightning bolt · gold: a gold pile · rations: a leg of meat · wood: firewood
 // light: a torch · oil: an oil flask · carry: a bag with a weight in it · goal: a target with an arrow in the bullseye. LV stays as words.
@@ -54490,7 +54553,9 @@ function a3TileColours() {
       const tapTile = it.gy * GW + it.gx;
       const person = p.m || p.h || p.n || p.it;
       const tileOfS = person ? s.y * GW + s.x : -1;
-      const ghost = p.h || p.n || (p.m && p.m.peace) ? [140, 215, 255] : p.m ? [255, 115, 100] : null;
+      // (seen through a wall: red if it's after you, yellow if neutral, blue for your side)
+      const att = p.m ? attitudeOf(p.m) : null;
+      const ghost = p.h || p.n || att === "ally" ? [140, 215, 255] : att === "neutral" ? [240, 210, 90] : p.m ? [255, 115, 100] : null;
       for (let py = 0; py < 80; py++) {
         const Y = Math.round(ay - (70 - py) * P),
           Y1 = Math.round(ay - (69 - py) * P);
