@@ -2772,7 +2772,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 10 Dec 2026, 17:48 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 10 Dec 2026, 20:28 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -11406,7 +11406,7 @@ function itemButtons(u) {
           kind: "tile",
           range: 5,
           torchOK: true,
-          label: "Throw the oil flask: tap a square (or a lit wall torch) within 5.",
+          label: "Throw the oil flask: tap a creature, a square, or a lit wall torch, within 5.",
           onPick: async (x, y) => {
             spend();
             takeItem("oil");
@@ -13207,6 +13207,7 @@ async function parley(m) {
     for (const msg of gainXpNow(xp)) await say(msg, 1300, true);
   };
   let att = 0; // attitude: 0 hostile, 1 indifferent (they'll haggle), 2 friendly
+  let intiFailed = false; // (a failed threat that didn't start a fight can't be tried again)
   for (let turn = 0; ; turn++) {
     if (turn >= 4) {
       await fight(`"Enough talking!" They lose patience and attack!`);
@@ -13252,13 +13253,13 @@ async function parley(m) {
           : `${oddsTag(dec, "deception", 14)} · "We work for your boss."`,
         dis: garbled
       },
-      { t: "INTIMIDATE", sub: oddsTag(inti, "intimidation", 14) },
+      { t: "INTIMIDATE", sub: intiFailed ? "They've already called your bluff" : oddsTag(inti, "intimidation", 14), dis: intiFailed },
       {
         t: "ROAR",
         sub: roarB
           ? `${roarB.name}: uses a Rage · Intimidation with advantage`
           : "Needs a barbarian with Rage left",
-        dis: !roarB
+        dis: !roarB || intiFailed
       },
       { t: "ATTACK", sub: "They're ready for you" }
     ]);
@@ -13323,18 +13324,27 @@ async function parley(m) {
       if (r.ok) {
         await flee(r, "They flee for their lives!");
         break;
-      } else {
+      } else if (Math.random() < 0.7) {
         await fight(`They hold their ground. (${r.txt}) Attack!`);
         return;
+      } else {
+        // (a failed threat often starts a fight, but not always)
+        intiFailed = true;
+        await say(`They flinch... then hold their ground, glaring. (${r.txt}) They're not scared, but they haven't attacked. Yet.`, 1400, true);
+        continue;
       }
     } else if (c === 3) {
       const r = await check(inti, "intimidation", 14, talk);
       if (r.ok) {
         await flee(r, "They scatter in terror!");
         break;
-      } else {
+      } else if (Math.random() < 0.7) {
         await fight(`They laugh at you. (${r.txt}) Attack!`);
         return;
+      } else {
+        intiFailed = true;
+        await say(`They laugh at you. (${r.txt}) Still, nobody draws a blade. Not yet.`, 1300, true);
+        continue;
       }
     } else {
       grp.forEach(q => (q.parley = 0));
@@ -13630,7 +13640,7 @@ async function exploreTap(x, y) {
     }
     const unaware = monsterSurprised(m);
     const rg = heroesUp().find(h => h.id === "rogue" && cheb(h, m) <= 1);
-    const canPick = rg && unaware && !m.picked;
+    const canPick = rg && unaware && !m.picked && thinksForItself(m);
     const c = await choose(
       `Attack the ${m.name}? ${m.state === "sleep" ? "It's asleep: it'll be surprised." : unaware ? "It hasn't noticed you: it'll be surprised." : "No surprise: you'd need to be sneaking up on it."}${loreBrief(m)}`,
       [{ t: "ATTACK!" }, { t: "NOT NOW" }].concat(
@@ -28674,8 +28684,10 @@ async function rivalMeet(co, first) {
       );
       rivalLeave(co, "scared");
     } else {
-      await say(`${co.leader} just laughs. (${r.txt})`, 1000, true);
-      if (st === "threat" || rev) {
+      // (a failed threat often starts a fight, but not always)
+      const insulted = Math.random() < 0.55;
+      await say(insulted && !(st === "threat" || rev) ? `${co.leader} stops laughing. "You threatening us?" Weapons come out. (${r.txt})` : `${co.leader} just laughs. (${r.txt})`, 1200, true);
+      if (st === "threat" || rev || insulted) {
         await rivalFight(co);
         return;
       }
@@ -31148,6 +31160,12 @@ async function skAftermath(sk, arrived) {
           1300,
           true
         );
+        return;
+      }
+      if (Math.random() < 0.3) {
+        // (a failed threat usually starts it, but not always)
+        skCalm(us);
+        await say(`They laugh at you. (${r.txt}) But they've got easier prey in mind: they let you go, this time.`, 1400, true);
         return;
       }
       await skFight(sk, side, false, `They laugh. (${r.txt}) Here they come!`);
@@ -46002,7 +46020,7 @@ function strikeFirst(h, m) {
     if (!m || !seen(x, y) || isHiddenMon(m) || m.peace || m.recruitUnit) return base(x, y);
     const unaware = monsterSurprised(m);
     const rg = heroesUp().find(q => q.id === "rogue" && cheb(q, m) <= 1);
-    const canPick = rg && unaware && !m.picked;
+    const canPick = rg && unaware && !m.picked && thinksForItself(m);
     const ups = heroesUp();
     const opts = ups.map(q => ({
       t: ups.length > 1 ? `${q.name.toUpperCase()} STRIKES FIRST` : "ATTACK!",
@@ -46013,7 +46031,7 @@ function strikeFirst(h, m) {
     if (canPick)
       opts.push({
         t: "PICKPOCKET",
-        sub: `${oddsTag(rg, "sleight", monPassive(m) - (m.state === "sleep" ? 5 : 0))} · if it notices, it attacks`,
+        sub: `Lift its purse (${oddsTag(rg, "sleight", monPassive(m) - (m.state === "sleep" ? 5 : 0))}), or try for its weapon (much harder) · if it notices, it attacks`,
         k: "pick"
       });
     opts.push({ t: "NOT NOW", k: "no" });
@@ -56610,6 +56628,331 @@ FB_BUTTONS.push({
       }
     return g;
   };
+}
+
+// ================= oil, fire and creatures; picking pockets and weapons; intimidation that backfires =================
+//  - an oil flask thrown at a creature is an attack: a hit soaks them in oil (and starts a fight, or turns a neutral
+//    against you); a puddle spilt under someone often (not always) makes them come for you
+//  - oil splashed onto a torch lying on the floor goes up at once
+//  - fire on someone soaked in oil sets them alight: they burn for 3 turns. Putting yourself out is an action and
+//    leaves you prone; only creatures with a mind of their own think to do it (beasts and the mindless just burn)
+//  - a rogue sneaking up on a thinking creature can pick its pocket, or try (very hard) to steal its weapon
+// (failed intimidation sometimes backfiring is in exploring.js, skirmishes.js and rooms-events-rivals.js)
+
+const thinksForItself = m => {
+  if (!m || !m.tr) return false;
+  if (m.tr.mind) return m.tr.mind === "smart";
+  if (m.rival !== undefined || m.cls) return true;
+  const i = m.tr.abil && m.tr.abil.int;
+  return i === undefined ? !m.tr.undead : i >= -2;
+};
+const fireProof = u => !!(u && u.side === "m" && u.tr && (u.tr.immune || []).includes("fire"));
+Object.assign(COND_INFO, {
+  oiled: ["drop", "Soaked in oil", "Covered in oil: any fire will set them ablaze."],
+  burning: ["fire", "On fire", "Takes fire damage at the start of each turn, for 3 turns. Putting yourself out takes your action and leaves you prone."]
+});
+
+// ---------- the flask: an attack on whoever it's thrown at ----------
+function oilTiles(x, y, from) {
+  const dx = Math.sign(x - from.x) || 1,
+    dy = Math.sign(y - from.y) || 1;
+  return [
+    [x, y],
+    [x + dx, y],
+    [x, y + dy],
+    [x + dx, y + dy]
+  ];
+}
+{
+  const base = throwOil;
+  throwOil = async function (x, y, from) {
+    const res = { hit: null, missed: null, puddled: [] };
+    G._oilThrow = res;
+    const tgt = !isWall(x, y) ? unitAt(x, y) : null;
+    if (tgt && tgt !== from && !(tgt.side === "h" && (tgt.dead || tgt.down)) && !(tgt.side === "m" && tgt.hp <= 0)) {
+      // an improvised thrown weapon: Dexterity + proficiency against its armour (easier if it never saw you)
+      const unaware = tgt.side === "m" && (tgt.state === "sleep" || (!tgt.inCombat && tgt.state !== "hunt" && typeof noticesParty === "function" && !noticesParty(tgt)));
+      const r1 = rnd(20),
+        r2 = rnd(20);
+      const nat = unaware ? Math.max(r1, r2) : r1;
+      const tot = nat + abm(from, "dex") + prof();
+      const ac = tgt.side === "h" ? acOf(tgt) : tgt.ac;
+      const hit = nat === 20 || (nat !== 1 && tot >= ac);
+      fx.push({ type: "shot", from: { x: from.x, y: from.y }, to: { x, y }, t: now(), col: "#c8a050" });
+      await wait(200);
+      if (hit && !fireProof(tgt)) {
+        tgt.st.oiled = 10;
+        float(tgt, "OILED", "#c8a050");
+        res.hit = tgt;
+        await say(`The ${from.name} hurls the flask at the ${tgt.name}${unaware ? " (it never saw it coming: advantage)" : ""}: ${tot} vs AC ${ac}, a hit! It's soaked in oil.`, 1200, true);
+      } else {
+        res.missed = tgt;
+        await say(`The ${from.name} hurls the flask at the ${tgt.name}: ${tot} vs AC ${ac}, a miss. It smashes at its feet.`, 1100, true);
+      }
+    }
+    // oil splashed over a torch lying on the floor goes up at once
+    const tiles = oilTiles(x, y, from);
+    await base(x, y, from);
+    const onOil = tiles.filter(([a, b]) => inB(a, b) && gnd(a, b) === GROUND.oil);
+    const torch = (G.dropLights || []).find(l => onOil.some(([a, b]) => cheb(l, { x: a, y: b }) <= 1));
+    if (torch && !onOil.some(([a, b]) => fireAt(a, b))) {
+      const [a, b] = onOil.sort((p, q) => cheb({ x: p[0], y: p[1] }, torch) - cheb({ x: q[0], y: q[1] }, torch))[0];
+      G.dropLights.splice(G.dropLights.indexOf(torch), 1);
+      igniteAt(a, b);
+      computeLight();
+      await say("The oil splashes over the torch burning on the floor. FWOOSH! The whole puddle goes up! (The torch is lost in the flames.)", 1300, true);
+      $("tBox").hidden = true;
+      await scorch();
+    }
+    for (const m of G.mons) if (m.hp > 0 && m !== res.hit && onOil.some(([a, b]) => m.x === a && m.y === b)) res.puddled.push(m);
+    return res;
+  };
+}
+// in a fight: oil on a creature who was leaving you alone turns its side against you; a puddle under one often does
+{
+  const base = throwOil;
+  throwOil = async function (x, y, from) {
+    const res = await base(x, y, from);
+    if (mode !== "combat" || !C || !res) return res;
+    if (res.hit && res.hit.side === "m" && res.hit.neutral) provoke(res.hit, `The ${from.name} doused them in oil`);
+    for (const m of res.puddled.concat(res.missed && res.missed.side === "m" ? [res.missed] : []))
+      if (m.neutral && m.hp > 0) {
+        if (Math.random() < 0.65) provoke(m, `The ${from.name} splashed oil all over their feet`);
+        else log(`The ${esc(m.name)} glares at the oil round its feet, but holds back.`, "miss");
+      }
+    return res;
+  };
+}
+// while exploring: soaking a creature starts the fight; splashing oil at its feet often does
+{
+  const base = aimAt;
+  aimAt = async function (x, y) {
+    const a = G.aim;
+    if (!a || a.kind !== "oil" || mode !== "explore") return base(x, y);
+    const h = a.by;
+    const live = G.mons.filter(m => m.hp > 0 && !m.recruitUnit);
+    const unaware = new Set(live.filter(m => m.state === "sleep" || (m.state !== "hunt" && !m.inCombat && !noticesParty(m))));
+    G._oilThrow = null;
+    await base(x, y);
+    const res = G._oilThrow;
+    G._oilThrow = null;
+    if (!res || mode !== "explore" || !G || G.over) return;
+    const angry = [];
+    if (res.hit && res.hit.side === "m") angry.push(res.hit);
+    for (const m of res.puddled.concat(res.missed && res.missed.side === "m" ? [res.missed] : []))
+      if (!angry.includes(m) && m.hp > 0) {
+        if (Math.random() < 0.65) angry.push(m);
+        else {
+          log(`The ${esc(m.name)} steps out of the oil, scowling, and looks around for whoever threw it.`, "miss");
+          if (!m.peace) {
+            m.state = "investigate";
+            m.inv = { x: h.x, y: h.y };
+          }
+        }
+      }
+    if (!angry.length) return;
+    for (const m of angry) {
+      if (m.neutral && typeof provoke === "function") provoke(m, `The ${h.name} threw oil at them`);
+      m.peace = false;
+      m.parley = 0;
+      if (unaware.has(m)) m.fooled = true;
+    }
+    $("tBox").hidden = true;
+    busy = false;
+    await say(`${angry.length > 1 ? "They come" : `The ${angry[0].name} comes`} for you!`, 900, true);
+    $("tBox").hidden = true;
+    startCombat({ extra: angry, partyFirst: true });
+  };
+}
+// the combat button: a flask can be thrown at a creature now, not only at the floor
+{
+  const base = actionButtons;
+  actionButtons = function (u) {
+    const B = base(u);
+    const b = B.find(x => x.t === "THROW OIL");
+    if (b) b.sub = b.sub.replace("range 5 · 2×2 puddle", "range 5 · at a creature (an attack: a hit soaks it in oil, ready to burn), or a 2×2 puddle");
+    return B;
+  };
+}
+
+// ---------- catching fire ----------
+async function catchFire(u, why) {
+  if (!u || fireProof(u) || u.st.burning) return;
+  delete u.st.oiled;
+  u.st.burning = 3;
+  float(u, "ON FIRE!", "#ff8a30");
+  fx.push({ type: "boom", x: u.x, y: u.y, t: now() });
+  await say(`${why || ""}The oil on the ${u.name} goes up: they're ON FIRE!`, 1100);
+  // (the oil flares as it catches)
+  await dealDamage(u, 5, "fire", {});
+}
+{
+  const base = dealDamage;
+  dealDamage = async function (u, amt, type, o) {
+    const r = await base(u, amt, type, o);
+    if (type === "fire" && u && u.st && u.st.oiled && !u.dead && !u.down && !(u.side === "m" && u.hp <= 0)) await catchFire(u);
+    return r;
+  };
+}
+// the start of a burning creature's turn: it burns (water puts it out); its burning feet light the oil it stands in
+{
+  const base = fbTurnHazards;
+  fbTurnHazards = async function (u) {
+    await base(u);
+    if (!u || !u.st || !C) return;
+    if (u.st.oiled) {
+      u.st.oiled--;
+      if (u.st.oiled <= 0) delete u.st.oiled;
+    }
+    if (!u.st.burning || u.dead || u.down || (u.side === "m" && u.hp <= 0)) return;
+    const g = gnd(u.x, u.y);
+    if (g === GROUND.water || g === GROUND.deep) {
+      delete u.st.burning;
+      float(u, "PUT OUT", "#9ad8ff");
+      await say(`The water puts out the flames on the ${u.name}.`, 800);
+      return;
+    }
+    busy = true;
+    buildPanel();
+    await say(`The ${u.name} burns!`, 600);
+    await dealDamage(u, roll((G.level || 1) >= 5 ? "2d6" : "1d6").total, "fire", {});
+    if (gnd(u.x, u.y) === GROUND.oil && !fireAt(u.x, u.y)) {
+      igniteAt(u.x, u.y);
+      computeLight();
+    }
+    if (u.st.burning) {
+      u.st.burning--;
+      if (u.st.burning <= 0) {
+        delete u.st.burning;
+        log(`The flames on ${esc(u.name)} die down.`, "miss");
+      }
+    }
+  };
+}
+// a thinking monster on fire drops and rolls (its whole turn, and it ends up prone)
+{
+  const base = monsterPreTurn;
+  monsterPreTurn = async function (m) {
+    if (m && m.st && m.st.burning && m.hp > 0 && C && thinksForItself(m) && !m.fbKey) {
+      delete m.st.burning;
+      m.st.prone = true;
+      float(m, "PUTS IT OUT", "#9ad8ff");
+      await say(`The ${m.name} throws itself down and rolls, beating out the flames.`, 1000);
+      return true;
+    }
+    return base(m);
+  };
+}
+// a hero on fire can do the same
+{
+  const base = actionButtons;
+  actionButtons = function (u) {
+    const B = base(u);
+    if (C && u && u.side === "h" && u.st.burning && !u.wild)
+      B.unshift({
+        t: "PUT OUT THE FLAMES",
+        icon: "fire",
+        sub: "Action · drop and roll: the fire goes out, but you end up prone",
+        dis: !hasAction(),
+        f: async () => {
+          busy = true;
+          C.actions--;
+          delete u.st.burning;
+          u.st.prone = true;
+          float(u, "PUT OUT", "#9ad8ff");
+          await say(`The ${u.name} drops and rolls, beating out the flames.`, 900);
+          afterAction();
+        }
+      });
+    return B;
+  };
+}
+// fires don't follow you out of a fight
+{
+  const base = victory;
+  victory = async function (...a) {
+    for (const u of G.party.concat(G.mons)) {
+      if (u.st) {
+        delete u.st.burning;
+        delete u.st.oiled;
+      }
+    }
+    return base(...a);
+  };
+}
+
+// ---------- picking pockets: only creatures that keep things in pockets; weapons are much harder ----------
+const stealableWeapon = m => {
+  if (!m || !m.tr || m.disarmed || !m.tr.atk) return null;
+  const n = m.tr.atk.toLowerCase();
+  const k = Object.keys(WEAPONS).find(k => WEAPONS[k].name.toLowerCase() === n);
+  return k ? { key: k, name: WEAPONS[k].name } : null;
+};
+{
+  const base = pickpocket;
+  pickpocket = async function (rg, m) {
+    if (!thinksForItself(m)) {
+      toast(`The ${m.name} has nothing you could pick from a pocket.`);
+      return;
+    }
+    const W = stealableWeapon(m);
+    const dc = monPassive(m) - (m.state === "sleep" ? 5 : 0);
+    const wdc = dc + 10;
+    const c = await choose(`The ${rg.name} creeps up behind the ${m.name}...`, [
+      { t: "LIFT ITS PURSE", sub: `${oddsTag(rg, "sleight", dc)} · if it notices, it attacks` },
+      {
+        t: W ? `STEAL ITS ${W.name.toUpperCase()}` : "STEAL ITS WEAPON",
+        sub: W
+          ? `${oddsTag(rg, "sleight", wdc)} · very hard · it WILL notice afterwards, and may lash out at once`
+          : "It isn't carrying a weapon you could take",
+        dis: !W
+      },
+      { t: "NEVER MIND" }
+    ]);
+    $("tBox").hidden = true;
+    if (c === 0) return base(rg, m);
+    if (c !== 1 || !W) return;
+    m.picked = true;
+    const r = await check(rg, "sleight", wdc);
+    if (r.ok) {
+      const id = "w_" + W.key;
+      registerWeapon(id);
+      addItem(id);
+      m.disarmed = true;
+      const bonus = (/\+(\d+)$/.exec(m.dmg || "") || [0, Math.max(0, abm(m, "str"))])[1];
+      m.dmg = `1d4+${bonus}`;
+      m.range = 1;
+      m.tr = Object.assign({}, m.tr, { atk: "Fists", type: "bludgeoning", extra: undefined, spell: false });
+      await say(`Impossibly light fingers... (${r.txt}) The ${rg.name} slips the ${m.name}'s ${W.name} away! But a moment later it reaches for it and finds nothing. It whirls round!`, 1700, true);
+      $("tBox").hidden = true;
+      if (Math.random() < 0.35) await lashOut(m, rg, "with its bare fists");
+    } else {
+      await say(`The ${rg.name} closes a hand on the ${W.name}... and the ${m.name} feels it! (${r.txt})`, 1200, true);
+      $("tBox").hidden = true;
+      if (Math.random() < 0.6) await lashOut(m, rg, `with its ${W.name}`);
+    }
+    m.state = "idle";
+    busy = false;
+    if (G.over || rg.dead) return;
+    startCombat({ by: [m] });
+  };
+}
+// a reaction blow, before anyone can roll for initiative
+async function lashOut(m, h, how) {
+  if (m.hp <= 0 || h.dead || h.down) return;
+  const nat = rnd(20);
+  const tot = nat + (m.hit || 3);
+  const ac = acOf(h);
+  const hit = nat === 20 || (nat !== 1 && tot >= ac);
+  if (!hit) {
+    await say(`The ${m.name} lashes out ${how}: ${tot} vs AC ${ac}, a miss!`, 1000, true);
+    $("tBox").hidden = true;
+    return;
+  }
+  const n = roll(nat === 20 ? m.dmg.replace(/^(\d+)d/, (s, k) => `${2 * k}d`) : m.dmg).total;
+  await say(`The ${m.name} lashes out ${how}: ${tot} vs AC ${ac}, a hit! (${n})`, 1100, true);
+  $("tBox").hidden = true;
+  await dealDamage(h, n, m.tr.type || "bludgeoning", { src: m, melee: true });
 }
 
 // ================= PC layout: a detailed card for each hero, on the right =================
