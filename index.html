@@ -2772,7 +2772,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 10 Dec 2026, 16:06 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 10 Dec 2026, 17:48 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -9379,7 +9379,8 @@ function takeItem(id, n) {
 // ================= combat engine =================
 function showCombatUI(on) {
   $("controls").hidden = on;
-  if ($("lookBtn")) $("lookBtn").hidden = on;
+  // (LOOK stays: in a fight it lets you look around the battlefield; it switches off when the fight ends)
+  if (!on && G && G.look) toggleLook(false);
   $("tglRow").hidden = on;
   $("cPanel").hidden = !on;
   $("strip").hidden = !on;
@@ -21178,7 +21179,11 @@ function toggleLook(on) {
   G.look = on === undefined ? !G.look : on;
   const b = $("lookBtn");
   if (b) b.classList.toggle("on", !!G.look);
-  if (G.look)
+  // in a fight: a free camera, dragged around the battlefield (it stays put while everyone moves)
+  G.lookAt = G.look && mode === "combat" ? { x: cam.x + SW / 2, y: cam.y + SH / 2 } : null;
+  if (G.look && mode === "combat")
+    toast("Looking around. Drag the screen (or use the arrow keys) to look across the fight; tap anyone to see who they are. Press LOOK again to go back.");
+  else if (G.look)
     toast("Looking ahead. Turn with the D-pad to look another way; press LOOK again (or A) to stop.");
 }
 PERKS.scavenger = {
@@ -22919,7 +22924,7 @@ function draw(t, dt) {
       if (L.face === "s") gx = L.flip ? -1 : 1;
       else gy = L.face === "b" ? -1 : 1;
     }
-    if (mode !== "explore") G.look = false;
+    if (mode !== "explore" && !(mode === "combat" && G.lookAt)) G.look = false;
     lookX += (gx * TS * 6 - lookX) * 0.15;
     lookY += (gy * TS * 4 - lookY) * 0.15;
     if (Math.abs(lookX) < 0.5 && !gx) lookX = 0;
@@ -22934,7 +22939,13 @@ function draw(t, dt) {
           focus.dy - SH / 2 + 8 + (mode === "combat" ? 14 : 0) + (mode === "explore" ? lookY : 0)
         )
       );
-    if (mode === "explore") {
+    if (mode === "combat" && G.look && G.lookAt) {
+      // looking around the battlefield: the camera goes where you dragged it
+      G.lookAt.x = Math.max(SW / 2, Math.min(G.W * TS - SW / 2, G.lookAt.x));
+      G.lookAt.y = Math.max(SH / 2, Math.min(G.H * TS - SH / 2, G.lookAt.y));
+      cam.x += (G.lookAt.x - SW / 2 - cam.x) * 0.35;
+      cam.y += (G.lookAt.y - SH / 2 - cam.y) * 0.35;
+    } else if (mode === "explore") {
       cam.x = tx;
       cam.y = ty;
     } else {
@@ -57542,11 +57553,38 @@ cv.addEventListener("pointerdown", e => {
   }
   if (choosing) return;
   const { x, y } = tileFromEvent(e);
+  if (mode === "combat" && G.look && G.lookAt) {
+    // looking around: drag to move the view, tap someone to see who they are (it never moves or attacks)
+    const r = cv.getBoundingClientRect();
+    lookDrag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, ax: G.lookAt.x, ay: G.lookAt.y, k: SW / r.width, moved: false, tx: x, ty: y };
+    try {
+      cv.setPointerCapture(e.pointerId);
+    } catch (_) {}
+    return;
+  }
   if (mode === "combat") {
     if (busy || !C || !C.cur || C.cur.side !== "h") return;
     onTile(x, y);
   } else if (mode === "explore") exploreTap(x, y);
 });
+let lookDrag = null;
+cv.addEventListener("pointermove", e => {
+  if (!lookDrag || e.pointerId !== lookDrag.id || !G || !G.lookAt) return;
+  const dx = e.clientX - lookDrag.x0,
+    dy = e.clientY - lookDrag.y0;
+  if (Math.abs(dx) + Math.abs(dy) > 6) lookDrag.moved = true;
+  G.lookAt.x = lookDrag.ax - dx * lookDrag.k;
+  G.lookAt.y = lookDrag.ay - dy * lookDrag.k;
+});
+for (const ev of ["pointerup", "pointercancel"])
+  cv.addEventListener(ev, e => {
+    if (!lookDrag || e.pointerId !== lookDrag.id) return;
+    const d = lookDrag;
+    lookDrag = null;
+    if (d.moved || ev === "pointercancel" || !G || !C) return;
+    const u = unitAt(d.tx, d.ty);
+    if (u && !(u.side === "m" && (u.hp <= 0 || u.st.invisible || u.st.hidden)) && seen(d.tx, d.ty)) stripTap(u);
+  });
 $("screenWrap").addEventListener("pointerdown", e => {
   if (e.target !== cv && sayState) sayState.skip();
 });
@@ -57617,6 +57655,22 @@ document.addEventListener("keydown", e => {
     return;
   }
   if (mode === "combat") {
+    // looking around: the arrow keys move the view
+    const pan = { arrowup: [0, -1], w: [0, -1], arrowdown: [0, 1], s: [0, 1], arrowleft: [-1, 0], a: [-1, 0], arrowright: [1, 0], d: [1, 0] }[k];
+    if (k === "v") {
+      toggleLook();
+      return;
+    }
+    if (pan && G.look && G.lookAt) {
+      e.preventDefault();
+      G.lookAt.x += pan[0] * TS * 3;
+      G.lookAt.y += pan[1] * TS * 3;
+      return;
+    }
+    if (k === "escape" && G.look) {
+      toggleLook(false);
+      return;
+    }
     if (k === "e") endHeroTurn();
     if (k === "escape") cancelTarget();
     const n = k === "0" ? 10 : parseInt(k, 10);
