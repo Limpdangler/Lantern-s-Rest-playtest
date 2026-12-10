@@ -2772,7 +2772,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 10 Dec 2026, 02:57 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 10 Dec 2026, 03:04 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -9198,7 +9198,10 @@ async function walk(u, path, o) {
               !e.fleeing &&
               !e.st.prone &&
               !(e.side === "h" && e.down) &&
-              !(u.tr && u.tr.flyby)
+              !(u.tr && u.tr.flyby) &&
+              // (you can only take an opportunity attack on someone you can see: not the invisible, hidden or ethereal)
+              !(u.st && (u.st.invisible || u.st.hidden || u.st.ethereal)) &&
+              !(e.st && e.st.blinded)
           ); // prone creatures can't make opportunity attacks
         for (const e of threats) {
           if (
@@ -9975,7 +9978,7 @@ function pathWarnings(u, path) {
   const out = [];
   let px = u.x,
     py = u.y;
-  const dis = C.disengaged;
+  const dis = C.disengaged || (u.st && (u.st.invisible || u.st.hidden)); // (nobody can see you to take a swing)
   for (const k of path) {
     const x = k % G.W,
       y = (k / G.W) | 0;
@@ -10175,7 +10178,7 @@ async function approachFoe(u, m, w) {
     px = u.x,
     py = u.y,
     who = null;
-  if (!C.disengaged)
+  if (!C.disengaged && !(u.st && (u.st.invisible || u.st.hidden)))
     for (let i = 0; i < full.length && cut === full.length; i++) {
       const x = full[i] % G.W,
         y = (full[i] / G.W) | 0;
@@ -26072,8 +26075,11 @@ function hotTile(o, u, enabled) {
     "beforeend",
     `<i></i><span>${esc(shortLabel(o.t))}</span>${o.badge ? `<em>${esc(o.badge)}</em>` : ""}${hitBadgeHTML(o, u)}`
   );
-  const info = () =>
-    prompt(`${shortLabel(o.t)}: ${o.sub || ""}${o.dis ? " (Not available right now.)" : ""}`);
+  const info = () => {
+    // a class feature's own description first (what it does), then the cost and uses left
+    const fd = featDescOf(o.t);
+    prompt(`${shortLabel(o.t)}: ${fd ? fd + " · " : ""}${o.sub || ""}${o.dis ? " (Not available right now.)" : ""}`);
+  };
   const spk = spellKeyOf(o.t);
   if (spk) b.dataset.spell = spk; // spells: hold for a pop-up card instead (spell-tips.js)
   b.addEventListener("pointerdown", () => {
@@ -26575,6 +26581,19 @@ function heroCardBottom(el, i) {
     i === N - 1
   );
   el.appendChild(row);
+}
+
+// the description of a class feature, from its name on a button
+function featDescOf(label) {
+  const t = String(label || "")
+    .toUpperCase()
+    .replace(/\s*\(.*$/, "")
+    .trim();
+  for (const k in FEATS) {
+    const f = FEATS[k];
+    if (f && f.name && f.desc && f.name.toUpperCase() === t) return f.desc;
+  }
+  return typeof FEAT_INFO !== "undefined" ? FEAT_INFO[t] || null : null;
 }
 
 // ================= a living dungeon: themed rooms, furniture to use in a fight, foes who flee and come back, chance events, rival adventurers =================
