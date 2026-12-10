@@ -2671,6 +2671,13 @@ button.mklead:focus-visible {
   padding: 0;
 }
 
+/* the shop: how many of this you already carry */
+.item .own {
+  font-size: 11px;
+  opacity: 0.8;
+  color: #ffd34a;
+}
+
 </style>
 
 <div class="app" id="app">
@@ -2755,7 +2762,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 10 Dec 2026, 02:07 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 10 Dec 2026, 02:39 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -24607,7 +24614,9 @@ function renderShop() {
     drawIconTo(ic, id);
     d.insertAdjacentHTML(
       "beforeend",
-      `<div><b>${esc(label.startsWith("BUY") ? it.name : itemName(id))}</b><br><span class="sm">${esc(label.startsWith("BUY") ? it.desc : itemDesc(id))}</span></div>`
+      `<div><b>${esc(label.startsWith("BUY") ? it.name : itemName(id))}</b>${
+        label.startsWith("BUY") ? ` <span class="own">· in your bag: ${G.bag[id] || 0}</span>` : ""
+      }<br><span class="sm">${esc(label.startsWith("BUY") ? it.desc : itemDesc(id))}</span></div>`
     );
     const b = document.createElement("button");
     b.type = "button";
@@ -38679,7 +38688,9 @@ function renderLadderShop() {
     drawIconTo(ic, id);
     d.insertAdjacentHTML(
       "beforeend",
-      `<div><b>${esc(title)}</b><br><span class="sm">${esc(desc)}</span></div>`
+      `<div><b>${esc(title)}</b>${
+        /^BUY/.test(label) && ITEMS[id] ? ` <span class="own">· in your bag: ${G.bag[id] || 0}</span>` : ""
+      }<br><span class="sm">${esc(desc)}</span></div>`
     );
     const b = document.createElement("button");
     b.type = "button";
@@ -49251,8 +49262,15 @@ function placeGemAltar() {
     G.objs.some(o => (o.type === "duo" || o.type === "merchant" || o.type === "camp") && inR(r, o)) ||
     inR(r, G.npc) ||
     G.mons.some(m => m.peace && inR(r, m));
-  for (const r of shuffle(G.rooms.filter(r => !r.role && !r.shape && r.w >= 4 && r.h >= 4 && !busyRoom(r)))) {
-    const sp = edgeSpots(r, "top").filter(p => d2free(p.x, p.y) && !nearDoorway(p.x, p.y));
+  // a big room, like the ones large monsters get (8 by 6 or more), so a big guardian has space to fight in;
+  // only if there's none, the biggest room there is
+  const ok = G.rooms.filter(r => !r.role && !r.shape && r.w >= 4 && r.h >= 4 && !busyRoom(r));
+  const big = shuffle(ok.filter(r => r.w >= 8 && r.h >= 6));
+  const rest = ok.filter(r => !big.includes(r)).sort((a, b) => b.w * b.h - a.w * a.h);
+  for (const r of big.concat(rest)) {
+    let sp = edgeSpots(r, "top").filter(p => d2free(p.x, p.y) && !nearDoorway(p.x, p.y));
+    // (the top wall's full of furniture or doors: any other wall will do, rather than giving up the big room)
+    for (const side of ["left", "right", "bottom"]) if (!sp.length) sp = edgeSpots(r, side).filter(p => d2free(p.x, p.y) && !nearDoorway(p.x, p.y));
     if (!sp.length) continue;
     const p = sp.sort((a, b) => Math.abs(a.x - r.cx) - Math.abs(b.x - r.cx))[0];
     G.objs.push({ type: "gemaltar", x: p.x, y: p.y, deco: true, gem, lit: false, done: false });
