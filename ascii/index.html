@@ -2772,7 +2772,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 10 Dec 2026, 23:20 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 10 Dec 2026, 23:55 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -8538,7 +8538,8 @@ async function attackInner(a, t, w, o) {
   const alive = t.hp > 0 && !t.down && !t.dead;
   if (alive) {
     const trip = (a.side === "m" && a.tr.trip) || (w.wolf ? 11 : 0);
-    if (trip && !t.st.prone) {
+    // a wolf's bite only drags down Medium or smaller creatures: not a bear, an ogre or anything else that big
+    if (trip && !t.st.prone && !isLargeUnit(t)) {
       const s = saveRoll(t, "str", trip);
       if (!s.ok) {
         t.st.prone = true;
@@ -9374,6 +9375,18 @@ function takeItem(id, n) {
   G.bag[id] -= Math.min(G.bag[id], n || 1);
   if (!G.bag[id]) delete G.bag[id];
   return true;
+}
+
+// ---------- Large or bigger ----------
+// creatures the game marks as large or huge, plus a few that are Large in the 5e rules but aren't marked
+// (giant spiders, ochre jellies...), a druid in brown bear form, a hero grown giant, and big guardians and bosses
+const LARGE_KEYS = new Set(["spider", "ooze", "troll", "ogre", "minotaur", "golem", "eyetyrant", "aboleth", "shadowdragon"]);
+function isLargeUnit(t) {
+  if (!t) return false;
+  if (t.wild && t.wild.form === "bear") return true;
+  if (t.giant || t.guardianBig || (t.st && t.st.giant)) return true;
+  if (t.tr && (t.tr.large || t.tr.huge)) return true;
+  return t.side !== "h" && LARGE_KEYS.has(t.key);
 }
 
 // ================= combat engine =================
@@ -10620,7 +10633,7 @@ const FEAT_RUN = {
     if (u.sub === "moon") {
       const c = await choose("Which beast?", [
         { t: "BROWN BEAR", sub: `${wildHP(u, "bear")} HP · AC 11 · two claw attacks 2d6+4` },
-        { t: "WOLF", sub: `${wildHP(u, "wolf")} HP · AC 13 · bite knocks prone` },
+        { t: "WOLF", sub: `${wildHP(u, "wolf")} HP · AC 13 · bite knocks Medium or smaller foes prone` },
         { t: "CANCEL" }
       ]);
       if (c < 0 || c === 2) {
@@ -10638,7 +10651,7 @@ const FEAT_RUN = {
     await say(
       bear
         ? `Wild Shape! The ${u.name} becomes a brown bear: ${u.wild.hp} HP, two claw attacks.`
-        : `Wild Shape! The ${u.name} becomes a wolf: ${u.wild.hp} HP, bite 2d4+2 that can knock foes prone, speed 8.`,
+        : `Wild Shape! The ${u.name} becomes a wolf: ${u.wild.hp} HP, bite 2d4+2 that can knock Medium or smaller foes prone, speed 8.`,
       1100
     );
     C.moveLeft += Math.max(0, 8 - speedOf(Object.assign({}, u, { wild: null })));
@@ -14312,7 +14325,7 @@ function loreFacts(m) {
   if (t.resist) f.push("resists " + t.resist.join("/"));
   if (t.immune) f.push("immune to " + t.immune.join("/"));
   if (t.pack) f.push("pack tactics (gangs up)");
-  if (t.trip) f.push("bite knocks prone");
+  if (t.trip) f.push("bite knocks Medium or smaller creatures prone");
   if (t.web) f.push("spits webs");
   if (t.poison) f.push("venomous");
   if (t.split) f.push("splits when slashed");
@@ -50079,7 +50092,7 @@ const GBEASTS = {
     dmg: "2d6+2",
     range: 1,
     speed: 6,
-    tr: { atk: "Claws", type: "slashing", mind: "beast", abil: { str: 4, dex: 0, con: 3, int: -4, wis: 1, cha: -2 } }
+    tr: { atk: "Claws", type: "slashing", mind: "beast", large: true, abil: { str: 4, dex: 0, con: 3, int: -4, wis: 1, cha: -2 } }
   }
 };
 function beastFor(b) {
