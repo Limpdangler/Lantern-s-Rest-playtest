@@ -2755,7 +2755,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 09 Dec 2026, 23:51 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 10 Dec 2026, 02:07 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -10259,9 +10259,13 @@ async function onTarget(x, y) {
       return;
     }
   } else if (spec.confirm && C.sel !== y * G.W + x) {
-    C.sel = y * G.W + x;
-    prompt(spec.confirm(x, y));
-    return;
+    // (a confirm that has nothing to warn about lets the first tap go straight through)
+    const msg = spec.confirm(x, y);
+    if (msg) {
+      C.sel = y * G.W + x;
+      prompt(msg);
+      return;
+    }
   }
   const unit =
     spec.kind === "ally"
@@ -31767,7 +31771,7 @@ function puddleFrom(x, y) {
         dice: "1d8",
         type: "lightning"
       },
-      sub: `Action · cantrip · touch, 1d8 lightning${G.level >= 5 ? " (2d8)" : ""} · arcs through any puddle the target stands in or next to`,
+      sub: `Action · cantrip · touch, 1d8 lightning${G.level >= 5 ? " (2d8)" : ""} · in water it hits harder and arcs through the puddle, and into anyone touching someone in it`,
       cost: "action",
       dis: !ready,
       f: () =>
@@ -31775,6 +31779,15 @@ function puddleFrom(x, y) {
           kind: "enemy",
           range: 1,
           label: "Shocking Grasp: tap an enemy next to you.",
+          // (a warning, and a second tap, only when the shock would arc through water)
+          confirm: (x, y) => {
+            const t = unitAt(x, y);
+            if (!t || t.side !== "m") return null;
+            const o = shockedBy(t);
+            if (!o.length) return null;
+            const mine = o.filter(v => v.side === "h" || v.team === "pc");
+            return `Shocking Grasp: the shock will arc through the water into ${o.length} more${mine.length ? `, including ${mine.map(v => v.nick || v.name).join(" and ")} from YOUR side!` : "!"} Tap again to cast.`;
+          },
           onPick: async (x, y, t) => {
             C.actions--;
             C.attacksLeft = 0;
@@ -32170,48 +32183,61 @@ async function setSnare(h) {
   };
 }
 
-// lightning striking someone in water arcs to everyone else touching the same puddle (part of dealDamage)
+// lightning striking someone wet arcs on (part of dealDamage). It travels:
+//  - through the puddle the target stands in or beside, to everyone standing in or beside the same water;
+//  - from anyone standing IN the water to whoever is right next to them (they're touching);
+//  - and a dry target touching someone who stands in water passes it on to them, and through their puddle.
+function shockedBy(u) {
+  const alive = v =>
+    v !== u && !v.dead && !(v.side === "m" && v.hp <= 0) && !(v.side === "h" && v.down) && v.side !== "n" && !v.illusion;
+  const cand = G.party.concat(G.mons).filter(v => alive(v) && (v.side === "h" || !C || v.inCombat || cheb(v, u) <= 8));
+  const inWater = v => wet(v.x, v.y);
+  const pool = new Set();
+  const addPool = (x, y) => {
+    for (const k of puddleFrom(x, y)) pool.add(k);
+  };
+  if (nearWater(u)) addPool(u.x, u.y);
+  // a dry target touching someone in the water: the shock jumps into them, and through their puddle
+  for (const v of cand) if (cheb(v, u) <= 1 && inWater(v)) addPool(v.x, v.y);
+  if (!pool.size) return [];
+  const touching = v => [[0, 0]].concat(DIRS8).some(([dx, dy]) => pool.has((v.y + dy) * G.W + v.x + dx));
+  const hit = new Set(cand.filter(touching));
+  // anyone standing in the water passes it to whoever is right beside them (the struck one too)
+  const conductors = [u].concat([...hit]).filter(inWater);
+  for (const w of conductors) for (const v of cand) if (!hit.has(v) && cheb(v, w) <= 1) hit.add(v);
+  return [...hit];
+}
 async function lightningInWater(u, amt, type, o) {
   o = o || {};
-  if (type !== "lightning" || o.chain || !G || !nearWater(u)) return dealDamageBasics(u, amt, type, o);
+  if (type !== "lightning" || o.chain || !G || amt <= 0) return dealDamageBasics(u, amt, type, o);
+  let others = shockedBy(u);
+  if (G._zapped) {
+    others = others.filter(v => !G._zapped.has(v));
+    for (const v of others) G._zapped.add(v);
+  }
+  if (!others.length && !nearWater(u)) return dealDamageBasics(u, amt, type, o);
   const pool = puddleFrom(u.x, u.y);
-  const touching = v => [[0, 0]].concat(DIRS8).some(([dx, dy]) => pool.has((v.y + dy) * G.W + v.x + dx));
-  const others = G.party
-    .concat(G.mons)
-    .filter(
-      v =>
-        v !== u &&
-        !v.dead &&
-        !(v.side === "m" && v.hp <= 0) &&
-        !(v.side === "h" && v.down) &&
-        touching(v) &&
-        (v.side === "h" || !C || v.inCombat || cheb(v, u) <= 8)
-    );
   for (const k of pool) {
     const x = k % G.W,
       y = (k / G.W) | 0;
     if (Math.random() < 0.35)
-      fx.push({
-        type: "shot",
-        from: { x, y },
-        to: { x: x + ri(-1, 1), y: y + ri(-1, 1) },
-        t: now(),
-        col: "#c8f0ff"
-      });
+      fx.push({ type: "shot", from: { x, y }, to: { x: x + ri(-1, 1), y: y + ri(-1, 1) }, t: now(), col: "#c8f0ff" });
   }
+  // a visible arc from the target to everyone it jumps to
+  for (const v of others) fx.push({ type: "shot", from: { x: u.x, y: u.y }, to: { x: v.x, y: v.y }, t: now(), col: "#e8fbff" });
   float(u, "ZAP!", "#c8f0ff");
-  log(
-    `The lightning crackles through the water${others.length ? `, shocking ${others.map(v => esc(v.name)).join(", ")}` : ""}!`,
-    "magic"
-  );
-  const r = await dealDamageBasics(u, Math.ceil(amt * 1.5), type, o);
-  for (const v of others)
-    await dealDamageBasics(
-      v,
-      Math.max(1, Math.floor(amt / 2)),
-      "lightning",
-      Object.assign({}, o, { chain: true })
-    );
+  const soaked = nearWater(u);
+  const names = others.map(v => (v.side === "h" ? v.nick || v.name : "the " + v.name));
+  const txt = others.length
+    ? `The lightning ${soaked ? "crackles through the water" : "jumps through the wet ground"} and arcs into ${names.slice(0, -1).join(", ")}${names.length > 1 ? " and " : ""}${names[names.length - 1]}!`
+    : "The water around it crackles: the shock hits harder!";
+  log(esc(txt), "magic");
+  if (C) await say(txt, 900);
+  const r = await dealDamageBasics(u, soaked ? Math.ceil(amt * 1.5) : amt, type, o);
+  for (const v of others) {
+    float(v, "ZAP!", "#c8f0ff");
+    await dealDamageBasics(v, Math.max(1, Math.floor(amt / 2)), "lightning", Object.assign({}, o, { chain: true }));
+  }
   return r;
 }
 
@@ -37297,12 +37323,18 @@ const lineTiles = (u, x, y, len) => {
 };
 async function areaSave(u, list, abil, dice, type, lvl) {
   const dc = spellDC(u);
-  for (const v of list) {
-    if (v.dead || (v.side === "m" && v.hp <= 0) || (v.side === "h" && v.down)) continue;
-    const s = saveRoll(v, abil, dc);
-    const dm = roll(dice).total;
-    log(`${esc(v.name)}: ${s.txt}.`, "magic");
-    await dealDamage(v, s.ok ? Math.floor(dm / 2) : dm, type, { src: u, spellLvl: lvl });
+  // (lightning arcing through water: anyone the spell already hits isn't shocked a second time by the arcs)
+  if (type === "lightning") G._zapped = new Set(list);
+  try {
+    for (const v of list) {
+      if (v.dead || (v.side === "m" && v.hp <= 0) || (v.side === "h" && v.down)) continue;
+      const s = saveRoll(v, abil, dc);
+      const dm = roll(dice).total;
+      log(`${esc(v.name)}: ${s.txt}.`, "magic");
+      await dealDamage(v, s.ok ? Math.floor(dm / 2) : dm, type, { src: u, spellLvl: lvl });
+    }
+  } finally {
+    if (type === "lightning") G._zapped = null;
   }
 }
 Object.assign(SPELL_RUN, {
@@ -37462,7 +37494,7 @@ Object.assign(SPELL_RUN, {
         delete u.st.hidden;
         makeNoise(x, y, 14);
         fx.push({ type: "boom", x, y, big: true, t: now() });
-        const wet = [[0, 0]].concat(DIRS8).some(([a, b]) => gnd(x + a, y + b) === GROUND.water);
+        const wet = [[0, 0]].concat(DIRS8).some(([a, b]) => gnd(x + a, y + b) === GROUND.water || gnd(x + a, y + b) === GROUND.deep);
         await say(
           `A bolt of lightning cracks down from above!${wet ? " The water carries it further." : ""}`,
           900
