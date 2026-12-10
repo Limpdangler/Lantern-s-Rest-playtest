@@ -2772,7 +2772,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 10 Dec 2026, 20:28 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 10 Dec 2026, 23:20 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -13362,15 +13362,35 @@ async function stairsPrompt() {
     [{ t: "CLIMB DOWN" }, { t: "NOT YET", sub: "Keep exploring this floor" }]
   );
   if (c !== 0) return;
-  if (G.goal && G.goal.type === "relic" && !G.goal.done && G.bag.relic) {
-    takeItem("relic");
-    await goalDone("You hand the idol to a waiting scout.");
+  await climbDown();
+}
+// Going down a ladder happens in stages, and the stage is saved (G.ladder), so if the game is closed or refreshed
+// part-way, it carries on from the same stage: 1 = camping at the foot of the ladder, 2 = the trader, 3 = setting off.
+async function climbDown() {
+  if (!G.ladder) G.ladder = 1;
+  if (G.ladder === 1) {
+    if (G.goal && G.goal.type === "relic" && !G.goal.done && G.bag.relic) {
+      takeItem("relic");
+      await goalDone("You hand the idol to a waiting scout.");
+    }
+    await ladderRest();
+    $("tBox").hidden = true;
+    G.ladder = 2;
+    autoSave(true);
   }
-  await ladderRest();
-  $("tBox").hidden = true;
+  if (G.ladder === 2) {
+    await traderOffer();
+    $("tBox").hidden = true;
+    G.ladder = 3;
+    autoSave(true);
+  }
   await checkDeserters();
-  if (!G.party.length) return;
+  if (!G.party.length) {
+    G.ladder = null;
+    return;
+  }
   if (G.floor + 1 < S.dungeon.floors) await chooseRoute();
+  G.ladder = null;
   G.floor++;
   genFloor();
   hud();
@@ -14935,6 +14955,7 @@ async function ladderRest() {
   const camp = await campFlow(true);
   if (!camp) return false;
   const lines = await applyLongRest(camp);
+  if (G.ladder === 1) G.ladder = 2; // rested: a refresh from here on won't rest again
   log(`The party camps at the foot of the ladder (${camp.type === "fire" ? "fire" : "cold"} camp).`, "lv");
   if (lines.length) toast(lines.join(" "));
   return true;
@@ -18280,6 +18301,9 @@ function unpackRun(data) {
   for (const k in raw) g[k] = fix(raw[k]);
   for (const h of g.party) h.info = CINFO[h.def.id] || CINFO[h.id];
   for (const m of g.mons) m.tr = MTRAITS[m.key] || MTRAITS.goblin;
+  // heroes for hire at an open trader (not in the party yet) need their class info re-linked too
+  if (g.shopOpen && Array.isArray(g.shopOpen.hires))
+    for (const o of g.shopOpen.hires) if (o && o.h && o.h.def && !o.h.__unit) o.h.info = CINFO[o.h.def.id] || CINFO[o.h.id];
   const res = r =>
     r && typeof r === "object" && (r.h !== undefined || r.m !== undefined) && Object.keys(r).length === 1
       ? r.h !== undefined
@@ -18397,7 +18421,18 @@ function resumeRun() {
   hud();
   log(`Welcome back. ${esc(heroLabel(G.party[0]))} picks up where they left off, floor ${G.floor}.`, "lv");
   toast(`Run resumed: floor ${G.floor}${G.goal ? " · Goal: " + goalLabel() : ""}.`);
+  // closed part-way down a ladder (camping, at the trader): carry on from that exact point
+  if (G.ladder) setTimeout(resumeClimb, 300);
   return true;
+}
+async function resumeClimb() {
+  if (!G || !G.ladder || G.over || mode !== "explore" || busy) return;
+  busy = true;
+  try {
+    await climbDown();
+  } finally {
+    if (mode === "explore") busy = false;
+  }
 }
 function runSummary(d) {
   const g = d.G;
@@ -22860,8 +22895,10 @@ function clearLog() {
 
 // ================= drawing =================
 let lastT = 0;
+let lastFrameAt = 0; // when the screen last drew (the self-repair in main.js checks it's still going)
 function loop(t) {
   requestAnimationFrame(loop);
+  lastFrameAt = Date.now();
   const dt = Math.min(50, t - (lastT || t));
   lastT = t;
   if (G && G.terr)
@@ -38729,7 +38766,18 @@ function rollHire(def, race) {
 // ---------- the shop screen ----------
 let lshop = null;
 function openLadderShop() {
-  lshop = { stock: ladderStock(), hires: hireStock(), confirm: false, swapFor: null, msg: "" };
+  // the trader's wares are kept in the save while the shop is open, so a refresh reopens the same shop
+  const kept = G.shopOpen && G.shopOpen.floor === G.floor ? G.shopOpen : null;
+  lshop = { stock: kept ? kept.stock : ladderStock(), hires: kept ? kept.hires : hireStock(), confirm: false, swapFor: null, msg: "" };
+  if (kept)
+    // (magic weapons and armour are made up on the spot, so after a refresh they need making again)
+    for (const x of kept.stock) {
+      if (ITEMS[x.id]) continue;
+      if (/^w_/.test(x.id)) registerWeapon(x.id);
+      else if (/^a_/.test(x.id)) registerArmour(x.id);
+    }
+  lshop.stock = lshop.stock.filter(x => ITEMS[x.id]);
+  G.shopOpen = { floor: G.floor, stock: lshop.stock, hires: lshop.hires };
   G.shopFloor = G.floor;
   show("ovShop");
   document.querySelector("#ovShop h2").textContent = "Ladder Trader";
@@ -38741,6 +38789,7 @@ function openLadderShop() {
 function closeLadderShop() {
   const d = lshop && lshop.done;
   lshop = null;
+  if (G) delete G.shopOpen;
   document.querySelector("#ovShop h2").textContent = "Wandering Merchant";
   show(null);
   hud();
@@ -39024,18 +39073,27 @@ document.addEventListener(
   const base = ladderRest;
   ladderRest = async function () {
     const r = await base();
-    if (G && !G.demo && G.shopFloor !== G.floor && G.party.some(h => !h.dead)) {
-      $("tBox").hidden = true;
-      const c = await choose("At the foot of the ladder, a trader has laid out their wares on a blanket.", [
-        { t: "VISIT THE TRADER", sub: "Buy, sell and hire. Once per floor" },
-        { t: "KEEP GOING" }
-      ]);
-      $("tBox").hidden = true;
-      if (c === 0) await openLadderShop();
-      else G.shopFloor = G.floor;
-    }
+    if (G && !G.ladder) await traderOffer(); // (going down a ladder offers the trader as its own stage)
     return r;
   };
+}
+async function traderOffer() {
+  if (!G || G.demo || !G.party.some(h => !h.dead)) return;
+  // the shop was open when the game was closed: go straight back in
+  if (G.shopOpen && G.shopOpen.floor === G.floor) {
+    $("tBox").hidden = true;
+    await openLadderShop();
+    return;
+  }
+  if (G.shopFloor === G.floor) return;
+  $("tBox").hidden = true;
+  const c = await choose("At the foot of the ladder, a trader has laid out their wares on a blanket.", [
+    { t: "VISIT THE TRADER", sub: "Buy, sell and hire. Once per floor" },
+    { t: "KEEP GOING" }
+  ]);
+  $("tBox").hidden = true;
+  if (c === 0) await openLadderShop();
+  else G.shopFloor = G.floor;
 }
 
 // ================= what the new things do =================
@@ -58733,7 +58791,47 @@ function healScreen() {
 function afterReturn() {
   redrawCaches();
   for (const t of [250, 800, 2000, 4000]) setTimeout(healScreen, t);
+  setTimeout(lastResort, 5000);
 }
+// ---------- last resort: the screen is still dead after coming back ----------
+// If the game screen stopped drawing, or is still completely blank after all the repairs above, do what a refresh
+// does: save, reload the page and carry straight on from the save (no title screen). At most once a minute.
+const AUTO_RESUME_KEY = "lantern-crawl-autoresume";
+function screenBlank() {
+  try {
+    if (!cv.offsetWidth || !cv.offsetHeight || !cv.width || !cv.height) return false;
+    if (typeof A3 !== "undefined" && A3.on) return false; // (the 3D version draws on its own screen, which repairs itself)
+    const d = ctx.getImageData(0, 0, cv.width, cv.height).data;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3] && d[i] + d[i + 1] + d[i + 2] > 6) return false;
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+function lastResort() {
+  if (document.hidden || !G || G.demo || G.over || !G.terr) return;
+  const stalled = Date.now() - lastFrameAt > 3000;
+  if (!stalled && !screenBlank()) return;
+  try {
+    const last = +sessionStorage.getItem(AUTO_RESUME_KEY) || 0;
+    if (Date.now() - last < 60000) return; // tried very recently: don't loop
+    autoSave(true);
+    if (!peekRun()) return;
+    sessionStorage.setItem(AUTO_RESUME_KEY, String(Date.now()));
+  } catch (e) {
+    return;
+  }
+  console.warn("Screen still dead after returning: reloading and resuming");
+  location.reload();
+}
+// after that reload: skip the title screen and continue the run straight away
+try {
+  const t = +sessionStorage.getItem(AUTO_RESUME_KEY) || 0;
+  if (t && Date.now() - t < 30000 && peekRun())
+    setTimeout(() => {
+      if (!resumeRun()) showTown("That saved run couldn't be loaded, sorry.");
+    }, 200);
+} catch (e) {}
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) afterReturn();
 });
