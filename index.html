@@ -352,6 +352,21 @@ canvas#screen {
 .log .lv {
   color: var(--gold);
 }
+/* dialogue, messages and questions (with the answer picked) */
+.log .say {
+  color: var(--cream);
+}
+.log .note {
+  color: #cfd8d6;
+  font-style: italic;
+}
+.log .ask {
+  color: #bcd4ff;
+}
+.log .pick {
+  color: var(--gold);
+  padding-left: 10px;
+}
 .controls {
   display: flex;
   justify-content: space-between;
@@ -2772,7 +2787,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 11 Dec 2026, 11:23 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 11 Dec 2026, 12:36 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -18270,9 +18285,19 @@ function packRun() {
   const units = new Map();
   G.party.forEach((u, i) => units.set(u, { h: i }));
   G.mons.forEach((u, i) => units.set(u, { m: i }));
+  const onPath = new Set(); // (an object that leads back to itself, e.g. two dead monsters pointing at each other, is cut)
   const walk = (v, top) => {
     if (v === null || typeof v !== "object") return typeof v === "function" ? undefined : v;
     if (!top && units.has(v)) return { __unit: units.get(v) };
+    if (onPath.has(v)) return undefined;
+    onPath.add(v);
+    try {
+      return walkIn(v);
+    } finally {
+      onPath.delete(v);
+    }
+  };
+  const walkIn = v => {
     if (v instanceof Set) return { __set: [...v].map(x => walk(x)) };
     if (v instanceof Map) return { __map: [...v].map(([k, x]) => [walk(k), walk(x)]) };
     if (ArrayBuffer.isView(v)) return { __arr: Array.from(v) };
@@ -22895,7 +22920,7 @@ function log(html, cls) {
   p.innerHTML = html;
   if (cls) p.className = cls;
   logEl.appendChild(p);
-  while (logEl.children.length > 150) logEl.removeChild(logEl.firstChild);
+  while (logEl.children.length > 300) logEl.removeChild(logEl.firstChild); // (room for dialogue and choices too)
   logEl.scrollTop = logEl.scrollHeight;
 }
 function clearLog() {
@@ -25140,6 +25165,46 @@ function whenFree(fn, tries) {
   }
   if (choosing) return;
   fn();
+}
+
+// ================= everything said goes in the log =================
+// Dialogue, pop-up messages and every question (with the answer picked) are written to the log, so nothing is lost if a
+// message flashes past, and you can check afterwards whether something was triggered by mistake.
+// (Exact repeats of a line just logged are skipped.)
+function logOnce(text, cls) {
+  const t = String(text || "").trim();
+  if (!t || !logEl) return;
+  const recent = [...logEl.children].slice(-4).map(p => p.textContent.trim());
+  if (recent.includes(t)) return;
+  log(esc(t), cls);
+}
+{
+  const base = say;
+  say = function (text, auto, noLog) {
+    if (G && !G.demo) logOnce(text, "say");
+    return base(text, auto, true);
+  };
+}
+{
+  const base = toast;
+  toast = function (text) {
+    if (text && G && !G.demo && mode !== "combat") logOnce(text, "note");
+    return base(text);
+  };
+}
+{
+  const base = choose;
+  choose = function (q, opts) {
+    const p = base(q, opts);
+    if (G && !G.demo) {
+      logOnce(q, "ask");
+      Promise.resolve(p).then(c => {
+        const o = Array.isArray(opts) ? opts[c] : null;
+        log(o ? `→ ${esc(o.t)}` : "→ (closed without choosing)", "pick");
+      });
+    }
+    return p;
+  };
 }
 
 // ================= the hotbar: Baldur's Gate / Solasta-style combat buttons, and tappable status icons =================
@@ -51104,18 +51169,18 @@ function hagReveal(real, why) {
           onPick: async (x, y, t) => {
             if (!t || !(t.misled || t.phantasm) || !t.hideBar) return;
             C.actions--;
-            const d = d20(false, false, u);
-            const total = d.r + skillBonus(u, "investigation") - 2 * exhOf(u);
-            const ok = total >= dc;
+            const r = await check(u, "investigation", dc);
+            const total = r.total,
+              ok = r.ok;
             if (!ok) {
-              await say(`The ${u.nick || u.name} stares hard at the ${t.name}, but can't tell. (Investigation ${total} vs DC ${dc})`, 1000);
+              await say(`${u.nick || u.name} stares hard at the ${t.name}, but can't tell. (Investigation ${total} vs DC ${dc})`, 1000);
               return;
             }
             const hag = t.misled ? t : t.phantasm.src;
             await say(
               t.phantasm
-                ? `The ${u.nick || u.name} sees it: no shadow, no breath. That one is the illusion! (Investigation ${total} vs DC ${dc})`
-                : `The ${u.nick || u.name} sees through the trick: that one is the real hag! (Investigation ${total} vs DC ${dc})`,
+                ? `${u.nick || u.name} sees it: no shadow, no breath. That one is the illusion! (Investigation ${total} vs DC ${dc})`
+                : `${u.nick || u.name} sees through the trick: that one is the real hag! (Investigation ${total} vs DC ${dc})`,
               1100
             );
             hagReveal(hag, null);
@@ -58649,6 +58714,234 @@ function wolfCheck() {
   hud = function (...a) {
     const r = base(...a);
     wolfCheck();
+    return r;
+  };
+}
+
+// ================= companions' moods: warnings, a last chance, and winning them back =================
+// A hero's mood runs from -10 to +10 (things their personality likes raise it; things it dislikes lower it).
+//  -5: they speak up, saying what's bothering them   -7: a final warning: they're close to leaving
+//  -8: their last chance: they'll leave at the next ladder unless their mood climbs back above -8 before then
+// Choices they'd hate say so (and choices an unhappy hero would like say that too). Their card shows the mood.
+// Winning them back: every long rest each mood drifts 1 back towards zero, and at camp someone can talk an unhappy
+// companion round (Persuasion or Insight, DC 12: +2 mood).
+const MOOD_UNHAPPY = -5,
+  MOOD_WARN = -7,
+  MOOD_LEAVE = -8;
+const moodOf = h => h.appr || 0;
+const moody = h => !!(h && h.side === "h" && !h.dead && !h.isYou && h.trait && TRAITS[h.trait]);
+function moodWord(h) {
+  const m = moodOf(h);
+  return m <= MOOD_LEAVE ? "leaving at the next ladder" : m <= MOOD_WARN ? "about to leave" : m <= MOOD_UNHAPPY ? "unhappy" : m >= 5 ? "loyal" : m >= 2 ? "happy" : m <= -2 ? "grumpy" : "content";
+}
+// a few words in their own voice, by personality
+const MOOD_GRIPE = {
+  brave: "All this hiding and paying people off. I didn't come down here to be a coward.",
+  cautious: "We keep charging in blind. Someone's going to get killed.",
+  greedy: "We keep throwing our gold away. What are we even doing this for?",
+  pious: "All these lies. The gods are watching us, you know.",
+  kind: "We keep hurting people who didn't need hurting.",
+  ruthless: "We keep letting them go. They'll only come back.",
+  curious: "We keep rushing past everything without looking.",
+  honourable: "Stabbing people in the back, lying, killing the helpless. There's no honour in any of this.",
+  superstitious: "Coffins, dark altars... we're asking for a curse.",
+  hotheaded: "Sneaking, waiting, resting. When do we actually FIGHT?",
+  loyal: "We keep losing people. We're supposed to look after each other.",
+  thrifty: "Do you know how much we've been spending?",
+  glory: "Someone else keeps taking my kills.",
+  squeamish: "Another corpse, another mystery mushroom. I can't take much more of this."
+};
+const moodName = h => h.nick || h.name;
+// say it out loud when free (approval changes happen in the middle of other things)
+function moodSay(text, tries) {
+  // Logged straight away; shown on screen only once the party is back to exploring with nothing else on screen
+  // (never in the middle of a fight, where it could clash with the fight's own messages).
+  if (!tries) logOnce(text, "say");
+  if (!G || G.over) return;
+  if (mode !== "explore" || busy || sayState || choosing) {
+    if ((tries || 0) < 3000) setTimeout(() => moodSay(text, (tries || 0) + 1), 200);
+    return;
+  }
+  const go = async () => {
+    busy = true;
+    try {
+      await say(text, 2200, true);
+    } finally {
+      busy = false;
+      if (mode === "explore") $("tBox").hidden = true;
+    }
+  };
+  go();
+}
+// after any change: did someone cross a line?
+function moodCrossings(before) {
+  if (!G) return;
+  for (const h of G.party) {
+    if (!moody(h) || !before.has(h)) continue;
+    const was = before.get(h),
+      now = moodOf(h),
+      T = TRAITS[h.trait];
+    if (was > MOOD_LEAVE && now <= MOOD_LEAVE) {
+      h.leaving = true;
+      moodSay(
+        `${moodName(h)} (${T.name}) has had enough: "That's it. When we reach the next ladder, I'm going back up. Unless something changes, fast." They'll leave at the next ladder unless their mood gets back above ${MOOD_LEAVE}.`
+      );
+    } else if (was > MOOD_WARN && now <= MOOD_WARN)
+      moodSay(
+        `Warning: ${moodName(h)} (${T.name}) is close to leaving the party. "${MOOD_GRIPE[h.trait] || "I can't keep doing this."}" (They dislike ${T.dislikes}.)`
+      );
+    else if (was > MOOD_UNHAPPY && now <= MOOD_UNHAPPY)
+      moodSay(`${moodName(h)} (${T.name}) speaks up: "${MOOD_GRIPE[h.trait] || "I'm not happy with how this is going."}"`);
+    if (h.leaving && now > MOOD_LEAVE) {
+      h.leaving = false;
+      moodSay(`${moodName(h)} sighs. "Fine. I'll stay. For now."`);
+    }
+  }
+}
+const moodSnap = () => new Map(G ? G.party.filter(moody).map(h => [h, moodOf(h)]) : []);
+{
+  const base = approve;
+  approve = function (ev) {
+    const before = moodSnap();
+    const r = base(ev);
+    moodCrossings(before);
+    return r;
+  };
+}
+{
+  const base = approveHero;
+  approveHero = function (...a) {
+    const before = moodSnap();
+    const r = base(...a);
+    moodCrossings(before);
+    return r;
+  };
+}
+// ---------- choices they'd hate (or like) say so ----------
+// [option label, question (optional), the event it causes]
+const MOOD_HINTS = [
+  [/^SEARCH IT/, /body|bones|remains/i, "corpse"],
+  [/^(JUST )?EAT/, null, "eatshroom"],
+  [/^PAY\b/, /toll|pay|coin|gold/i, "toll"],
+  [/^PERSUADE/, null, "persuade"],
+  [/^DECEIVE/, null, "deceive"],
+  [/^(INTIMIDATE|ROAR)/, null, "intimidate"],
+  [/^(ATTACK!?|.* STRIKES FIRST)$/, null, "attackfirst"],
+  [/^PRAY/, /shrine|altar|statue/i, "pray"],
+  [/^OFFER \d+ GOLD/, /shrine|altar|statue/i, "offer"],
+  [/^FIRE CAMP/, null, "firecamp"],
+  [/^COLD CAMP/, null, "coldcamp"],
+  [/^(SPARE|LET (IT|THEM) GO)/, null, "spare"],
+  [/^FINISH (IT|THEM)/, null, "finish"],
+  [/^OPEN IT/, /coffin|sarcophag|casket/i, "coffin"],
+  [/^(TOUCH|PLACE|LAY)/, /dark altar|black altar|altar of/i, "darkaltar"],
+  [/^BURY/, null, "bury"],
+  [/HAGGLE/, null, "haggle"]
+];
+function moodHint(q, o) {
+  if (!G || !o || !o.t) return "";
+  const evs = MOOD_HINTS.filter(([ro, rq]) => ro.test(o.t) && (!rq || rq.test(q || ""))).map(x => x[2]);
+  if (!evs.length) return "";
+  const bits = [];
+  for (const h of G.party) {
+    if (!moody(h)) continue;
+    const d = evs.reduce((a, ev) => a + ((EVT[ev] && EVT[ev][h.trait]) || 0), 0);
+    const m = moodOf(h);
+    if (d < 0 && m + d <= MOOD_UNHAPPY)
+      bits.push(`⚠ ${moodName(h)} will hate this${m + d <= MOOD_LEAVE ? " (they'd leave at the next ladder)" : m <= MOOD_UNHAPPY ? " (already unhappy)" : ""}`);
+    else if (d > 0 && m <= -2) bits.push(`♥ ${moodName(h)} would like this`);
+  }
+  return bits.join(" · ");
+}
+{
+  const base = choose;
+  choose = function (q, opts) {
+    if (Array.isArray(opts) && G && !G.demo)
+      opts = opts.map(o => {
+        const hint = moodHint(q, o);
+        return hint ? Object.assign({}, o, { sub: (o.sub ? o.sub + " · " : "") + hint }) : o;
+      });
+    return base(q, opts);
+  };
+}
+// ---------- the card: mood, and what they like and dislike ----------
+{
+  const base = effectsListHTML;
+  effectsListHTML = function (h) {
+    let extra = "";
+    if (moody(h)) {
+      const T = TRAITS[h.trait],
+        m = moodOf(h);
+      extra = `<div class="fxlist"><b>Mood</b><div class="${m <= MOOD_UNHAPPY ? "bad" : "good"}"><b>${sgn(m)}</b> (${moodWord(h)}) · ${esc(T.name)}: likes ${esc(
+        T.likes
+      )}; dislikes ${esc(T.dislikes)}.</div><div class="none">At ${MOOD_UNHAPPY} they're unhappy, at ${MOOD_LEAVE} they leave at the next ladder; at +5 they're Loyal (+1 to attacks and saves). Long rests ease moods, and you can talk things over at camp.</div></div>`;
+    }
+    return base(h) + extra;
+  };
+}
+{
+  const base = liveEffects;
+  liveEffects = function (h) {
+    const L = base(h);
+    if (moody(h)) {
+      const m = moodOf(h);
+      if (m <= MOOD_LEAVE) L.push({ k: "mood", tag: "LEAVING", name: "Leaving", desc: `Mood ${m}: they'll leave at the next ladder unless it climbs above ${MOOD_LEAVE}.`, good: false });
+      else if (m <= MOOD_WARN) L.push({ k: "mood", tag: "UPSET", name: "About to leave", desc: `Mood ${m}: one more upset and they'll be ready to leave.`, good: false });
+      else if (m <= MOOD_UNHAPPY) L.push({ k: "mood", tag: "UNHAPPY", name: "Unhappy", desc: `Mood ${m} (leaves at ${MOOD_LEAVE}).`, good: false });
+    }
+    return L;
+  };
+}
+// ---------- winning them back at camp ----------
+// every long rest eases moods by 1 towards zero; then someone can talk the unhappiest companion round
+{
+  const base = applyLongRest;
+  applyLongRest = async function (...a) {
+    const r = await base(...a);
+    if (!G) return r;
+    const lines = Array.isArray(r) ? r : null;
+    const before = moodSnap();
+    for (const h of G.party)
+      if (moody(h) && moodOf(h) !== 0) {
+        const was = moodOf(h);
+        h.appr = was + (was > 0 ? -1 : 1);
+        if (was < 0 && lines && was <= -3) lines.push(`${moodName(h)} feels a little better after a night's sleep.`);
+      }
+    moodCrossings(before);
+    // talk it over: the unhappiest companion (mood -3 or lower)
+    const sad = G.party.filter(h => moody(h) && !h.down && moodOf(h) <= -3).sort((x, y) => moodOf(x) - moodOf(y))[0];
+    const talkers = sad ? G.party.filter(h => h !== sad && !h.dead && !h.down && h.id !== "beast") : [];
+    if (sad && talkers.length) {
+      const best = sk => talkers.slice().sort((x, y) => skillBonus(y, sk) - skillBonus(x, sk))[0];
+      const p = best("persuasion"),
+        i = best("insight");
+      const T = TRAITS[sad.trait];
+      const c = await choose(
+        `By the fire, ${moodName(sad)} (${T.name}) sits apart from the others. Mood ${sgn(moodOf(sad))} (${moodWord(sad)}). Talk it over?`,
+        [
+          { t: `${(p.nick || p.name).toUpperCase()} REASSURES THEM`, sub: `Persuasion DC 12 · ${oddsTag(p, "persuasion", 12)} · success: +2 mood` },
+          { t: `${(i.nick || i.name).toUpperCase()} LISTENS`, sub: `Insight DC 12 · ${oddsTag(i, "insight", 12)} · success: +2 mood` },
+          { t: "LEAVE THEM BE" }
+        ]
+      );
+      $("tBox").hidden = true;
+      if (c === 0 || c === 1) {
+        const who = c === 0 ? p : i,
+          sk = c === 0 ? "persuasion" : "insight";
+        const res = await check(who, sk, 12, {});
+        const b2 = moodSnap();
+        if (res.ok) sad.appr = Math.min(10, moodOf(sad) + 2);
+        await say(
+          res.ok
+            ? `${moodName(who)} and ${moodName(sad)} talk long into the night. ${moodName(sad)} looks lighter for it. (${res.txt}: mood +2, now ${sgn(moodOf(sad))})`
+            : `${moodName(who)} tries, but ${moodName(sad)} just stares into the fire. (${res.txt})`,
+          1600,
+          true
+        );
+        $("tBox").hidden = true;
+        moodCrossings(b2);
+      }
+    }
     return r;
   };
 }
