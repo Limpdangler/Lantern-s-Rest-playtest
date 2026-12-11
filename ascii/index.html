@@ -2772,7 +2772,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 11 Dec 2026, 10:29 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 11 Dec 2026, 10:57 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -9688,6 +9688,8 @@ function stripTap(u) {
   const how =
     u.side === "h"
       ? `${u.hp}/${u.maxHp} HP`
+      : u.hideBar
+        ? "impossible to tell how hurt"
       : hp >= mx
         ? "unhurt"
         : hp > mx / 2
@@ -23626,8 +23628,8 @@ function drawMon(m, camX, camY, t) {
     ctx.fillRect(Math.round(sx) + 1, top, 14, 3);
     ctx.fillStyle = "#a83a30";
     ctx.fillRect(Math.round(sx) + 2, top + 1, 12, 1);
-    ctx.fillStyle = "#5ae04a";
-    ctx.fillRect(Math.round(sx) + 2, top + 1, Math.max(1, Math.round((12 * m.hp) / m.maxHp)), 1);
+    ctx.fillStyle = m.hideBar ? "#8a8a96" : "#5ae04a"; // (the hag's Mislead: no telling which is hurt)
+    ctx.fillRect(Math.round(sx) + 2, top + 1, m.hideBar ? 12 : Math.max(1, Math.round((12 * m.hp) / m.maxHp)), 1);
   }
   statusIcons(m, sx, sy - (m.boss ? 16 : hum ? 14 : 0), t);
   if (!G.demo && G.party.some(h => h.conc && h.conc.type === "mark" && h.conc.target === m)) {
@@ -50710,20 +50712,51 @@ const GUARD_PHASE = {
     await gSay(m, `The ${m.name}'s stone shell cracks wide open, and its core blazes! Weapons bite properly now, but it swings twice!`, 1400);
   },
   async moonstone(m, b) {
-    await gSay(m, `The ${m.name} splits in two! One of them is only a reflection... but which?`, 1200);
-    const p = nearFree(m.x, m.y);
-    if (p) {
-      const q = mkMon({ name: m.name, sprite: "nighthag", hp: 1, ac: m.ac, hit: m.hit, dmg: "1d4", range: 1, speed: 6, xp: 0, from: 1 }, p.x, p.y);
-      q.gid = m.gid;
-      q.illusion = true;
-      guardResolve(q);
-      q.inCombat = true;
-      q.state = "combat";
-      q.init = rnd(20) + 2;
-      G.mons.push(q);
-      C.units.push(q);
-      renderStrip();
-    }
+    // Mislead: shadows swirl, and two identical hags step out a few squares apart. Which one is real is random,
+    // neither shows its health, and both move and fight (the fake's blows are phantasmal: small but real psychic hurts).
+    // Hitting the fake pops it; hurting the real one gives her away; a hero can spend an action studying one.
+    const spots = [];
+    for (let r = 1; r <= 3 && spots.length < 12; r++)
+      for (let dy = -r; dy <= r; dy++)
+        for (let dx = -r; dx <= r; dx++) {
+          const x = m.x + dx,
+            y = m.y + dy;
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r || !inB(x, y) || isWall(x, y) || blocksObj(x, y) || unitAt(x, y)) continue;
+          if (!enterable(m, x, y)) continue;
+          spots.push({ x, y });
+        }
+    if (spots.length < 2) return;
+    fx.push({ type: "poof", x: m.x, y: m.y, t: now() });
+    await gSay(m, `The ${m.name} twists the shadows around herself... and two of her step out of the dark! One is only an illusion. But which?`, 1300);
+    const a = spots.splice(ri(0, spots.length - 1), 1)[0];
+    const far = spots.filter(s => cheb(s, a) >= 2);
+    const c = (far.length ? far : spots)[ri(0, (far.length ? far : spots).length - 1)];
+    const q = mkMon({ name: m.name, sprite: m.sprite || "nighthag", hp: m.hp, ac: m.ac, hit: m.hit, dmg: m.dmg, range: 1, speed: m.speed || 6, xp: 0, from: 1 }, c.x, c.y);
+    q.tr = Object.assign({}, m.tr);
+    q.hp = m.hp;
+    q.maxHp = m.maxHp;
+    q.gid = m.gid;
+    q.illusion = true;
+    q.phantasm = { dice: "1d6", src: m };
+    q.aspect = m.aspect;
+    guardResolve(q);
+    q.inCombat = true;
+    q.state = "combat";
+    q.init = rnd(20) + 2;
+    m.x = a.x;
+    m.y = a.y;
+    m.dx = m.x * TS;
+    m.dy = m.y * TS;
+    m.hideBar = true;
+    q.hideBar = true;
+    m.misled = q;
+    fx.push({ type: "poof", x: a.x, y: a.y, t: now() });
+    fx.push({ type: "poof", x: c.x, y: c.y, t: now() });
+    G.mons.push(q);
+    C.units.push(q);
+    fov();
+    renderStrip();
+    log(`Two Night Hags! Hit one to find out, or study one (an action: Investigation vs DC ${m.gdc || 12}).`, "gold");
   },
   async amethyst(m, b) {
     m.gemNat20 = true;
@@ -50827,8 +50860,8 @@ async function guardLegendDefault(m) {
 {
   const base = monsterPreTurn;
   monsterPreTurn = async function (m) {
-    if (m && m.illusion && C) {
-      // the hag's reflection only pretends
+    if (m && m.illusion && C && !m.phantasm) {
+      // (an old-style reflection from a saved game only pretends)
       const t = heroesUp().find(h => cheb(h, m) <= 1);
       if (t) await say(`The ${m.name} rakes at the ${t.name}... and its claws pass straight through. Only a reflection!`, 900);
       return true;
@@ -50959,6 +50992,98 @@ const GUARD_SCATTER = {
         delete m.st.invisible;
       }
     return base(...a);
+  };
+}
+
+// ---------- the Night Hag's Mislead (see GUARD_PHASE.moonstone) ----------
+// the twin hags: whichever one is hurt is the real one; anything that hurts the illusion pops it
+function hagReveal(real, why) {
+  if (!real || !real.hideBar) return;
+  real.hideBar = false;
+  const q = real.misled;
+  if (q && q.hp > 0) {
+    q.hideBar = false;
+    q.exposed = true;
+  }
+  if (why) log(why, "gold");
+}
+{
+  const base = dealDamage;
+  dealDamage = async function (u, amt, type, o) {
+    if (u && u.illusion && u.phantasm && amt > 0 && u.hp > 0 && !u._dead) {
+      await monsterDies(u, o);
+      const real = u.phantasm.src;
+      if (real && real.hp > 0) {
+        real.hideBar = false;
+        log(`That was the illusion: the real ${esc(real.name)} is the other one!`, "gold");
+      }
+      return 0;
+    }
+    // the fake's blows are phantasmal: whatever the blow looked like, the hurt is a small psychic one
+    if (o && o.src && o.src.phantasm && u && u.side === "h" && amt > 0) {
+      const n = roll(o.src.phantasm.dice).total;
+      return base(u, n, "psychic", Object.assign({}, o, { phantasmal: true }));
+    }
+    const r = await base(u, amt, type, o);
+    if (u && u.guardian === "moonstone" && u.hideBar && amt > 0 && u.hp < u.maxHp) hagReveal(u, `The real ${esc(u.name)} bleeds: that one's her!`);
+    return r;
+  };
+}
+// study a hag: an action, Intelligence (Investigation) against her spell DC
+{
+  const base = actionButtons;
+  actionButtons = function (u) {
+    const B = base(u);
+    if (!C || !u || u.side !== "h" || u.wild || u.id === "beast") return B;
+    const twins = G.mons.filter(m => m.hp > 0 && m.inCombat && m.hideBar && (m.misled || m.phantasm));
+    if (!twins.length) return B;
+    const real = twins.find(m => m.guardian) || (twins[0].phantasm && twins[0].phantasm.src);
+    const dc = (real && real.gdc) || 12;
+    B.push({
+      t: "STUDY THE HAG",
+      sub: `Action · is this one real? Investigation ${sgn(skillBonus(u, "investigation"))} vs DC ${dc}`,
+      dis: !hasAction() || C.attacksLeft > 0,
+      f: () =>
+        targetMode({
+          kind: "enemy",
+          range: 12,
+          label: "Study the hag: tap one of them.",
+          onPick: async (x, y, t) => {
+            if (!t || !(t.misled || t.phantasm) || !t.hideBar) return;
+            C.actions--;
+            const d = d20(false, false, u);
+            const total = d.r + skillBonus(u, "investigation") - 2 * exhOf(u);
+            const ok = total >= dc;
+            if (!ok) {
+              await say(`The ${u.nick || u.name} stares hard at the ${t.name}, but can't tell. (Investigation ${total} vs DC ${dc})`, 1000);
+              return;
+            }
+            const hag = t.misled ? t : t.phantasm.src;
+            await say(
+              t.phantasm
+                ? `The ${u.nick || u.name} sees it: no shadow, no breath. That one is the illusion! (Investigation ${total} vs DC ${dc})`
+                : `The ${u.nick || u.name} sees through the trick: that one is the real hag! (Investigation ${total} vs DC ${dc})`,
+              1100
+            );
+            hagReveal(hag, null);
+          }
+        })
+    });
+    return B;
+  };
+}
+// a seen-through illusion shimmers
+{
+  const base = drawMon;
+  drawMon = function (m, camX, camY, t) {
+    if (m && m.exposed && m.illusion) {
+      ctx.save();
+      ctx.globalAlpha = 0.45 + 0.15 * Math.sin((t || 0) / 180);
+      const r = base(m, camX, camY, t);
+      ctx.restore();
+      return r;
+    }
+    return base(m, camX, camY, t);
   };
 }
 
@@ -57634,6 +57759,9 @@ function wolfName() {
 // a wolf from an older save gets its name and bond started
 function wolfSetup(w, owner) {
   if (!w.nick) w.nick = wolfName();
+  // (a wolf from a saved game always uses today's wolf stats: Perception +3, Passive Perception 13, like 5e)
+  if (w.def !== BEAST_DEF) w.def = BEAST_DEF;
+  if (w.race !== "beast") w.race = "beast";
   if (w.joinLevel === undefined) w.joinLevel = G.level;
   if (owner && !w.ownerUid) w.ownerUid = heroUid(owner);
 }
