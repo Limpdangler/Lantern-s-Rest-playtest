@@ -2787,7 +2787,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 11 Dec 2026, 12:36 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 11 Dec 2026, 13:30 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -8554,7 +8554,7 @@ async function attackInner(a, t, w, o) {
   if (alive) {
     const trip = (a.side === "m" && a.tr.trip) || (w.wolf ? 11 : 0);
     // a wolf's bite only drags down Medium or smaller creatures: not a bear, an ogre or anything else that big
-    if (trip && !t.st.prone && !isLargeUnit(t)) {
+    if (trip && !t.st.prone && !isLargeUnit(t) && !(typeof proneImmune === "function" && proneImmune(t))) {
       const s = saveRoll(t, "str", trip);
       if (!s.ok) {
         t.st.prone = true;
@@ -9751,6 +9751,7 @@ async function nextTurn() {
       loseTrack();
     }
     const u = C.units[C.idx];
+    if (!u) continue; // (someone left the fight while the turn was moving on)
     // the final boss's lair acts at initiative 20, and a bloodied boss gets its moment between turns
     await fbBeforeTurn(u);
     if (checkEnd()) return;
@@ -40948,11 +40949,11 @@ function swapThrowBtn(h, inFight) {
   const k = THROW_KEY[other];
   if (!h.throwSwap && !(G.bag[k] > 0)) return null;
   return {
-    t: `THROW ${other.toUpperCase()}S INSTEAD`,
-    sub: `${inFight ? "Free · " : ""}now throwing ${now.toLowerCase()}s · ${G.bag[k] || 0} ${other.toLowerCase()}${(G.bag[k] || 0) === 1 ? "" : "s"} in the bag`,
+    t: `SWAP TO ${other.toUpperCase()}S`,
+    sub: `${inFight ? "Free · " : ""}not an attack: just changes what your THROW uses (now ${now.toLowerCase()}s) · ${G.bag[k] || 0} ${other.toLowerCase()}${(G.bag[k] || 0) === 1 ? "" : "s"} in the bag`,
     f: async () => {
       h.throwSwap = !h.throwSwap;
-      toast(`The ${h.name} will throw ${other.toLowerCase()}s now.`);
+      toast(`${h.nick || "The " + h.name} swaps to ${other.toLowerCase()}s: their next throw uses one.`);
       hud();
       if (inFight) buildPanel();
     }
@@ -57998,14 +57999,71 @@ function ownerOf(w) {
   if (!G || !w) return null;
   return G.party.find(h => !isWolf(h) && h.uid && h.uid === w.ownerUid) || G.party.find(h => h.sub === "beastmaster" && !isWolf(h)) || null;
 }
-function wolfName() {
+// names a ranger of each people would give a wolf
+const WOLF_NAMES_BY = {
+  human: WOLF_NAMES,
+  elf: ["Aerin", "Sylvar", "Elowen", "Faen", "Liadan", "Celyn", "Ilyra", "Thaelis", "Mireth", "Saelin", "Vaela", "Iorwen"],
+  dwarf: ["Brokk", "Grimtooth", "Durgan", "Hilde", "Korra", "Ironpaw", "Stonefang", "Rurik", "Magna", "Baldr", "Ketta", "Flintjaw"],
+  halfling: ["Pip", "Biscuit", "Clover", "Muffin", "Pudding", "Tansy", "Bean", "Dumpling", "Hazel", "Nutmeg", "Button", "Crumpet"],
+  halforc: ["Gnash", "Kruk", "Ragefang", "Grukka", "Skarn", "Murk", "Thrak", "Ruk", "Vorga", "Bonecrack", "Uzga", "Shagra"],
+  tiefling: ["Ember", "Cinder", "Vex", "Sorrow", "Brimstone", "Nyx", "Riddle", "Solace", "Hex", "Torment", "Mercy", "Smoulder"]
+};
+function wolfNamesFor(owner) {
+  return WOLF_NAMES_BY[(owner && owner.race) || "human"] || WOLF_NAMES;
+}
+function wolfName(owner, n) {
   const used = new Set(G.party.filter(isWolf).map(b => b.nick).concat(G.wolfGraves || []));
-  const free = WOLF_NAMES.filter(n => !used.has(n));
-  return pick(free.length ? free : WOLF_NAMES);
+  const list = wolfNamesFor(owner);
+  const free = list.filter(x => !used.has(x));
+  const pool = (free.length ? free : list).slice();
+  if (!n) return pick(pool);
+  const out = [];
+  while (out.length < n && pool.length) out.push(pool.splice(ri(0, pool.length - 1), 1)[0]);
+  return out;
+}
+// the beast master names a new wolf: three names they'd pick, or type your own
+let wolfNaming = false;
+function cleanWolfName(t) {
+  const n = String(t || "")
+    .replace(/[^\p{L}' -]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 14);
+  return n.length >= 2 ? n.charAt(0).toUpperCase() + n.slice(1) : "";
+}
+async function nameWolf(w) {
+  const o = ownerOf(w);
+  const on = o ? o.nick || o.name : "The ranger";
+  const ideas = [w.nick].concat(wolfName(o, 4).filter(n => n !== w.nick)).slice(0, 3);
+  const c = await choose(`A new wolf has joined ${on}. What does ${on} call it?`, [
+    ...ideas.map((n, i) => ({ t: n.toUpperCase(), sub: i ? "" : `${on}'s first thought` })),
+    { t: "NAME IT YOURSELF", sub: "Type a name (up to 14 letters)" }
+  ]);
+  const old = w.nick;
+  if (c >= 0 && c < ideas.length) w.nick = ideas[c];
+  else if (c === ideas.length) {
+    let typed = "";
+    try {
+      typed = cleanWolfName(window.prompt(`Name ${on}'s wolf:`, w.nick));
+    } catch (e) {}
+    if (typed) w.nick = typed;
+  }
+  w.named = true;
+  if (w.nick !== old) log(`${esc(on)} names the wolf ${esc(w.nick)}.`, "lv");
+  hud();
+}
+function wolfNameCheck() {
+  if (wolfNaming || !G || G.demo || G.over || mode !== "explore" || C || busy || choosing || sayState) return;
+  if (window.__fast && !window.__askWolfName) return; // (automated checks: keep the suggested name)
+  const w = G.party.find(u => isWolf(u) && u.needsName && !u.named && !u.dead);
+  if (!w) return;
+  wolfNaming = true;
+  w.needsName = false;
+  nameWolf(w).finally(() => (wolfNaming = false));
 }
 // a wolf from an older save gets its name and bond started
 function wolfSetup(w, owner) {
-  if (!w.nick) w.nick = wolfName();
+  if (!w.nick) w.nick = wolfName(owner);
   // (a wolf from a saved game always uses today's wolf stats: Perception +3, Passive Perception 13, like 5e)
   if (w.def !== BEAST_DEF) w.def = BEAST_DEF;
   if (w.race !== "beast") w.race = "beast";
@@ -58017,7 +58075,8 @@ summonBeast = function (owner) {
   const b = mkHero(BEAST_DEF, "beast");
   b.owner = owner.id;
   b.ownerUid = heroUid(owner);
-  b.nick = wolfName();
+  b.nick = wolfName(owner);
+  b.needsName = true;
   b.joinLevel = G.level; // (its bond grows with every 2 levels it lives through)
   const p = nearFree(owner.x, owner.y) || { x: owner.x, y: owner.y };
   b.x = p.x;
@@ -58025,7 +58084,7 @@ summonBeast = function (owner) {
   b.dx = b.x * TS;
   b.dy = b.y * TS;
   G.party.push(b);
-  log(`A wolf pads out of the dark and joins the ${esc(owner.nick || owner.name)}. Its name is ${esc(b.nick)}.`, "lv");
+  log(`A wolf pads out of the dark and joins ${owner.nick ? esc(owner.nick) : "the " + esc(owner.name)}. Its name is ${esc(b.nick)}.`, "lv");
   fov();
   hud();
 };
@@ -58039,7 +58098,7 @@ summonBeast = function (owner) {
       const o = ownerOf(h);
       if (o) o.wolfLost = true; // (a new one comes after a long rest)
       log(
-        `${esc(h.nick || "The wolf")} is gone.${o ? ` The ${esc(o.nick || o.name)} will find a new companion after a long rest, but it won't be the same.` : ""}`,
+        `${esc(h.nick || "The wolf")} is gone.${o ? ` ${o.nick ? esc(o.nick) : "The " + esc(o.name)} will find a new companion after a long rest, but it won't be the same.` : ""}`,
         "hurt"
       );
     }
@@ -58257,7 +58316,7 @@ function sicPath(w, t) {
             await attack(w, t, weaponOf(w, "main"), {
               sic: true,
               onHit: async v => {
-                if (v.hp > 0 && !isLargeUnit(v)) {
+                if (v.hp > 0 && !isLargeUnit(v) && !proneImmune(v)) {
                   v.st.prone = true;
                   float(v, "PRONE", "#ffffff");
                   log(`${esc(w.nick)} drags the ${esc(v.name)} to the ground!`, "hit");
@@ -58714,6 +58773,7 @@ function wolfCheck() {
   hud = function (...a) {
     const r = base(...a);
     wolfCheck();
+    setTimeout(wolfNameCheck, 0);
     return r;
   };
 }
@@ -58943,6 +59003,97 @@ function moodHint(q, o) {
       }
     }
     return r;
+  };
+}
+
+// ================= creatures that can't be knocked prone =================
+// Like 5e: ghosts, shades and shadow demons (no real body), oozes (no legs), things that hover in the air (spectators,
+// eye tyrants), tentacles and shriekers (rooted in place), and the hag's illusions. Nothing can trip them: not a wolf, a
+// shove, a spell or a trap. Rather than change every place that can knock something down, anything that would leave one of
+// them prone is undone at once, and the message says it had no effect.
+const NO_PRONE_KEYS = new Set(["ghost", "shade", "shadowdemon", "ooze", "spectator", "eyetyrant", "tentacle", "shrieker"]);
+for (const k of NO_PRONE_KEYS) if (MTRAITS[k]) MTRAITS[k].noProne = true;
+function proneImmune(u) {
+  if (!u || u.side !== "m") return false;
+  return !!((u.tr && u.tr.noProne) || NO_PRONE_KEYS.has(u.key) || u.illusion || u.phantasm);
+}
+function proneWhy(u) {
+  if (u.illusion || u.phantasm) return "it isn't really there";
+  const k = u.key;
+  if (k === "ooze") return "it has no legs to trip";
+  if (k === "spectator" || k === "eyetyrant") return "it floats in the air";
+  if (k === "tentacle" || k === "shrieker") return "it's rooted in place";
+  return "it has no body to knock down";
+}
+function unProne() {
+  if (!G || !G.mons) return;
+  for (const m of G.mons) if (m.st && m.st.prone && proneImmune(m)) delete m.st.prone;
+}
+// rewrite a message that claims one of them was knocked down
+function proneText(text) {
+  if (!G || !G.mons || typeof text !== "string" || !/prone|knocked down|to the ground|knocks? .* down|off (its|their) feet/i.test(text))
+    return text;
+  const who = G.mons.filter(m => proneImmune(m) && m.name && text.includes(m.name));
+  if (!who.length) return text;
+  const parts = text.split(/(?<=[.!?])\s+/);
+  const out = [];
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    const m = who.find(q => p.includes(q.name));
+    if (m && /prone|knocked down|to the ground|knocks? .* down|off (its|their) feet/i.test(p)) {
+      out.push(`The ${m.name} can't be knocked prone: ${proneWhy(m)}.`);
+      if (parts[i + 1] && /^\(.*(save|vs DC)/.test(parts[i + 1])) i++; // (its pointless saving throw)
+      continue;
+    }
+    out.push(p);
+  }
+  return out.join(" ");
+}
+{
+  const base = say;
+  say = function (text, ...a) {
+    unProne();
+    return base(proneText(text), ...a);
+  };
+}
+{
+  const base = log;
+  log = function (html, ...a) {
+    unProne();
+    return base(proneText(html), ...a);
+  };
+}
+{
+  const base = float;
+  float = function (u, text, col) {
+    unProne();
+    if (proneImmune(u) && /PRONE/i.test(String(text))) return base(u, "NO EFFECT", "#aaaaaa");
+    return base(u, text, col);
+  };
+}
+{
+  const base = attack;
+  attack = async function (...a) {
+    unProne();
+    try {
+      return await base(...a);
+    } finally {
+      unProne();
+    }
+  };
+}
+{
+  const base = nextTurn;
+  nextTurn = async function (...a) {
+    unProne();
+    return base(...a);
+  };
+}
+{
+  const base = hud;
+  hud = function (...a) {
+    unProne();
+    return base(...a);
   };
 }
 
