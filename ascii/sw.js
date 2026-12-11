@@ -1,5 +1,5 @@
 // Offline support for the installed game. The version below changes every build, so phones pick up new versions.
-const PREFIX="lc-ascii-",CACHE=PREFIX+"0fe4d5bc49";
+const PREFIX="lc-ascii-",CACHE=PREFIX+"d81f0ed3d7";
 const FILES=["./","index.html","manifest.json","../icon-192.png","../icon-512.png","../icon-180.png"];
 self.addEventListener("install",e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES)).then(()=>self.skipWaiting()));});
 self.addEventListener("activate",e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE&&(k.startsWith(PREFIX)||k.startsWith("lantern-"))).map(k=>caches.delete(k)))).then(()=>self.clients.claim()));});

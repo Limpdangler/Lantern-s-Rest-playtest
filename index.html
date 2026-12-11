@@ -2772,7 +2772,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 11 Dec 2026, 01:42 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 11 Dec 2026, 08:57 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -17331,7 +17331,7 @@ async function chooseFeats() {
     h.picks = h.picks || 0;
     const slots = featSlotsFor(h);
     while (h.picks < slots) {
-      const keys = Object.keys(FEAT_OPTS).filter(k => k === "asi" || !h.feats.includes(k));
+      const keys = Object.keys(FEAT_OPTS).filter(k => featUseful(h, k)); // (nothing they already have, or that does nothing for them)
       const c = await choose(
         `The ${h.name} reached level ${G.level}! Choose an improvement:`,
         keys.map(k => ({ t: FEAT_OPTS[k].name.toUpperCase(), sub: FEAT_OPTS[k].desc }))
@@ -20116,10 +20116,7 @@ async function humanFeats() {
     h.feats = h.feats || [];
     h.humanFeat = true;
     const keys = Object.keys(FEAT_OPTS).filter(
-      k =>
-        k !== "asi" &&
-        !h.feats.includes(k) &&
-        (k !== "shieldmaster" || SHIELD_USERS.includes(h.id) || !!shieldOf(h))
+      k => k !== "asi" && featUseful(h, k)
     );
     const c = await choose(
       `Humans are adaptable: the ${h.name} starts with a feat. Choose one:`,
@@ -38761,11 +38758,12 @@ function rollHire(def, race) {
   h.humanFeat = true;
   h.feats = [];
   const featKeys = Object.keys(FEAT_OPTS).filter(
-    k => k !== "asi" && (k !== "shieldmaster" || SHIELD_USERS.includes(h.id))
+    k => k !== "asi" && featUseful(h, k)
   );
   const want = featSlotsFor(h) + (h.race === "human" ? 1 : 0);
   while (h.feats.length < want && featKeys.length)
     h.feats.push(featKeys.splice(ri(0, featKeys.length - 1), 1)[0]);
+  if (h.feats.includes("magicinit")) miRandom(h);
   h.picks = featSlotsFor(h);
   if (G.level >= 3 && SUBS[h.id]) {
     const ss = SUBS[h.id].filter(s => s.id !== "gunslinger");
@@ -50287,6 +50285,19 @@ effect("guardianFighting", "Altar guardians: the minotaur's recklessness, the sh
     if (t && t.guardian === "amethyst" && t.aspect === "blurred") c.dis.push("a blur");
   }
 });
+// the wounded shadow demon drinks a little life from every hit
+effect("shadowFeast", "The wounded shadow demon heals from its hits", {
+  afterHit: async c => {
+    const a = c.a;
+    if (!a || a.guardian !== "onyx" || !a.shadowFeast || a.hp <= 0 || !c.t || c.t.side !== "h") return;
+    const n = Math.min(a.maxHp - a.hp, 2 + Math.floor(((a.gb && a.gb.L) || 1) / 2) * 2);
+    if (n > 0) {
+      a.hp += n;
+      float(a, `+${n}`, "#a080d0");
+      log(`The ${esc(a.name)} feeds on the dark (+${n} HP).`, "hurt");
+    }
+  }
+});
 // the mind flayer's tentacles grip what they hit
 effect("mindGrip", "The mind flayer's tentacles", {
   afterHit: async c => {
@@ -50593,47 +50604,47 @@ const GUARD_TURN = {
     return true;
   },
   async onyx(m, b) {
+    // The shadow demon: snuffing the light is a quick gesture now (it still gets to fight that turn), then it steps
+    // through the shadows to someone standing in the dark and tears into them, twice once the party is level 4+.
     gRecharge(m, "snuffReady", m.aspect === "lightless" ? 3 : 5);
     const lit = G.light && G.fuel > 0;
     if (m.snuffReady && (lit || G.torches.some(t => !t.out && cheb(t, m) <= 8))) {
       m.snuffReady = false;
-      await gSay(m, `The ${m.name} spreads its arms, and the darkness drinks the light! The lantern goes out.`, 1300);
+      await gSay(m, `The ${m.name} spreads its arms, and the darkness drinks the light! The lantern goes out.`, 1100);
       G.light = false;
       for (const t of G.torches) if (!t.out && cheb(t, m) <= 8) t.out = true;
       G.dropLights = (G.dropLights || []).filter(l => cheb(l, m) > 8);
       computeLight();
       fov();
       hud();
-      return true;
     }
-    // it hates the light: from a lit square it slips toward the dark before it strikes
-    if (litAt(m.x, m.y)) {
-      const t = gFoes(m).sort((a, c) => cheb(a, m) - cheb(c, m))[0];
-      if (t) {
-        const dist = dijkstra(m, m.speed);
-        let best = null,
-          bs = 1e9;
-        for (const [k, v] of dist) {
-          const x = k % G.W,
-            y = (k / G.W) | 0;
-          if ((unitAt(x, y) && unitAt(x, y) !== m) || v.c > m.speed) continue;
-          if (Math.max(Math.abs(t.x - x), Math.abs(t.y - y)) !== 1) continue;
-          const s = (litAt(x, y) ? 10 : 0) + v.c;
-          if (s < bs) {
-            bs = s;
-            best = k;
-          }
-        }
-        if (best !== null) {
-          await walk(m, pathTo(dist, best), {});
-          if (cheb(m, t) <= 1) {
-            await attack(m, t, weaponOf(m), {});
-            return true;
-          }
-        }
-      }
+    const foes = gFoes(m).filter(h => !h.dead && !h.down && h.hp > 0);
+    if (!foes.length) return true;
+    // its prey: someone in the dark (and on their own) if it can, the weakest first
+    const lonely = h => !foes.some(o => o !== h && cheb(o, h) <= 1);
+    const score = h => (litAt(h.x, h.y) ? 40 : 0) + (lonely(h) ? 0 : 8) + (h.hp / Math.max(1, h.maxHp)) * 10 + cheb(h, m) * 0.5;
+    const t = foes.slice().sort((a, c) => score(a) - score(c))[0];
+    // shadow step: from one patch of darkness to another beside its prey (it prefers to arrive in the dark)
+    if (cheb(m, t) > 1) {
+      const p = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]
+        .map(([dx, dy]) => ({ x: t.x + dx, y: t.y + dy }))
+        .filter(q => !isWall(q.x, q.y) && !unitAt(q.x, q.y) && !blocksObj(q.x, q.y))
+        .sort((a, c) => (litAt(a.x, a.y) ? 1 : 0) - (litAt(c.x, c.y) ? 1 : 0))[0];
+      if (p && cheb(m, p) <= 12) {
+        m.x = p.x;
+        m.y = p.y;
+        m.dx = m.x * TS;
+        m.dy = m.y * TS;
+        fov();
+        float(m, "SHADOW STEP", "#a090c0");
+        await say(`The ${m.name} sinks into the dark and rises again beside the ${t.nick || t.name}!`, 850);
+      } else await gStepToward(m, t, m.speed);
     }
-    return false;
+    if (cheb(m, t) <= 1) {
+      const n = (b.L || 1) >= 4 ? 2 : 1;
+      for (let i = 0; i < n && t.hp > 0 && !t.down && !t.dead && m.hp > 0; i++) await attack(m, t, weaponOf(m), {});
+    }
+    return true;
   }
 };
 // halfway down, each one has its moment
@@ -50721,7 +50732,8 @@ const GUARD_PHASE = {
   async onyx(m, b) {
     m.snuffReady = true;
     m.st.invisible = true;
-    await gSay(m, `The ${m.name} melts into the shadows, invisible until it strikes again.`, 1100);
+    m.shadowFeast = true;
+    await gSay(m, `The ${m.name} melts into the shadows, invisible, and its wounds start to feed on the dark.`, 1200);
   }
 };
 // legendary actions: a big party gives the guardian moves between heroes' turns
@@ -57070,6 +57082,261 @@ async function lashOut(m, h, how) {
   await say(`The ${m.name} lashes out ${how}: ${tot} vs AC ${ac}, a hit! (${n})`, 1100, true);
   $("tBox").hidden = true;
   await dealDamage(h, n, m.tr.type || "bludgeoning", { src: m, melee: true });
+}
+
+// ================= feat choices: no wasted feats, Magic Initiate, and a look at the party while choosing =================
+
+// ---------- feats that would do nothing for this hero aren't offered ----------
+// Heavily Armoured for someone already trained in heavy armour, Shield Training for someone already trained with every
+// shield. (Shield Master is still offered: it makes Raise Shield free and has its own extra.)
+function featUseful(h, k) {
+  if (!h || !FEAT_OPTS[k]) return false;
+  if (k === "asi") return true;
+  if (h.feats && h.feats.includes(k)) return false;
+  if (k === "heavyarmour") return !armourProfs(h).includes("heavy");
+  if (k === "shieldtrain") return !(shieldProf(h, "shield") && shieldProf(h, "shield_wood"));
+  if (k === "shieldmaster") return SHIELD_USERS.includes(h.id) || !!shieldOf(h);
+  return true;
+}
+
+// ---------- Magic Initiate ----------
+// Pick a spell list (cleric, druid or wizard), then one level 1 spell from it. You can cast it once per long rest without
+// a spell slot, using that list's ability (Wisdom for cleric and druid spells, Intelligence for wizard spells).
+FEAT_OPTS.magicinit = {
+  name: "Magic Initiate",
+  desc: "Learn one level 1 spell from the cleric, druid or wizard spells. Cast it free once per long rest."
+};
+const MI_LISTS = {
+  cleric: { name: "Cleric spells", abil: "wis" },
+  druid: { name: "Druid spells", abil: "wis" },
+  wizard: { name: "Wizard spells", abil: "int" }
+};
+const ABIL_NAME = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" };
+
+// the level 1 spells on a list this hero doesn't already have (and that can be cast from a button)
+function miSpells(h, list) {
+  const own = typeof spellsOf === "function" ? spellsOf(h) : [];
+  return ((CINFO[list] && CINFO[list].spells) || []).filter(
+    s => SPELLS[s] && SPELLS[s].lvl === 1 && SPELL_RUN[s] && s !== "shield" && !own.includes(s)
+  );
+}
+// "Uses Wisdom (yours: +2 · spell DC 12 · +4 to hit)"
+function miAbilNote(h, a) {
+  const m = abm(h, a);
+  return `Uses ${ABIL_NAME[a]} (yours: ${sgn(m)} · spell DC ${8 + prof() + m} · ${sgn(prof() + m)} to hit)`;
+}
+async function chooseMagicInitiate(h) {
+  let backs = 0; // (BACK is offered once, so nothing can go round in circles)
+  for (;;) {
+    const lists = Object.keys(MI_LISTS);
+    const c = await choose(
+      `Magic Initiate: which kind of magic does ${h.nick || "the " + h.name} learn? Each uses a different ability, so pick one they're good at.`,
+      lists.map(k => {
+        const sp = miSpells(h, k);
+        return {
+          t: MI_LISTS[k].name.toUpperCase(),
+          sub: `${miAbilNote(h, MI_LISTS[k].abil)} · ${sp.length ? sp.map(s => SPELLS[s].name).join(", ") : "nothing new for them"}`,
+          dis: !sp.length
+        };
+      })
+    );
+    $("tBox").hidden = true;
+    const list = lists[c >= 0 && c < lists.length ? c : 0];
+    const pool = miSpells(h, list);
+    if (!pool.length) continue;
+    const a = MI_LISTS[list].abil;
+    const c2 = await choose(
+      `${MI_LISTS[list].name}: choose ${h.nick ? h.nick + "'s" : "the " + h.name + "'s"} level 1 spell. ${miAbilNote(h, a)}.`,
+      pool
+        .map(s => ({
+          t: SPELLS[s].name.toUpperCase(),
+          sub: `${SPELLS[s].cost === "bonus" ? "Bonus action" : "Action"} · once per long rest · ${SPELLS[s].desc}`
+        }))
+        .concat(backs < 1 ? [{ t: "BACK", sub: "Choose a different kind of magic" }] : [])
+    );
+    $("tBox").hidden = true;
+    if (c2 === pool.length && backs < 1) {
+      backs++;
+      continue;
+    }
+    const k2 = c2 >= 0 && c2 < pool.length ? c2 : 0;
+    h.mi = { list, spell: pool[k2], abil: a };
+    h.miUsed = false;
+    log(
+      `${esc(h.nick || h.name)} learns ${esc(SPELLS[h.mi.spell].name)} (Magic Initiate, ${ABIL_NAME[a]}).`,
+      "magic"
+    );
+    return;
+  }
+}
+// heroes for hire who come with the feat: the best list for them, and a random spell from it
+function miRandom(h) {
+  const lists = Object.keys(MI_LISTS).filter(k => miSpells(h, k).length);
+  if (!lists.length) return;
+  lists.sort((x, y) => abm(h, MI_LISTS[y].abil) - abm(h, MI_LISTS[x].abil));
+  const list = lists[0];
+  h.mi = { list, spell: pick(miSpells(h, list)), abil: MI_LISTS[list].abil };
+  h.miUsed = false;
+}
+// taking the feat asks for the spell straight away
+{
+  const run = async () => {
+    for (const h of (G && G.party) || []) if (!h.dead && hasFeat(h, "magicinit") && !h.mi) await chooseMagicInitiate(h);
+    $("tBox").hidden = true;
+  };
+  const bf = chooseFeats;
+  chooseFeats = async function (...a) {
+    const r = await bf(...a);
+    await run();
+    return r;
+  };
+  const bh = humanFeats;
+  humanFeats = async function (...a) {
+    const r = await bh(...a);
+    await run();
+    return r;
+  };
+}
+// a long rest brings it back
+{
+  const base = applyLongRest;
+  applyLongRest = async function (...a) {
+    const r = await base(...a);
+    if (G) for (const h of G.party) if (h.mi) h.miUsed = false;
+    return r;
+  };
+}
+// in a fight: its own button, cast without a slot, using the list's ability
+if (typeof SKIP_KEYS !== "undefined") SKIP_KEYS.infoBase = 1; // (a save mid-cast keeps the hero's own class info)
+function miRestore(u) {
+  if (u && u.infoBase) {
+    u.info = u.infoBase;
+    delete u.infoBase;
+  }
+  if (u) u.miNow = false;
+}
+function miCast(u) {
+  const s = u.mi.spell;
+  miRestore(u);
+  // for this cast only: the spell's ability is the Magic Initiate one
+  u.infoBase = u.info;
+  u.info = Object.assign(Object.create(u.info), { castAbil: u.mi.abil });
+  u.miNow = true;
+  u.miStarting = true;
+  const saved = u.slots;
+  u.slots = []; // (no "which slot?" question: it doesn't use one)
+  try {
+    return SPELL_RUN[s](u);
+  } finally {
+    u.slots = saved;
+    u.miStarting = false;
+  }
+}
+{
+  const base = useSlot;
+  useSlot = function (h, lvl) {
+    if (h && h.miNow && h.mi) {
+      h.miNow = false;
+      h.miUsed = true;
+      h.upcast = null;
+      return (SPELLS[h.mi.spell] && SPELLS[h.mi.spell].lvl) || 1;
+    }
+    return base(h, lvl);
+  };
+}
+// casting any other spell, cancelling, a new turn or the end of the fight puts the hero's own ability back
+for (const k of Object.keys(SPELL_RUN)) {
+  const orig = SPELL_RUN[k];
+  SPELL_RUN[k] = function (u, ...rest) {
+    if (u && !u.miStarting) miRestore(u);
+    return orig(u, ...rest);
+  };
+}
+{
+  const base = cancelTarget;
+  cancelTarget = function () {
+    if (C && C.cur) miRestore(C.cur);
+    return base();
+  };
+}
+{
+  const base = heroTurn;
+  heroTurn = function (u) {
+    miRestore(u);
+    return base(u);
+  };
+}
+{
+  const base = victory;
+  victory = async function (...a) {
+    if (G) for (const h of G.party) miRestore(h);
+    return base(...a);
+  };
+}
+{
+  const base = featButtons;
+  featButtons = function (u) {
+    const B = base(u);
+    if (u && u.side === "h" && u.mi && SPELLS[u.mi.spell] && SPELL_RUN[u.mi.spell] && !u.wild) {
+      const sp = SPELLS[u.mi.spell];
+      const costOK = sp.cost === "bonus" ? C.bonus : hasAction() && C.attacksLeft === 0;
+      B.push({
+        t: sp.name.toUpperCase(),
+        sub: `${sp.cost === "bonus" ? "bonus action" : "action"} · Magic Initiate · ${
+          u.miUsed ? "used: back after a long rest" : "once per long rest"
+        } · ${u.mi.abil.toUpperCase()}${sp.conc ? " · concentration" : ""}`,
+        dis: !costOK || !!u.miUsed || !!(u.st && u.st.raging),
+        f: () => miCast(u)
+      });
+    }
+    return B;
+  };
+}
+
+// ---------- level-ups and feats: a button to look at the party before choosing ----------
+let levelPeekN = 0;
+for (const name of ["chooseFeats", "humanFeats", "chooseSubclasses", "learnKnown", "chooseFavored"]) {
+  // (each of these is a level-up or a starting choice: the party can be checked while it's on screen)
+  const wrap = base =>
+    async function (...a) {
+      levelPeekN++;
+      try {
+        return await base(...a);
+      } finally {
+        levelPeekN--;
+        const b = $("chPeek");
+        if (b && !levelPeekN) b.remove();
+      }
+    };
+  if (name === "chooseFeats") chooseFeats = wrap(chooseFeats);
+  else if (name === "humanFeats") humanFeats = wrap(humanFeats);
+  else if (name === "chooseSubclasses") chooseSubclasses = wrap(chooseSubclasses);
+  else if (name === "learnKnown") learnKnown = wrap(learnKnown);
+  else if (name === "chooseFavored") chooseFavored = wrap(chooseFavored);
+}
+{
+  const base = choose;
+  choose = function (q, opts) {
+    const p = base(q, opts);
+    const old = $("chPeek");
+    if (old) old.remove();
+    if (levelPeekN > 0 && G && !G.demo) {
+      // the hero the question is about (their card opens first)
+      let i = G.party.findIndex(h => h.nick && String(q).includes(h.nick));
+      if (i < 0) i = G.party.findIndex(h => String(q).includes(`The ${h.name}`) || String(q).includes(`the ${h.name}`));
+      const b = document.createElement("button");
+      b.type = "button";
+      b.id = "chPeek";
+      b.className = "cb wide back";
+      b.innerHTML = `<b>CHECK THE PARTY</b><small>See everyone's stats, gear and feats first. Close it to come back here.</small>`;
+      b.addEventListener("click", () => openMenu("party", 0, i >= 0 ? i : null));
+      $("chPanel").insertBefore(b, $("chBtns"));
+      p.then(() => {
+        if ($("chPeek") === b) b.remove();
+      });
+    }
+    return p;
+  };
 }
 
 // ================= PC layout: a detailed card for each hero, on the right =================
