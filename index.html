@@ -2772,7 +2772,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 11 Dec 2026, 09:24 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 11 Dec 2026, 10:29 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -14761,7 +14761,7 @@ async function longRestBasics(camp) {
     if (camp.sanct) h.hdLeft = Math.min(h.hdMax, h.hdLeft + 1);
   }
   for (const h of G.party)
-    if (h.sub === "beastmaster" && !h.dead && !G.party.some(b => b.id === "beast" && !b.dead)) summonBeast(h);
+    if (h.sub === "beastmaster" && !h.dead && !(typeof wolfOf === "function" ? wolfOf(h) : G.party.some(b => b.id === "beast" && !b.dead))) summonBeast(h);
   G.party = G.party.filter(h => !(h.id === "beast" && h.dead));
   // (going to bed hungry is handled in dungeon2.js: no healing, and it starts to hurt)
   G.coldUsed = camp.type === "cold";
@@ -57181,10 +57181,28 @@ async function chooseMagicInitiate(h) {
       backs++;
       continue;
     }
-    const e = { list, spell: pool[c2 >= 0 && c2 < pool.length ? c2 : 0], abil: a, used: false };
+    const e = { list, spell: pool[c2 >= 0 && c2 < pool.length ? c2 : 0], abil: a, used: false, cantrips: [] };
+    // and two cantrips from the same list (at will, as often as you like)
+    const cp = miCantripsFor(h, list);
+    if (cp.length <= 2) e.cantrips = cp.slice();
+    else
+      for (let n = 0; n < 2; n++) {
+        const left = cp.filter(k => !e.cantrips.includes(k));
+        const c3 = await choose(
+          `${MI_LISTS[list].name}: choose a cantrip for ${h.nick || "the " + h.name} (${n + 1} of 2). Cantrips can be used as often as you like. ${miAbilNote(h, a)}.`,
+          left.map(k => ({ t: MI_CANTRIPS[k].name.toUpperCase(), sub: miCantripSub(k) }))
+        );
+        $("tBox").hidden = true;
+        e.cantrips.push(left[c3 >= 0 && c3 < left.length ? c3 : 0]);
+      }
     miList(h);
     h.mis = (h.mis || []).concat([e]);
-    log(`${esc(h.nick || h.name)} learns ${esc(SPELLS[e.spell].name)} (Magic Initiate, ${ABIL_NAME[a]}).`, "magic");
+    log(
+      `${esc(h.nick || h.name)} learns ${esc(SPELLS[e.spell].name)}${
+        e.cantrips.length ? ` and the cantrips ${e.cantrips.map(k => esc(MI_CANTRIPS[k].name)).join(" and ")}` : ""
+      } (Magic Initiate, ${ABIL_NAME[a]}).`,
+      "magic"
+    );
     return;
   }
 }
@@ -57194,7 +57212,10 @@ function miRandom(h) {
   if (!lists.length) return;
   lists.sort((x, y) => abm(h, MI_LISTS[y].abil) - abm(h, MI_LISTS[x].abil));
   const list = lists[0];
-  h.mis = miList(h).concat([{ list, spell: pick(miSpells(h, list)), abil: MI_LISTS[list].abil, used: false }]);
+  const cp = miCantripsFor(h, list);
+  const cantrips = [];
+  while (cantrips.length < 2 && cp.length) cantrips.push(cp.splice(ri(0, cp.length - 1), 1)[0]);
+  h.mis = miList(h).concat([{ list, spell: pick(miSpells(h, list)), abil: MI_LISTS[list].abil, used: false, cantrips }]);
 }
 // taking the feat asks for the spell straight away (once for each time it was taken)
 {
@@ -57364,7 +57385,7 @@ for (const name of ["chooseFeats", "humanFeats", "chooseSubclasses", "learnKnown
 
 // ---------- the character card lists the hero's feats (so they can be checked before choosing another) ----------
 function featsHTML(h) {
-  if (!h || h.side !== "h") return "";
+  if (!h || h.side !== "h" || h.id === "beast") return ""; // (wolves don't take feats)
   const rows = [];
   let mi = 0;
   for (const f of h.feats || []) {
@@ -57376,7 +57397,9 @@ function featsHTML(h) {
         e && SPELLS[e.spell]
           ? `<div class="good"><b>Magic Initiate</b>: ${esc(SPELLS[e.spell].name)} (${esc(MI_LISTS[e.list].name.toLowerCase())}, ${
               ABIL_NAME[e.abil]
-            }) · ${e.used ? "used, back after a long rest" : "ready"}</div>`
+            }) · ${e.used ? "used, back after a long rest" : "ready"}${
+              (e.cantrips || []).length ? ` · cantrips: ${e.cantrips.map(k => esc(MI_CANTRIPS[k].name)).join(", ")}` : ""
+            }</div>`
           : `<div class="good"><b>Magic Initiate</b>: spell not chosen yet</div>`
       );
     } else rows.push(`<div class="good"><b>${esc(F.name)}</b>: ${esc(F.desc)}</div>`);
@@ -57387,6 +57410,905 @@ function featsHTML(h) {
   const base = effectsListHTML;
   effectsListHTML = function (h) {
     return base(h) + featsHTML(h);
+  };
+}
+
+
+// ---------- Magic Initiate cantrips ----------
+// Two per Magic Initiate, from the same list, using that list's ability. Attack cantrips get their own fight buttons;
+// the exploring ones join the hero's ABILITIES. Damage grows at party level 5 (and 11), like D&D cantrips.
+const MI_CANTRIPS = {
+  // cleric
+  sacredflame: { list: "cleric", name: "Sacred Flame", kind: "save", save: "dex", die: "d8", type: "radiant", range: 12, desc: "DEX save or radiant damage · range 12" },
+  tollthedead: { list: "cleric", name: "Toll the Dead", kind: "save", save: "wis", die: "d8", hurtDie: "d12", type: "necrotic", range: 12, desc: "WIS save or necrotic damage (more if it's already hurt) · range 12" },
+  guidance: { list: "cleric druid", name: "Guidance", kind: "explore", desc: "Out of fights: an ally gets +1d4 on their next ability check" },
+  thaumaturgy: { list: "cleric", name: "Thaumaturgy", kind: "explore", desc: "Light or snuff a torch you can see" },
+  // druid
+  produceflame: { list: "druid", name: "Produce Flame", kind: "attack", die: "d8", type: "fire", range: 12, desc: "Ranged spell attack, fire · range 12 · can also light torches, oil and wood" },
+  thornwhip: { list: "druid", name: "Thorn Whip", kind: "attack", melee: true, die: "d6", type: "piercing", range: 6, pull: 2, desc: "Spell attack, piercing, reach 6 · pulls the target 2 squares towards you" },
+  shillelagh: { list: "druid", name: "Shillelagh", kind: "bonus", desc: "Bonus action: your club or quarterstaff hits with this ability and a d8, and counts as magic, until the fight ends" },
+  // wizard
+  firebolt: { list: "wizard", name: "Fire Bolt", kind: "attack", die: "d10", type: "fire", range: 24, desc: "Ranged spell attack, fire · range 24" },
+  rayoffrost: { list: "wizard", name: "Ray of Frost", kind: "attack", die: "d8", type: "cold", range: 12, slow: true, desc: "Ranged spell attack, cold · range 12 · a hit slows the target" },
+  minorillusion: { list: "wizard", name: "Minor Illusion", kind: "explore", desc: "Throw a noise somewhere else to lure monsters away" }
+};
+// cantrips the hero already has from their class (or race) aren't offered again
+function ownCantrip(h, k) {
+  if (k === "sacredflame") return h.id === "cleric";
+  if (k === "guidance") return h.id === "cleric";
+  if (k === "thaumaturgy") return h.race === "tiefling";
+  if (k === "produceflame") return h.id === "druid";
+  if (k === "firebolt" || k === "minorillusion") return h.id === "wizard";
+  return false;
+}
+const miAllCantrips = h => miList(h).flatMap(e => (e.cantrips || []).map(k => ({ k, e })));
+function miCantripsFor(h, list) {
+  const have = miAllCantrips(h).map(o => o.k);
+  return Object.keys(MI_CANTRIPS).filter(k => MI_CANTRIPS[k].list.split(" ").includes(list) && !ownCantrip(h, k) && !have.includes(k));
+}
+const cantripN = () => (G.level >= 11 ? 3 : G.level >= 5 ? 2 : 1);
+function miCantripSub(k) {
+  const c = MI_CANTRIPS[k];
+  return c.die ? c.desc.replace(/^([^·]*?)(,| or)/, `$1 (${cantripN()}${c.die})$2`) : c.desc;
+}
+// in a fight: attack and save cantrips (an action), and Shillelagh (a bonus action)
+async function miCantripCast(u, k, e) {
+  const c = MI_CANTRIPS[k];
+  if (c.kind === "bonus") {
+    busy = true;
+    C.bonus = false;
+    u.shillelagh = { abil: e.abil };
+    float(u, "SHILLELAGH", "#9adf6a");
+    await say(`The ${u.nick || u.name}'s weapon sprouts leaves and hums with nature's power.`, 850);
+    afterAction();
+    return;
+  }
+  targetMode({
+    kind: "enemy",
+    range: c.range,
+    label: `${c.name}: tap an enemy within ${c.range} squares.`,
+    onPick: async (x, y, t) => {
+      if (!t || t.side !== "m") return;
+      C.actions--;
+      delete u.st.hidden;
+      const n = cantripN();
+      if (c.kind === "attack") {
+        const r = await attack(
+          u,
+          t,
+          { name: c.name, abil: e.abil, spell: true, magic: true, dice: `${n}${c.die}`, type: c.type, range: c.range, melee: !!c.melee },
+          {}
+        );
+        if (r && r.hit && t.hp > 0) {
+          if (c.slow) {
+            t.st.slowed = 2;
+            float(t, "SLOWED", "#a8e0ff");
+          }
+          if (c.pull && !(t.tr && t.tr.huge)) {
+            let moved = 0;
+            for (let i = 0; i < c.pull && cheb(t, u) > 1; i++) {
+              const nx = t.x + Math.sign(u.x - t.x),
+                ny = t.y + Math.sign(u.y - t.y);
+              if (!inB(nx, ny) || isWall(nx, ny) || unitAt(nx, ny) || blocksObj(nx, ny)) break;
+              t.x = nx;
+              t.y = ny;
+              moved++;
+            }
+            if (moved) {
+              float(t, "PULLED", "#9adf6a");
+              log(`The thorny vine drags the ${esc(t.name)} ${moved} square${moved > 1 ? "s" : ""} closer.`, "magic");
+            }
+          }
+        }
+      } else {
+        const dc = 8 + prof() + abm(u, e.abil);
+        const s = saveRoll(t, c.save, dc);
+        const die = c.hurtDie && t.hp < t.maxHp ? c.hurtDie : c.die;
+        const dmg = s.ok ? 0 : roll(`${n}${die}`).total;
+        await say(
+          `${c.name}! The ${t.name} ${s.ok ? "resists" : "takes " + dmg + " " + c.type + " damage"}. (${c.save.toUpperCase()} save, DC ${dc}: ${s.txt})`,
+          950
+        );
+        if (dmg) await dealDamage(t, dmg, c.type, { src: u, spellLvl: 0 });
+      }
+    }
+  });
+}
+{
+  const base = featButtons;
+  featButtons = function (u) {
+    const B = base(u);
+    if (!u || u.side !== "h" || u.wild || !C) return B;
+    for (const { k, e } of miAllCantrips(u)) {
+      const c = MI_CANTRIPS[k];
+      if (c.kind === "explore") continue;
+      const bonus = c.kind === "bonus";
+      const staff = bonus && ["main", "alt"].some(s => /club|quarterstaff/i.test((weaponOf(u, s) || {}).name || ""));
+      const costOK = bonus ? C.bonus : hasAction() && C.attacksLeft === 0;
+      B.push({
+        t: c.name.toUpperCase(),
+        sub: bonus
+          ? u.shillelagh
+            ? "Already glowing this fight"
+            : staff
+              ? `Cantrip · bonus action · club or staff uses ${e.abil.toUpperCase()} and a d8`
+              : "Needs a club or quarterstaff in hand"
+          : `Cantrip · action · ${cantripN()}${c.die} ${c.type} · ${c.melee ? "reach" : "range"} ${c.range} · ${e.abil.toUpperCase()}${c.kind === "save" ? " · " + c.save.toUpperCase() + " save" : ""}`,
+        dis: !costOK || !!(u.st && u.st.raging) || (bonus && (!staff || !!u.shillelagh)),
+        f: () => miCantripCast(u, k, e)
+      });
+    }
+    if (miAllCantrips(u).some(o => o.k === "thaumaturgy") && u.race !== "tiefling" && typeof thaumTargets === "function" && thaumTargets(u).length)
+      B.push({ t: "THAUMATURGY", sub: "Cantrip · light or snuff a torch you can see", f: () => thaumaturgy(u, true) });
+    return B;
+  };
+}
+// Shillelagh: a club or quarterstaff uses the Magic Initiate ability and a d8 (d10 at level 5, d12 at 11), and counts as magic
+{
+  const base = weaponOf;
+  weaponOf = function (u, which) {
+    const w = base(u, which);
+    if (u && u.shillelagh && C && w && w.melee && !w.spell && /club|quarterstaff/i.test(w.name || "") && !/greatclub/i.test(w.name || ""))
+      return Object.assign({}, w, {
+        abil: u.shillelagh.abil,
+        finesse: false,
+        dice: `1${["d8", "d10", "d12"][cantripN() - 1]}`,
+        magic: true,
+        name: /Shillelagh/.test(w.name) ? w.name : w.name + " (Shillelagh)"
+      });
+    return w;
+  };
+}
+{
+  const base = victory;
+  victory = async function (...a) {
+    if (G) for (const h of G.party) delete h.shillelagh;
+    return base(...a);
+  };
+}
+// exploring: Guidance, Thaumaturgy, Minor Illusion and Produce Flame join ABILITIES
+{
+  const base = classActions;
+  classActions = function (h) {
+    const A = base(h);
+    if (!G || !h || h.wild || h.dead || h.down || mode !== "explore") return A;
+    const have = miAllCantrips(h).map(o => o.k);
+    if (have.includes("guidance"))
+      for (const t of G.party.filter(x => !x.dead && !x.down && x.id !== "beast"))
+        A.push({
+          t: `GUIDANCE: ${t.name.toUpperCase()}`,
+          sub: t.guided ? "Already guided" : "Cantrip: +1d4 to their next ability check",
+          dis: !!t.guided || G.party.some(x => x.guided),
+          f: () => {
+            t.guided = true;
+            toast(`The ${h.nick || h.name} touches the ${t.name}'s brow: +1d4 on their next check.`);
+            renderMenu();
+            hud();
+          }
+        });
+    if (have.includes("thaumaturgy"))
+      A.push({ t: "THAUMATURGY", sub: "Cantrip: light or snuff a torch you can see", f: () => thaumaturgy(h, false) });
+    if (have.includes("minorillusion"))
+      A.push({ t: "MINOR ILLUSION", sub: "Cantrip: a noise somewhere else lures monsters away", f: () => minorIllusion(h) });
+    if (have.includes("produceflame"))
+      A.push({ t: "PRODUCE FLAME", sub: "Cantrip: light a torch, oil or wood you can see", f: () => produceFlame(h, false) });
+    return A;
+  };
+}
+
+// ================= the beast master's wolf: a name, a bond that grows, armour, Sic 'em, packs, scouting =================
+// Also: each hero's main abilities on their card, and the barbarian's Wolf Totem shown on the battlefield.
+
+// ---------- every beast master has their own wolf, with a name ----------
+const WOLF_NAMES = [
+  "Fang", "Shadow", "Ash", "Grey", "Bramble", "Fern", "Rook", "Sable", "Thistle", "Moss", "Ember", "Flint", "Juniper",
+  "Kestrel", "Mist", "Nettle", "Pike", "Quill", "Rune", "Sorrel", "Umber", "Wren", "Yarrow", "Briar", "Cinder", "Dusk",
+  "Hollow", "Tansy", "Bracken", "Sleet"
+];
+function heroUid(h) {
+  if (!h.uid) h.uid = "h" + Math.random().toString(36).slice(2, 9);
+  return h.uid;
+}
+const isWolf = u => !!(u && u.side === "h" && u.id === "beast");
+// the living wolf that belongs to this beast master (older saves: an unclaimed wolf goes to the first one without)
+function wolfOf(h) {
+  if (!G || !h) return null;
+  const uid = heroUid(h);
+  let w = G.party.find(b => isWolf(b) && !b.dead && b.ownerUid === uid);
+  if (!w) {
+    w = G.party.find(b => isWolf(b) && !b.dead && !b.ownerUid);
+    if (w) w.ownerUid = uid;
+  }
+  if (w) wolfSetup(w, h);
+  return w || null;
+}
+function ownerOf(w) {
+  if (!G || !w) return null;
+  return G.party.find(h => !isWolf(h) && h.uid && h.uid === w.ownerUid) || G.party.find(h => h.sub === "beastmaster" && !isWolf(h)) || null;
+}
+function wolfName() {
+  const used = new Set(G.party.filter(isWolf).map(b => b.nick).concat(G.wolfGraves || []));
+  const free = WOLF_NAMES.filter(n => !used.has(n));
+  return pick(free.length ? free : WOLF_NAMES);
+}
+// a wolf from an older save gets its name and bond started
+function wolfSetup(w, owner) {
+  if (!w.nick) w.nick = wolfName();
+  if (w.joinLevel === undefined) w.joinLevel = G.level;
+  if (owner && !w.ownerUid) w.ownerUid = heroUid(owner);
+}
+summonBeast = function (owner) {
+  if (!owner || !G || wolfOf(owner)) return;
+  const b = mkHero(BEAST_DEF, "beast");
+  b.owner = owner.id;
+  b.ownerUid = heroUid(owner);
+  b.nick = wolfName();
+  b.joinLevel = G.level; // (its bond grows with every 2 levels it lives through)
+  const p = nearFree(owner.x, owner.y) || { x: owner.x, y: owner.y };
+  b.x = p.x;
+  b.y = p.y;
+  b.dx = b.x * TS;
+  b.dy = b.y * TS;
+  G.party.push(b);
+  log(`A wolf pads out of the dark and joins the ${esc(owner.nick || owner.name)}. Its name is ${esc(b.nick)}.`, "lv");
+  fov();
+  hud();
+};
+// a wolf's death is remembered (and its name isn't given to the next one)
+{
+  const base = heroDies;
+  heroDies = async function (h, ...a) {
+    const r = await base(h, ...a);
+    if (isWolf(h) && G) {
+      G.wolfGraves = (G.wolfGraves || []).concat([h.nick || "the wolf"]);
+      const o = ownerOf(h);
+      log(
+        `${esc(h.nick || "The wolf")} is gone.${o ? ` The ${esc(o.nick || o.name)} will find a new companion after a long rest, but it won't be the same.` : ""}`,
+        "hurt"
+      );
+    }
+    return r;
+  };
+}
+// ---------- the bond: a wolf that stays alive grows a little stronger every 2 levels ----------
+// step 1: +1 to hit · step 2: +1 AC · step 3: +1 damage · step 4: +1 to hit again
+const BOND_STEPS = ["+1 to hit", "+1 AC", "+1 damage", "+1 to hit"];
+const wolfBond = w => (isWolf(w) && w.joinLevel !== undefined ? Math.max(0, Math.min(4, Math.floor((G.level - w.joinLevel) / 2))) : 0);
+const bondHit = w => (wolfBond(w) >= 1 ? 1 : 0) + (wolfBond(w) >= 4 ? 1 : 0);
+const bondAC = w => (wolfBond(w) >= 2 ? 1 : 0);
+const bondDmg = w => (wolfBond(w) >= 3 ? 1 : 0);
+// the wolf's armour belongs to its beast master's kit: a new wolf wears it too
+const bardingOf = w => {
+  const o = isWolf(w) ? ownerOf(w) : null;
+  return (o && o.wolfBarding) || 0;
+};
+effect("wolfBond", "A beast master's wolf: its bond's to-hit bonus, and pack tactics with another wolf", {
+  attackMods: c => {
+    if (!isWolf(c.a)) return;
+    const b = bondHit(c.a);
+    if (b) c.bonus += b;
+    if (c.t && G.party.some(o => o !== c.a && isWolf(o) && !o.dead && !o.down && cheb(o, c.t) <= 1)) c.adv.push("pack tactics");
+  }
+});
+{
+  const base = acOf;
+  acOf = function (u) {
+    return base(u) + (isWolf(u) ? bondAC(u) + bardingOf(u) : 0);
+  };
+}
+{
+  const base = dmgBonus;
+  dmgBonus = function (u, w) {
+    return base(u, w) + (isWolf(u) ? bondDmg(u) : 0);
+  };
+}
+// on a level-up, say when the bond grows
+{
+  const base = applyLevel;
+  applyLevel = function (h, init) {
+    const r = base(h, init);
+    if (isWolf(h) && G && !init) {
+      wolfSetup(h);
+      const b = wolfBond(h);
+      if (b > (h.bondShown || 0)) {
+        h.bondShown = b;
+        log(`${esc(h.nick)} has fought beside you for a long time now. Your bond grows: ${BOND_STEPS[b - 1]}.`, "lv");
+        if (typeof toast === "function" && mode === "explore") toast(`${h.nick}'s bond with the party grows: ${BOND_STEPS[b - 1]}.`);
+      }
+    }
+    return r;
+  };
+}
+// ---------- each beast master gets a wolf after a long rest (if theirs died, or they never had one) ----------
+{
+  const base = applyLongRest;
+  applyLongRest = async function (...a) {
+    const r = await base(...a);
+    if (G) {
+      const lines = Array.isArray(r) ? r : null;
+      for (const h of G.party.slice())
+        if (h.sub === "beastmaster" && !h.dead && !isWolf(h) && !wolfOf(h)) {
+          summonBeast(h);
+          const w = wolfOf(h);
+          if (lines && w) lines.push(`A new wolf, ${w.nick}, finds the ${h.nick || h.name} at the camp.`);
+        }
+      // wolf armour being made over two long rests
+      for (const h of G.party)
+        if (h.bardingWork && !h.dead) {
+          h.bardingWork.rests++;
+          if (h.bardingWork.rests >= 2) {
+            h.wolfBarding = Math.max(h.wolfBarding || 0, h.bardingWork.ac);
+            const w = wolfOf(h);
+            if (lines)
+              lines.push(
+                `The ${h.nick || h.name} finishes the wolf armour${w ? ` and buckles it onto ${w.nick}` : ""} (+${h.bardingWork.ac} AC).`
+              );
+            delete h.bardingWork;
+          } else if (lines) lines.push(`The ${h.nick || h.name} works on the wolf armour (one more long rest).`);
+        }
+    }
+    return r;
+  };
+}
+
+// ---------- wolf armour: cut down from leather or studded leather ----------
+// 1 suit over two long rests, or 2 suits at once. Leather +1 AC, studded leather +2.
+const BARDING = { leather: { ac: 1, name: "leather" }, studded: { ac: 2, name: "studded leather" } };
+const spareSuits = k => (G.bag[`a_${k}`] || 0);
+{
+  const base = classActions;
+  classActions = function (h) {
+    const A = base(h);
+    if (!G || !h || h.sub !== "beastmaster" || h.dead || h.down || h.wild || mode !== "explore") return A;
+    const w = wolfOf(h);
+    const cur = h.wolfBarding || 0;
+    const can = Object.keys(BARDING).filter(k => BARDING[k].ac > cur && spareSuits(k) > 0);
+    A.push({
+      t: "MAKE WOLF ARMOUR",
+      sub: h.bardingWork
+        ? `In progress: ready after ${2 - h.bardingWork.rests} more long rest${2 - h.bardingWork.rests > 1 ? "s" : ""}`
+        : can.length
+          ? `Cut down a spare leather or studded leather armour for ${w ? w.nick : "your wolf"} (+1 or +2 AC)`
+          : cur >= 2
+            ? `${w ? w.nick : "Your wolf"} already wears the best wolf armour`
+            : "Needs a spare Leather Armour or Studded Leather in the bag",
+      dis: !!h.bardingWork || !can.length,
+      f: () => makeBarding(h)
+    });
+    // sending the wolf ahead to scout
+    if (w && !w.down)
+      A.push({
+        t: `SEND ${(w.nick || "THE WOLF").toUpperCase()} AHEAD`,
+        sub: "Scout with the wolf: sneaky (advantage on Stealth), sees in the dark, can ambush an enemy that hasn't noticed it",
+        f: () => startWolfScout(w, h)
+      });
+    return A;
+  };
+}
+async function makeBarding(h) {
+  closeMenu();
+  const cur = h.wolfBarding || 0;
+  const opts = [];
+  for (const k of Object.keys(BARDING)) {
+    const B = BARDING[k];
+    if (B.ac <= cur) continue;
+    const n = spareSuits(k);
+    if (n >= 2) opts.push({ t: `USE 2 ${B.name.toUpperCase()} NOW`, sub: `Ready straight away · +${B.ac} AC for the wolf`, k, now: true });
+    if (n >= 1) opts.push({ t: `WORK ON 1 ${B.name.toUpperCase()}`, sub: `Ready after 2 long rests · +${B.ac} AC for the wolf`, k, now: false });
+  }
+  if (!opts.length) return;
+  opts.push({ t: "NOT NOW" });
+  busy = true;
+  let c;
+  try {
+    c = await choose(
+      `The ${h.nick || h.name} can cut a spare suit of armour down to fit a wolf. Leather gives +1 AC, studded leather +2.`,
+      opts
+    );
+  } finally {
+    busy = false;
+  }
+  $("tBox").hidden = true;
+  const o = opts[c];
+  if (!o || !o.k) return;
+  const B = BARDING[o.k];
+  if (o.now) {
+    takeItem(`a_${o.k}`);
+    takeItem(`a_${o.k}`);
+    h.wolfBarding = B.ac;
+    const w = wolfOf(h);
+    toast(`Two suits of ${B.name} become one snug set of wolf armour${w ? ` for ${w.nick}` : ""}: +${B.ac} AC.`);
+  } else {
+    takeItem(`a_${o.k}`);
+    h.bardingWork = { ac: B.ac, rests: 0 };
+    toast(`The ${h.nick || h.name} starts cutting the ${B.name} to fit. It'll be ready after 2 long rests.`);
+  }
+  hud();
+}
+
+// ---------- Sic 'em: the beast master's bonus action sends the wolf at their target ----------
+// The wolf (within 8 squares of the ranger) runs up to half its speed and bites at once, using its reaction.
+// A hit knocks a Medium or smaller foe prone. The wolf still takes its own turn.
+function sicPath(w, t) {
+  if (cheb(w, t) <= 1) return [];
+  const dist = dijkstra(w, Math.floor(speedOf(w) / 2));
+  let best = null,
+    bs = 1e9;
+  for (const [k, v] of dist) {
+    const x = k % G.W,
+      y = (k / G.W) | 0;
+    if (unitAt(x, y) && unitAt(x, y) !== w) continue;
+    if (cheb({ x, y }, t) !== 1) continue;
+    if (v.c < bs) {
+      bs = v.c;
+      best = k;
+    }
+  }
+  return best === null ? null : pathTo(dist, best);
+}
+{
+  const base = featButtons;
+  featButtons = function (u) {
+    const B = base(u);
+    if (!u || u.side !== "h" || u.sub !== "beastmaster" || u.wild || !C) return B;
+    const w = wolfOf(u);
+    if (!w) return B;
+    const ready = !w.down && !w.dead && w.reaction && !w.st.prone && cheb(w, u) <= 8 && !(C.held && C.held.has(w));
+    B.push({
+      t: "SIC 'EM",
+      sub: !w.down && !w.dead
+        ? `Bonus action · ${w.nick} rushes your target and bites now (its reaction) · a hit knocks a Medium or smaller foe prone`
+        : `${w.nick} is down`,
+      dis: !C.bonus || !ready,
+      f: () =>
+        targetMode({
+          kind: "enemy",
+          range: 24,
+          label: `Sic 'em: tap an enemy ${w.nick} can reach (it runs up to ${Math.floor(speedOf(w) / 2)} squares).`,
+          onPick: async (x, y, t) => {
+            if (!t || t.side !== "m" || t.hp <= 0) return;
+            const path = sicPath(w, t);
+            if (!path) {
+              await say(`${w.nick} can't reach the ${t.name} from there.`, 800);
+              return;
+            }
+            C.bonus = false;
+            w.reaction = false;
+            await say(`"${w.nick}, get it!" ${w.nick} bolts for the ${t.name}!`, 700);
+            if (path.length) await walk(w, path, {});
+            if (w.hp <= 0 || w.down || cheb(w, t) > 1) return;
+            await attack(w, t, weaponOf(w, "main"), {
+              sic: true,
+              onHit: async v => {
+                if (v.hp > 0 && !isLargeUnit(v)) {
+                  v.st.prone = true;
+                  float(v, "PRONE", "#ffffff");
+                  log(`${esc(w.nick)} drags the ${esc(v.name)} to the ground!`, "hit");
+                }
+              }
+            });
+          }
+        })
+    });
+    return B;
+  };
+}
+
+// ---------- a wolf has no hands ----------
+// No throwing, no torches, no potions or other items, no grappling with hands: just teeth, claws and its wits.
+{
+  const base = actionButtons;
+  actionButtons = function (u) {
+    const B = base(u);
+    if (!isWolf(u)) return B;
+    return B.filter(o => !/SNUFF|TORCH|THROW|GRAPPLE|OIL|LIGHT|PICK|OPEN|POTION/.test(o.t || ""));
+  };
+}
+{
+  const base = itemButtons;
+  itemButtons = function (u) {
+    if (isWolf(u)) return [];
+    return base(u);
+  };
+}
+// darkvision, and a good nose for sneaking
+{
+  const base = heroDV;
+  heroDV = function (h) {
+    return isWolf(h) || base(h);
+  };
+}
+{
+  const base = rollSneak;
+  rollSneak = function (...a) {
+    const r = base(...a);
+    // (the wolf rolls Stealth with advantage)
+    if (G)
+      for (const w of G.party.filter(b => isWolf(b) && !b.dead && !b.down)) {
+        const again = d20(false, false, w).r + skillBonus(w, "stealth") - 2 * exhOf(w);
+        if (again > (w.sneak || 0)) w.sneak = again;
+      }
+    return r;
+  };
+}
+
+// ---------- scouting with the wolf ----------
+// Like the wizard's owl: the party waits while you move the wolf with the D-pad. It can't open doors. Anything awake
+// that sees it gets a chance to notice it (it rolls Stealth with advantage); if something does, a fight starts.
+// Walking it into an enemy that hasn't noticed it springs an ambush.
+function startWolfScout(w, by) {
+  if (!w || w.down || w.dead || mode !== "explore") return;
+  closeMenu();
+  G.scout = { wolf: w, by: by || ownerOf(w) || G.party[0], x: w.x, y: w.y, dx: 0, dy: 0, flown: 0, max: 40, next: 0, checked: [] };
+  w.scouting = true;
+  fov();
+  toast(
+    `${w.nick} slips ahead into the dark. Move it with the D-pad. Walk it into an enemy that hasn't noticed it to ambush. Press A to call it back.`
+  );
+  hud();
+}
+function endWolfScout() {
+  const s = G && G.scout;
+  if (!s || !s.wolf) return null;
+  s.wolf.scouting = false;
+  G.scout = null;
+  return s;
+}
+function recallWolf(msg) {
+  const s = endWolfScout();
+  if (!s) return;
+  const w = s.wolf,
+    by = s.by;
+  const p = by ? nearFree(by.x, by.y) : null;
+  if (p) {
+    w.x = p.x;
+    w.y = p.y;
+    w.dx = p.x * TS;
+    w.dy = p.y * TS;
+  }
+  fov();
+  toast(msg || `${w.nick} trots back to the ${by ? by.nick || by.name : "party"}.`);
+  hud();
+}
+async function wolfStep(dx, dy) {
+  const s = G.scout,
+    w = s.wolf;
+  const t = performance.now();
+  if (t < s.next) return;
+  s.next = t + 130;
+  const nx = w.x + dx,
+    ny = w.y + dy;
+  const m = monAt(nx, ny);
+  if (m && m.hp > 0 && !m.peace) return wolfAmbush(m);
+  if (!inB(nx, ny) || isWall(nx, ny)) return;
+  const d = doorAt(nx, ny);
+  if (d && !d.open) {
+    toast(`${w.nick} can't open doors.`);
+    return;
+  }
+  if (!enterable(w, nx, ny) || unitAt(nx, ny) || (m && m.peace)) {
+    toast(`${w.nick} can't get past that.`);
+    return;
+  }
+  if (s.by && cheb(s.by, { x: nx, y: ny }) > 15) {
+    toast(`${w.nick} won't go any further from the ${s.by.nick || s.by.name}.`);
+    return;
+  }
+  if (dx) w.flip = dx < 0;
+  w.x = nx;
+  w.y = ny;
+  s.x = nx;
+  s.y = ny;
+  s.dx = w.dx;
+  s.dy = w.dy;
+  s.flown++;
+  fov();
+  hud();
+  // anything awake that can see the wolf might notice it
+  for (const q of G.mons) {
+    if (q.hp <= 0 || q.peace || q.state === "sleep" || s.checked.includes(q) || !monsterSees(q, w)) continue;
+    s.checked.push(q);
+    const roll2 = Math.max(d20().r, d20().r) + skillBonus(w, "stealth") - 2 * exhOf(w);
+    if (roll2 < monPassive(q)) {
+      endWolfScout();
+      q.state = "hunt";
+      await say(`The ${q.name} spots ${w.nick}! (Stealth ${roll2} vs its Perception ${monPassive(q)})`, 1000);
+      G.wolfFight = { w };
+      busy = false;
+      startCombat({ extra: [q] });
+      return;
+    }
+  }
+  if (s.flown >= s.max) recallWolf(`${w.nick} has gone as far as it will and trots back.`);
+}
+async function wolfAmbush(m) {
+  const s = G.scout,
+    w = s.wolf;
+  const unaware = m.state === "sleep" || m.state !== "hunt";
+  busy = true;
+  let c;
+  try {
+    c = await choose(
+      `${w.nick} is right beside the ${m.name}. ${unaware ? "It hasn't noticed the wolf: it'll be surprised." : "It knows the wolf is there: no surprise."}${
+        typeof loreBrief === "function" ? loreBrief(m) : ""
+      }`,
+      [
+        { t: "AMBUSH!", sub: `${w.nick} attacks first. The party can join if the enemy hasn't seen them` },
+        { t: "NOT NOW" }
+      ]
+    );
+  } finally {
+    busy = false;
+  }
+  $("tBox").hidden = true;
+  if (c !== 0) return;
+  endWolfScout();
+  if (unaware) m.fooled = true;
+  G.wolfFight = { w };
+  strikeFirst(w, m);
+}
+// the D-pad, A and taps go to the wolf while it scouts
+{
+  const base = tryMove;
+  tryMove = async function (dx, dy, act) {
+    if (G && G.scout && G.scout.wolf && mode === "explore") {
+      if (busy) return;
+      busy = true;
+      try {
+        await wolfStep(dx, dy);
+      } finally {
+        if (mode === "explore") busy = false;
+      }
+      return;
+    }
+    return base(dx, dy, act);
+  };
+}
+{
+  const base = pressA;
+  pressA = async function (...a) {
+    if (G && G.scout && G.scout.wolf && !sayState) {
+      // (the first press just clears a message on screen)
+      if (typeof toastUp !== "undefined" && toastUp && !toastUp.hint && dismissToast()) return;
+      recallWolf();
+      return;
+    }
+    return base(...a);
+  };
+}
+{
+  const base = exploreTap;
+  exploreTap = async function (x, y) {
+    if (G && G.scout && G.scout.wolf && mode === "explore") {
+      const w = G.scout.wolf;
+      const m = monAt(x, y);
+      if (m && m.hp > 0 && !m.peace && seen(x, y) && cheb(m, w) <= 1 && !busy) return wolfAmbush(m);
+      toast(`Move ${w.nick} with the D-pad (walk into an enemy to ambush). Press A to call it back.`);
+      return;
+    }
+    return base(x, y);
+  };
+}
+// a fight breaking out ends the scouting where the wolf stands (the owl's version would send it home)
+{
+  const base = recallOwl;
+  recallOwl = function (msg) {
+    if (G && G.scout && G.scout.wolf) {
+      endWolfScout();
+      return;
+    }
+    return base(msg);
+  };
+}
+// ---------- the wolf's fight: does the party join? ----------
+// If the enemy can see any of the others, everyone is in. If not, you choose: join now, or stay hidden (you're asked
+// again each round, and anyone an enemy spots joins in).
+{
+  const base = loreCheck;
+  loreCheck = async function (...a) {
+    if (C && mode === "combat" && G.wolfFight && !C.wolfAsked) {
+      C.wolfAsked = true;
+      const w = G.wolfFight.w;
+      G.wolfFight = null;
+      const others = heroesUp().filter(h => h !== w);
+      if (others.length) {
+        const foes = C.units.filter(m => m.side === "m" && m.inCombat && m.hp > 0);
+        const spotted = foes.some(m => others.some(h => monsterSees(Object.assign({}, m, { state: "idle" }), h)));
+        if (spotted) log("The enemy can see the rest of the party: everyone is in this fight.", "gold");
+        else {
+          const c = await choose(
+            `${w.nick} is fighting! The enemy hasn't seen the rest of you. Does the party join in?`,
+            [
+              { t: "JOIN THE FIGHT", sub: "Everyone takes their turn from where they stand" },
+              { t: "STAY HIDDEN", sub: `${w.nick} fights alone. You'll be asked again each round, and anyone spotted joins in` }
+            ]
+          );
+          $("tBox").hidden = true;
+          if (c === 1) {
+            C.held = new Set(others);
+            C.heldAsk = C.round;
+            log(`The party stays hidden while ${esc(w.nick)} fights.`, "miss");
+          }
+        }
+      }
+    }
+    return base(...a);
+  };
+}
+// hidden party members can't be targeted until something sees them
+{
+  const base = targetsOf;
+  targetsOf = function (m) {
+    const out = base(m);
+    return C && C.held ? out.filter(h => !C.held.has(h)) : out;
+  };
+}
+function releaseHeld(why) {
+  if (!C || !C.held) return;
+  C.held = null;
+  if (why) log(why, "gold");
+  renderStrip();
+}
+// a monster that can see a hidden hero gives the game away
+{
+  const base = monsterPreTurn;
+  monsterPreTurn = async function (m) {
+    if (C && C.held && m && m.hp > 0 && m.inCombat && [...C.held].some(h => !h.dead && monsterSees(Object.assign({}, m, { state: "idle" }), h))) {
+      releaseHeld(`The ${esc(m.name)} spots the rest of the party! Everyone joins the fight.`);
+      await say(`The ${m.name} spots the rest of the party!`, 850);
+    }
+    return base(m);
+  };
+}
+// a hidden hero's turn: once a round you're asked whether to join; otherwise they wait
+{
+  const base = heroTurn;
+  heroTurn = function (u) {
+    if (C && C.held && C.held.has(u) && !u.down && !u.dead) {
+      busy = true;
+      buildPanel();
+      (async () => {
+        const w = G.party.find(b => isWolf(b) && !C.held.has(b));
+        const alone = !w || w.dead || w.down;
+        if (C.heldAsk !== C.round || alone) {
+          C.heldAsk = C.round;
+          const c = await choose(
+            alone
+              ? `${w ? w.nick : "The wolf"} is down! Does the party come out of hiding?`
+              : `${w ? w.nick : "The wolf"} is still fighting. Does the party join in now?`,
+            [
+              { t: "JOIN THE FIGHT", sub: "Everyone takes their turn from now on" },
+              { t: "STAY HIDDEN", sub: "Wait another round" }
+            ]
+          );
+          $("tBox").hidden = true;
+          if (c === 0) {
+            releaseHeld("The party bursts out of hiding to join the fight!");
+            busy = false;
+            base(u);
+            return;
+          }
+        }
+        log(`${esc(u.nick || u.name)} waits in hiding.`, "miss");
+        busy = true;
+        nextTurn();
+      })();
+      return;
+    }
+    return base(u);
+  };
+}
+
+// ---------- the character card: which abilities matter most for this hero ----------
+const MAIN_ABILS = {
+  fighter: [["str", "melee attacks"], ["dex", "bows (or finesse weapons)"], ["con", "HP"]],
+  barbarian: [["str", "attacks"], ["con", "HP and AC without armour"]],
+  rogue: [["dex", "attacks, AC, sneaking"]],
+  ranger: [["dex", "attacks and AC"], ["wis", "spells"]],
+  wizard: [["int", "spells"], ["con", "HP and keeping concentration"]],
+  cleric: [["wis", "spells"], ["str", "the mace"]],
+  druid: [["wis", "spells"], ["con", "HP and keeping concentration"]],
+  monk: [["dex", "attacks and AC"], ["wis", "AC and ki"]],
+  paladin: [["str", "attacks"], ["cha", "spells and aura"]],
+  beast: [["dex", "bites"], ["str", "pounces"]]
+};
+const SUB_ABILS = {
+  trickster: [["int", "spells"]],
+  gunslinger: [["dex", "the pistol"]],
+  runeknight: [["con", "rune powers"]],
+  battlemaster: [["str", "manoeuvre saves"]],
+  assassin: [["dex", "the first strike"]],
+  evoker: [["int", "spells"]],
+  necro: [["int", "spells"]],
+  abjurer: [["int", "the arcane ward"]]
+};
+function mainAbilsHTML(h) {
+  if (!h || h.side !== "h") return "";
+  const list = (MAIN_ABILS[h.id] || []).slice();
+  for (const [a, why] of SUB_ABILS[h.sub] || []) if (!list.some(x => x[0] === a)) list.splice(1, 0, [a, why]);
+  if (!list.length) return "";
+  const prim = h.info && h.info.primary;
+  return `<div class="fxlist"><b>Main abilities</b><div class="good">${list
+    .map(([a, why]) => `<b>${ABIL_NAME[a] || a.toUpperCase()}</b> (${esc(why)})`)
+    .join(" · ")}</div>${
+    prim && !isWolf(h) ? `<div class="none">"+2 to main ability" raises ${ABIL_NAME[prim] || prim.toUpperCase()}.</div>` : ""
+  }</div>`;
+}
+// the wolf's bond and armour on its card
+function wolfCardHTML(w) {
+  if (!isWolf(w)) return "";
+  wolfSetup(w);
+  const b = wolfBond(w),
+    o = ownerOf(w);
+  const next = b < 4 ? ` Next: ${BOND_STEPS[b]} at level ${w.joinLevel + 2 * (b + 1)}.` : "";
+  return `<div class="fxlist"><b>${esc(w.nick)}'s bond</b><div class="good">${
+    b ? BOND_STEPS.slice(0, b).join(", ") : "Just met: no bonus yet"
+  } (with the party since level ${w.joinLevel}).${next}</div>${
+    bardingOf(w) ? `<div class="good"><b>Wolf armour</b>: +${bardingOf(w)} AC</div>` : ""
+  }${o && o.bardingWork ? `<div class="none">Wolf armour being made: ready after ${2 - o.bardingWork.rests} more long rest(s).</div>` : ""}</div>`;
+}
+{
+  const base = effectsListHTML;
+  effectsListHTML = function (h) {
+    return mainAbilsHTML(h) + wolfCardHTML(h) + base(h);
+  };
+}
+
+// ---------- the barbarian's Wolf Totem, shown on the battlefield ----------
+// Enemies standing next to a raging Path of the Wolf barbarian get a paw mark: allies' melee attacks on them have advantage.
+const totemMarked = m =>
+  !!(mode === "combat" && C && m && m.hp > 0 && m.inCombat && heroesUp().some(f => f.sub === "wolf" && f.st.raging && cheb(f, m) <= 1));
+{
+  const base = drawMon;
+  drawMon = function (m, camX, camY, t) {
+    const r = base(m, camX, camY, t);
+    try {
+      if (totemMarked(m)) {
+        const big = m.big ? 2 : 1;
+        const e = (typeof elevAt === "function" ? elevAt(m.x, m.y) : 0) * 3;
+        const cx = Math.round(m.dx - camX) + 8 * big,
+          top = Math.round(m.dy - camY - e) - 6;
+        const g = glyphCanvas("paw");
+        ctx.save();
+        ctx.globalAlpha = 0.85 + 0.15 * Math.sin((t || 0) / 250);
+        ctx.fillStyle = "rgba(20,14,8,0.7)";
+        ctx.fillRect(cx - 5, top - 1, 10, 10);
+        ctx.drawImage(g, cx - 4, top, 8, 8);
+        ctx.restore();
+      }
+    } catch (e) {}
+    return r;
+  };
+}
+{
+  const base = liveEffects;
+  liveEffects = function (h) {
+    const L = base(h);
+    if (h && h.sub === "wolf" && h.st && h.st.raging && C && !h.dead)
+      L.push({
+        k: "wolftotem",
+        tag: "TOTEM",
+        name: "Wolf Totem",
+        desc: "Allies have advantage on melee attacks against enemies next to you (marked with a paw).",
+        good: true
+      });
+    return L;
+  };
+}
+{
+  const base = effectsOf;
+  effectsOf = function (h) {
+    const E = base(h);
+    if (h && h.sub === "wolf" && h.st && h.st.raging && C)
+      E.push({
+        icon: "paw",
+        label: "WOLF TOTEM",
+        name: "Wolf Totem",
+        desc: "Allies have advantage on melee attacks against enemies next to you (they're marked with a paw).",
+        good: true,
+        k: "wolftotem"
+      });
+    return E;
   };
 }
 
