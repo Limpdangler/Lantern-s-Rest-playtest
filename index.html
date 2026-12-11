@@ -2772,7 +2772,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 11 Dec 2026, 10:57 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 11 Dec 2026, 11:23 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -8353,7 +8353,7 @@ function attackMods(a, t, w, o) {
   if (t.st.dodge) dis.push("target dodging");
   if (t.st.hidden) dis.push("target hidden");
   if (a.st.poisoned) dis.push("poisoned");
-  if (a.st.frightened) dis.push("frightened");
+  if (a.st.frightened && fearActive(a)) dis.push(`frightened of ${fearName(fearSrc(a))}`);
   if (a.st.prone) dis.push("you're prone");
   if (a.st.restrained) dis.push("restrained");
   if (ranged && foesOf(a).some(f => cheb(f, a) === 1 && !(f.side === "h" && f.down)))
@@ -10169,7 +10169,7 @@ async function onTile(x, y) {
   }
   if (C.reach && !isWall(x, y))
     prompt(
-      C.moveLeft ? "You can't reach that square this turn." : "No movement left. Use ACTIONS ▸ DASH for more."
+      C.moveLeft ? fearBlockMsg(C.cur, x, y) || "You can't reach that square this turn." : "No movement left. Use ACTIONS ▸ DASH for more."
     );
 }
 // walk as close as this turn allows to an enemy (or into reach of it), stopping short of anywhere that would
@@ -11801,7 +11801,7 @@ async function bossPhase(m) {
   for (const h of heroesUp().filter(h => cheb(h, m) <= 6)) {
     const s = saveRoll(h, "wis", 13, { fear: true });
     if (!s.ok) {
-      h.st.frightened = 2;
+      frighten(h, m, 13);
       float(h, "FRIGHTENED", "#ffffff");
     }
     log(`${esc(h.name)}: ${s.txt}.`, "magic");
@@ -15975,7 +15975,7 @@ async function subAfterHit(a, t, w) {
   if (k === "menace") {
     const s = saveRoll(t, "wis", dc);
     if (!s.ok) {
-      t.st.frightened = 2;
+      frighten(t, a, dc, { turns: 2, noSave: true }); // (Menacing Attack: until the end of its next turn)
       float(t, "FRIGHTENED", "#ffffff");
     }
     await say(`Menacing Attack: ${s.ok ? "it isn't impressed" : "it's terrified"}! (${s.txt})`, 850);
@@ -22999,11 +22999,23 @@ function draw(t, dt) {
         )
       );
     if (mode === "combat" && G.look && G.lookAt) {
-      // looking around the battlefield: the camera goes where you dragged it
+      // looking around the battlefield: the map moves exactly with your finger, and glides a little when you let go
+      if (lookFling && !lookDragging) {
+        G.lookAt.x += lookFling.vx;
+        G.lookAt.y += lookFling.vy;
+        lookFling.vx *= 0.9;
+        lookFling.vy *= 0.9;
+        if (Math.abs(lookFling.vx) + Math.abs(lookFling.vy) < 0.15) lookFling = null;
+      }
       G.lookAt.x = Math.max(SW / 2, Math.min(G.W * TS - SW / 2, G.lookAt.x));
       G.lookAt.y = Math.max(SH / 2, Math.min(G.H * TS - SH / 2, G.lookAt.y));
-      cam.x += (G.lookAt.x - SW / 2 - cam.x) * 0.35;
-      cam.y += (G.lookAt.y - SH / 2 - cam.y) * 0.35;
+      if (lookDragging || lookFling) {
+        cam.x = G.lookAt.x - SW / 2;
+        cam.y = G.lookAt.y - SH / 2;
+      } else {
+        cam.x += (G.lookAt.x - SW / 2 - cam.x) * 0.35;
+        cam.y += (G.lookAt.y - SH / 2 - cam.y) * 0.35;
+      }
     } else if (mode === "explore") {
       cam.x = tx;
       cam.y = ty;
@@ -24097,6 +24109,8 @@ function buildRaceCards(ci) {
   box.appendChild(back);
 }
 // ---------- party / bag / rest menu ----------
+let lookDragging = false, // (LOOK in a fight: a finger is dragging the view)
+  lookFling = null; // (and the little glide after it lets go)
 let menuTab = "party";
 let menuHero = null; // when set, the PARTY tab shows just this hero as a character card
 let menuPeek = false; // opened in the middle of something (a choice, a level-up, someone else's turn): look, don't touch
@@ -24546,22 +24560,37 @@ function renderMenu() {
       b.type = "button";
       b.className = "big";
       b.innerHTML = `${t}<br><small>${sub}</small>`;
-      b.disabled = !!dis;
-      b.addEventListener("click", f);
+      // (a rest you can't take yet still answers a tap: it says why)
+      if (dis) {
+        b.style.opacity = "0.5";
+        b.setAttribute("aria-disabled", "true");
+      }
+      b.addEventListener("click", () => (dis ? alertMenu(typeof dis === "string" ? dis : "You can't do that just now.") : f()));
       el.appendChild(b);
     };
+    const shortWhy =
+      G.shortRests >= maxShort()
+        ? `No short rests left: you've had ${maxShort()} since your last long rest. A long rest resets them.`
+        : restTooSoon(false) > 0
+          ? `You have only just rested. Push on a little first (about ${restTooSoon(false)} more steps).`
+          : "";
+    const longWhy = !canSleep()
+      ? `The party isn't tired enough to sleep yet: you're ${exhState()}. Explore a while longer until you're Drowsy (or anyone is Exhausted).`
+      : restTooSoon(true) > 0
+        ? `You slept not long ago. Nobody can sleep again yet (explore about ${restTooSoon(true)} more steps).`
+        : "";
     const cl = floorCleared();
     mk(
       "SHORT REST",
       `${maxShort() - G.shortRests} left · ${cl ? "floor cleared: safe" : "ambush risk " + Math.round(campRisk("short") * 100) + "%" + (doorSafety().why ? " (" + doorSafety().why + ")" : "")}`,
       () => doRest(false),
-      G.shortRests >= maxShort() || restTooSoon(false) > 0
+      shortWhy
     );
     mk(
       "MAKE CAMP (LONG REST)",
       `${!canSleep() ? "Only once you're Drowsy (or anyone is Exhausted)" : cl ? "Floor cleared: safe" : "Fire " + Math.round(campRisk("fire") * 100) + "% / cold " + Math.round(campRisk("cold") * 100) + "% ambush risk"}`,
       () => doRest(true),
-      !canSleep() || restTooSoon(true) > 0
+      longWhy
     );
   }
 }
@@ -37326,7 +37355,7 @@ async function lairAction(m) {
     for (const h of heroesUp().filter(h => cheb(h, m) <= 6)) {
       const s = saveRoll(h, "wis", 13, { fear: true });
       if (!s.ok) {
-        h.st.frightened = 2;
+        frighten(h, m, 13);
         float(h, "FRIGHTENED", "#ffffff");
       }
       log(`${esc(h.name)}: ${s.txt}.`, "magic");
@@ -38979,6 +39008,27 @@ function renderLadderShop() {
     P(
       `<h3>APPRAISAL</h3><p class="help">The trader examines an unidentified item and tells you exactly what it is.</p>`
     );
+    // what the last appraisal turned out to be, right where you tapped (not just a note at the top)
+    if (lshop.appraised && ITEMS[lshop.appraised]) {
+      const id = lshop.appraised,
+        it = ITEMS[id];
+      const worn = G.party.find(h => !h.dead && (h.gear || []).includes(id));
+      const d = document.createElement("div");
+      d.className = "item magicrow";
+      d.id = "appraisedCard";
+      d.style.outline = "2px solid var(--gold)";
+      const ic = document.createElement("canvas");
+      ic.width = ic.height = 16;
+      d.appendChild(ic);
+      drawIconTo(ic, id);
+      d.insertAdjacentHTML(
+        "beforeend",
+        `<div><b>Appraised: ${esc(it.name)}</b><br><span class="sm">"That's ${esc(aN(it.name))}," says the trader. ${esc(it.desc || "")}${
+          it.cursed ? " Careful: it's cursed." : ""
+        } · ${worn ? `worn by ${esc(worn.nick || worn.name)}` : "it's in your bag"} · worth about ${itemValue(id)} gold</span></div>`
+      );
+      el.appendChild(d);
+    }
     if (!unk.length) P("<p class='help'>Nothing unidentified to appraise.</p>");
     const fee = appraiseFee();
     for (const id of unk) {
@@ -38994,9 +39044,12 @@ function renderLadderShop() {
           G.gold -= fee;
           G.known.add(id);
           lshop.msg = `The trader turns it over in their hands: "That's ${aN(ITEMS[id].name)}." ${ITEMS[id].desc || ""}`;
+          lshop.appraised = id;
           log(`Appraised: ${esc(ITEMS[id].name)}.`, "magic");
           renderLadderShop();
           hud();
+          const card = $("appraisedCard");
+          if (card) card.scrollIntoView({ block: "center", behavior: "smooth" });
         },
         G.gold < fee
       );
@@ -50466,7 +50519,7 @@ const GUARD_TURN = {
         for (const h of tg) {
           const s = gSave(h, "wis", m.gdc, { fear: true });
           if (!s.ok) {
-            h.st.frightened = 2;
+            frighten(h, m, m.gdc);
             float(h, "FRIGHTENED", "#ffffff");
           }
         }
@@ -50669,7 +50722,7 @@ const GUARD_PHASE = {
     for (const h of gNear(m, 6)) {
       const s = gSave(h, "wis", m.gdc, { fear: true });
       if (!s.ok) {
-        h.st.frightened = 2;
+        frighten(h, m, m.gdc);
         float(h, "FRIGHTENED", "#ffffff");
       }
     }
@@ -50803,7 +50856,7 @@ const GUARD_LEGEND = {
     await gSay(m, `Legendary action! The ${m.name} whispers the ${t.name}'s worst fear. (Wisdom save, DC ${m.gdc})`, 900);
     const s = gSave(t, "wis", m.gdc, { fear: true });
     if (!s.ok) {
-      t.st.frightened = 2;
+      frighten(t, m, m.gdc);
       float(t, "FRIGHTENED", "#ffffff");
     }
   },
@@ -53575,7 +53628,7 @@ FB.lich = {
         await legSay(`The Lich King turns his burning gaze on the ${t.name}. (Wisdom save, DC ${m.gdc})`);
         const s = gSave(t, "wis", m.gdc, { fear: true });
         if (!s.ok) {
-          t.st.frightened = 2;
+          frighten(t, m, m.gdc);
           float(t, "FRIGHTENED", "#ffffff");
         }
       }
@@ -53867,7 +53920,7 @@ async function eyeRay(m, t, kind, weak) {
       float(t, "ASLEEP", "#c0a0ff");
     }
   } else if (kind === "fear") {
-    t.st.frightened = 2;
+    frighten(t, m, m.gdc);
     float(t, "FRIGHTENED", "#ffffff");
   } else if (kind === "charm") {
     if (lostTurnOK(t)) {
@@ -54860,7 +54913,7 @@ async function drownerTurn(m, b) {
     for (const h of near) {
       const s = gSave(h, "wis", m.gdc, Object.assign({ fear: true }, h.st.hexed ? { dis: true } : {}));
       if (!s.ok) {
-        h.st.frightened = 2;
+        frighten(h, m, m.gdc);
         float(h, "FRIGHTENED", "#ffffff");
       }
     }
@@ -55578,7 +55631,7 @@ FB.aboleth = {
         await lairSay(`The ${t.name} sees drowned things clawing out of the water at them! (Wisdom save, DC ${m.gdc})`);
         const s = gSave(t, "wis", m.gdc, { fear: true });
         if (!s.ok) {
-          t.st.frightened = 2;
+          frighten(t, m, m.gdc);
           float(t, "FRIGHTENED", "#ffffff");
           await dealDamage(t, roll("2d6").total, "psychic", { src: m });
         }
@@ -57209,6 +57262,135 @@ async function lashOut(m, h, how) {
   await dealDamage(h, n, m.tr.type || "bludgeoning", { src: m, melee: true });
 }
 
+// ================= fear, the 5e way =================
+// A frightened creature has disadvantage on attack rolls and ability checks while the source of its fear is in sight,
+// and can't willingly move closer to it. Most fear lasts up to a minute (10 turns), with a Wisdom save at the end of each
+// of the creature's turns to shake it off. (A Battle Master's Menacing Attack lasts until the end of its next turn, no save.)
+// The game says what's going on: the effect names its source, and trying to step closer explains why you can't.
+
+// frighten t: src is the creature it fears, dc the save to shake it off
+function frighten(t, src, dc, o) {
+  if (!t || !t.st) return;
+  o = o || {};
+  t.st.frightened = o.turns || 10;
+  // (kept off the save file: fear never outlasts a fight)
+  Object.defineProperty(t, "fear", {
+    value: { src: src || null, dc: dc || 13, save: !o.noSave },
+    writable: true,
+    configurable: true,
+    enumerable: false
+  });
+}
+const fearSrc = u => (u && u.fear && u.fear.src) || null;
+const fearName = s => (s ? (s.side === "h" ? s.nick || s.name : "the " + s.name) : "something");
+// is the thing it fears in sight right now? (an unknown source, from an older fight, always counts)
+function fearActive(u) {
+  if (!u || !u.st || !u.st.frightened) return false;
+  const s = fearSrc(u);
+  if (!s) return true;
+  if (s.dead || s.hp <= 0 || (s.side === "m" && !G.mons.includes(s))) return false;
+  if (s.st && (s.st.invisible || s.st.ethereal || s.st.hidden)) return false;
+  return cheb(u, s) <= 1 || los(u.x, u.y, s.x, s.y);
+}
+function endFear(u, why) {
+  if (!u || !u.st || !u.st.frightened) return;
+  delete u.st.frightened;
+  u.fear = null;
+  if (why) {
+    float(u, "UNAFRAID", "#ffffff");
+    log(why, "magic");
+  }
+}
+// ---------- attacks: disadvantage only while the source is in sight ----------
+// (rules.js applies "frightened" to every attack: that line now asks fearActive)
+// ---------- ability checks: disadvantage too ----------
+{
+  const base = check;
+  check = async function (u, sk, dc, o) {
+    if (u && fearActive(u)) o = Object.assign({}, o || {}, { dis: true });
+    return base(u, sk, dc, o);
+  };
+}
+// ---------- can't move closer to it ----------
+// (on its own turn: forced movement, like a shove, still works)
+{
+  const base = enterable;
+  enterable = function (u, x, y) {
+    if (u && C && C.cur === u && fearActive(u)) {
+      const s = fearSrc(u);
+      if (s && cheb({ x, y }, s) < cheb(u, s)) return false;
+    }
+    return base(u, x, y);
+  };
+}
+// the message when you tap a square that fear won't let you reach
+function fearBlockMsg(u, x, y) {
+  if (!u || !fearActive(u)) return "";
+  const s = fearSrc(u);
+  if (!s || cheb({ x, y }, s) >= cheb(u, s)) return "";
+  return `${u.nick || "The " + u.name} is frightened of ${fearName(s)} and won't move any closer to it.${
+    u.fear && u.fear.save ? " (A Wisdom save at the end of each turn can shake it off.)" : " (It wears off at the end of the next turn.)"
+  }`;
+}
+// ---------- a Wisdom save at the end of each of its turns ----------
+{
+  const base = nextTurn;
+  nextTurn = async function (...a) {
+    const u = C && C.cur;
+    const tag = C ? `${C.round}:${C.idx}` : "";
+    if (u && u.st && u.st.frightened && u.fear && u.fear.save && u.fearTurn !== tag && !u.dead && !(u.side === "h" && u.down) && u.hp > 0) {
+      u.fearTurn = tag;
+      const s = saveRoll(u, "wis", u.fear.dc, { fear: true });
+      if (s.ok) endFear(u, `${esc(u.nick || u.name)} shakes off the fear of ${esc(fearName(fearSrc(u)))}. (${s.txt})`);
+      else log(`${esc(u.nick || u.name)} is still frightened of ${esc(fearName(fearSrc(u)))}. (${s.txt})`, "hurt");
+    }
+    return base(...a);
+  };
+}
+// the thing it feared is gone, or the fight is over: so is the fear
+{
+  const base = victory;
+  victory = async function (...a) {
+    if (G) for (const u of G.party.concat(G.mons)) if (u.st && u.st.frightened) endFear(u);
+    return base(...a);
+  };
+}
+{
+  const base = monsterDies;
+  monsterDies = async function (m, ...a) {
+    const r = await base(m, ...a);
+    if (G)
+      for (const u of G.party.concat(G.mons))
+        if (u.st && u.st.frightened && fearSrc(u) === m) endFear(u, `With ${esc(fearName(m))} gone, ${esc(u.nick || u.name)}'s fear fades.`);
+    return r;
+  };
+}
+// ---------- saying so: the effect names what it's afraid of, and what that means ----------
+function fearDesc(u) {
+  const s = fearSrc(u);
+  const seen = fearActive(u);
+  return `Frightened of ${fearName(s)}${s ? (seen ? " (in sight)" : " (out of sight: no effect right now)") : ""}. While it's in sight: disadvantage on attacks and ability checks, and can't move closer to it.${
+    u.fear && u.fear.save ? ` Wisdom save (DC ${u.fear.dc}) at the end of each turn to shake it off.` : " Wears off at the end of the next turn."
+  }`;
+}
+{
+  const base = liveEffects;
+  liveEffects = function (h) {
+    const L = base(h);
+    for (const e of L) if (e.k === "st_frightened") e.desc = fearDesc(h);
+    return L;
+  };
+}
+{
+  const base = effectsOf;
+  effectsOf = function (h) {
+    const E = base(h);
+    for (const e of E) if (/^FEAR/.test(e.label || "") || e.desc === COND_INFO.frightened[2]) e.desc = fearDesc(h);
+    return E;
+  };
+}
+COND_INFO.frightened[2] = "Disadvantage on attacks and ability checks while the source of fear is in sight, and can't move closer to it.";
+
 // ================= feat choices: no wasted feats, Magic Initiate, and a look at the party while choosing =================
 
 // ---------- feats that would do nothing for this hero aren't offered ----------
@@ -57790,6 +57972,7 @@ summonBeast = function (owner) {
     if (isWolf(h) && G) {
       G.wolfGraves = (G.wolfGraves || []).concat([h.nick || "the wolf"]);
       const o = ownerOf(h);
+      if (o) o.wolfLost = true; // (a new one comes after a long rest)
       log(
         `${esc(h.nick || "The wolf")} is gone.${o ? ` The ${esc(o.nick || o.name)} will find a new companion after a long rest, but it won't be the same.` : ""}`,
         "hurt"
@@ -57854,6 +58037,7 @@ effect("wolfBond", "A beast master's wolf: its bond's to-hit bonus, and pack tac
     const r = await base(...a);
     if (G) {
       const lines = Array.isArray(r) ? r : null;
+      for (const h of G.party) delete h.wolfLost;
       for (const h of G.party.slice())
         if (h.sub === "beastmaster" && !h.dead && !isWolf(h) && !wolfOf(h)) {
           summonBeast(h);
@@ -58437,6 +58621,35 @@ const totemMarked = m =>
         k: "wolftotem"
       });
     return E;
+  };
+}
+
+// ---------- every beast master in the party has their wolf ----------
+// (a ranger who joins already a Beast Master, hired at a trader or teaming up from a rival band, gets theirs straight away;
+// one whose wolf died waits for a long rest; a wolf whose ranger leaves the party goes with them)
+let wolfCheckBusy = false;
+function wolfCheck() {
+  if (wolfCheckBusy || !G || G.demo || G.over || mode !== "explore" || C) return;
+  wolfCheckBusy = true;
+  try {
+    for (const h of G.party.slice())
+      if (h.sub === "beastmaster" && h.id === "ranger" && !h.dead && !h.wolfLost && !wolfOf(h)) summonBeast(h);
+    const uids = new Set(G.party.filter(h => !isWolf(h)).map(h => h.uid).filter(Boolean));
+    const gone = G.party.filter(w => isWolf(w) && w.ownerUid && !uids.has(w.ownerUid));
+    if (gone.length) {
+      G.party = G.party.filter(w => !gone.includes(w));
+      for (const w of gone) log(`${esc(w.nick || "The wolf")} pads away after its ranger.`, "miss");
+    }
+  } finally {
+    wolfCheckBusy = false;
+  }
+}
+{
+  const base = hud;
+  hud = function (...a) {
+    const r = base(...a);
+    wolfCheck();
+    return r;
   };
 }
 
@@ -59384,7 +59597,12 @@ cv.addEventListener("pointerdown", e => {
   if (mode === "combat" && G.look && G.lookAt) {
     // looking around: drag to move the view, tap someone to see who they are (it never moves or attacks)
     const r = cv.getBoundingClientRect();
-    lookDrag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, ax: G.lookAt.x, ay: G.lookAt.y, k: SW / r.width, moved: false, tx: x, ty: y };
+    // (start from where the camera actually is, so the map doesn't jump under your finger)
+    G.lookAt.x = cam.x + SW / 2;
+    G.lookAt.y = cam.y + SH / 2;
+    lookFling = null;
+    lookDragging = true;
+    lookDrag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, ax: G.lookAt.x, ay: G.lookAt.y, k: SW / r.width, moved: false, tx: x, ty: y, t: performance.now(), lx: G.lookAt.x, ly: G.lookAt.y, vx: 0, vy: 0 };
     try {
       cv.setPointerCapture(e.pointerId);
     } catch (_) {}
@@ -59403,12 +59621,25 @@ cv.addEventListener("pointermove", e => {
   if (Math.abs(dx) + Math.abs(dy) > 6) lookDrag.moved = true;
   G.lookAt.x = lookDrag.ax - dx * lookDrag.k;
   G.lookAt.y = lookDrag.ay - dy * lookDrag.k;
+  // how fast the finger is going (per frame), for the glide after letting go
+  const now2 = performance.now(),
+    dt = Math.max(1, now2 - lookDrag.t);
+  const k2 = 16 / dt;
+  lookDrag.vx = lookDrag.vx * 0.5 + (G.lookAt.x - lookDrag.lx) * k2 * 0.5;
+  lookDrag.vy = lookDrag.vy * 0.5 + (G.lookAt.y - lookDrag.ly) * k2 * 0.5;
+  lookDrag.t = now2;
+  lookDrag.lx = G.lookAt.x;
+  lookDrag.ly = G.lookAt.y;
 });
 for (const ev of ["pointerup", "pointercancel"])
   cv.addEventListener(ev, e => {
     if (!lookDrag || e.pointerId !== lookDrag.id) return;
     const d = lookDrag;
     lookDrag = null;
+    lookDragging = false;
+    // a flick keeps the map gliding for a moment (not if the finger stopped before letting go)
+    if (d.moved && performance.now() - d.t < 80 && Math.abs(d.vx) + Math.abs(d.vy) > 1)
+      lookFling = { vx: Math.max(-24, Math.min(24, d.vx)), vy: Math.max(-24, Math.min(24, d.vy)) };
     if (d.moved || ev === "pointercancel" || !G || !C) return;
     const u = unitAt(d.tx, d.ty);
     if (u && !(u.side === "m" && (u.hp <= 0 || u.st.invisible || u.st.hidden)) && seen(d.tx, d.ty)) stripTap(u);
@@ -59612,7 +59843,7 @@ $("shopParty").addEventListener("click", () => {
   if (!G) return;
   shopPeek = true;
   $("tab-rest").hidden = true;
-  menuTab = menuTab === "bag" ? "bag" : "party";
+  menuTab = "party"; // (always the party: the bag is one tap away)
   menuHero = null;
   renderMenu();
   show("ovMenu");
