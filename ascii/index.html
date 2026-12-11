@@ -2772,7 +2772,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 10 Dec 2026, 23:55 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 11 Dec 2026, 01:42 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -49572,23 +49572,59 @@ D2_ACT.gemaltar = async o => {
   $("tBox").hidden = true;
   startCombat({ bumped: boss, extra: list });
 };
+// The altar's other prize. It should be a real rival to the gem, so it's picked for the party you have: a +1 weapon with
+// a magic edge (Flaming, Frost or Vampiric) of a kind someone already fights with, +1 armour someone can wear, or a
+// proper wondrous item (never cursed, never a minor trinket). Deeper down there's a small chance of a very rare one.
+const ALTAR_GEAR = ["ring", "gauntlets", "headband", "amulet", "wrune2", "periapt", "wand", "bracers", "arune"];
+function altarWeaponKey(h) {
+  migrateWpn(h);
+  const p = parseWeapon(h.wslot.main) || parseWeapon(h.wslot.alt);
+  if (p) return p.key;
+  const a = h.info && h.info.atk;
+  if (!a || a.spell || a.save) return null;
+  return Object.keys(WEAPONS).find(k => WEAPONS[k].name === a.name) || null;
+}
+function altarArmourId(h) {
+  const cur = parseArmour(h.armourItem);
+  if (cur) return cur.plus >= 1 ? `a_${cur.key}_p2` : `a_${cur.key}_p1`;
+  const types = ARMOUR_PROF[h.id] || [];
+  const best = types[types.length - 1];
+  if (!best) return null;
+  // the best armour of that kind they're strong enough for (leaving out the priciest suits: half plate, plate)
+  const keys = Object.keys(ARMOURS).filter(k => ARMOURS[k].type === best && (!ARMOURS[k].str || score(h, "str") >= ARMOURS[k].str) && ARMOURS[k].price <= 400);
+  keys.sort((a, b) => ARMOURS[b].ac - ARMOURS[a].ac);
+  return keys.length ? `a_${keys[0]}_p1` : null;
+}
 function altarItem() {
+  const team = G.party.filter(h => !h.dead && !h.ally);
   const q = Math.random();
-  if (q < 0.4) {
-    const id = `w_${pick(Object.keys(WEAPONS))}_p1`;
-    if (registerWeapon(id)) return id;
+  if (G.floor >= 4 && q < 0.15) {
+    const rare = Object.keys(ITEMS).filter(k => /^rare_/.test(k));
+    if (rare.length) return pick(rare);
   }
-  if (q < 0.7) {
-    const id = `a_${pick(Object.keys(ARMOURS))}_p1`;
-    if (registerWeapon(id)) return id;
+  if (q < 0.45) {
+    const keys = team.map(altarWeaponKey).filter(Boolean);
+    if (keys.length) {
+      const id = `w_${pick(keys)}_p1_${pick(Object.keys(WSPECIAL))}`;
+      if (registerWeapon(id)) return id;
+    }
   }
-  const gear = Object.keys(ITEMS).filter(k => ITEMS[k].kind === "gear" && ITEMS[k].w > 0 && ITEMS[k].floor <= G.floor + 1);
+  if (q < 0.65) {
+    const ids = team.map(altarArmourId).filter(Boolean);
+    if (ids.length) {
+      const id = pick(ids);
+      if (registerArmour(id)) return id;
+    }
+  }
+  const gear = ALTAR_GEAR.filter(k => ITEMS[k] && ITEMS[k].floor <= G.floor + 2);
   return gear.length ? pick(gear) : rollItem(true);
 }
 async function altarReward(o) {
   if (o.done) return;
   const g = GEMS[o.gem];
   const item = o.item || (o.item = altarItem());
+  // (made-up magic weapons and armour need making again after a saved game is loaded)
+  if (item && !ITEMS[item]) registerWeapon(item) || registerArmour(item);
   const iname = item ? (ITEMS[item] ? ITEMS[item].name : itemName(item)) : null;
   const opts = [
     {
@@ -49606,7 +49642,17 @@ async function altarReward(o) {
     hud();
     return;
   }
-  if (item) opts.push({ t: `TAKE THE ${iname.toUpperCase()}`, sub: "A magic item, from the altar's hidden hollow · hold for details", item });
+  if (item) {
+    const it = ITEMS[item] || {};
+    const what = (it.desc || "").replace(/^VERY RARE\. /, "").split(" · ").filter(x => !/^\d+d\d+/.test(x) && !/^(simple|martial)/.test(x));
+    const acPart = it.kind === "armour" && what.find(x => /^AC /.test(x));
+    const short = acPart || (what.length ? what[what.length - 1].replace(/\.$/, "") : "a magic item");
+    opts.push({
+      t: `TAKE THE ${iname.toUpperCase()}`,
+      sub: `${/^VERY RARE/.test(it.desc || "") ? "Very rare · " : ""}${short} · worth ${it.price || "?"} gold · hold for details`,
+      item
+    });
+  }
   const c = await choose(
     `The guardian is gone, and the altar's light softens. The ${g.name} sits loose in its setting, and a hollow beneath the altar has opened, holding ${item ? aN(iname) : "nothing"}. You can only take one: the moment you lift it, the other is sealed away.`,
     opts
