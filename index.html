@@ -2772,7 +2772,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 11 Dec 2026, 08:57 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 11 Dec 2026, 09:24 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -57092,6 +57092,7 @@ async function lashOut(m, h, how) {
 function featUseful(h, k) {
   if (!h || !FEAT_OPTS[k]) return false;
   if (k === "asi") return true;
+  if (k === "magicinit") return miOpenLists(h).length > miTaken(h) - miList(h).length;
   if (h.feats && h.feats.includes(k)) return false;
   if (k === "heavyarmour") return !armourProfs(h).includes("heavy");
   if (k === "shieldtrain") return !(shieldProf(h, "shield") && shieldProf(h, "shield_wood"));
@@ -57099,12 +57100,13 @@ function featUseful(h, k) {
   return true;
 }
 
-// ---------- Magic Initiate ----------
+// ---------- Magic Initiate (repeatable) ----------
 // Pick a spell list (cleric, druid or wizard), then one level 1 spell from it. You can cast it once per long rest without
 // a spell slot, using that list's ability (Wisdom for cleric and druid spells, Intelligence for wizard spells).
+// Like the 2024 rules, it can be taken again, but from a different list each time (so up to three).
 FEAT_OPTS.magicinit = {
   name: "Magic Initiate",
-  desc: "Learn one level 1 spell from the cleric, druid or wizard spells. Cast it free once per long rest."
+  desc: "Learn one level 1 spell from the cleric, druid or wizard spells. Cast it free once per long rest. Can be taken again (a different list each time)."
 };
 const MI_LISTS = {
   cleric: { name: "Cleric spells", abil: "wis" },
@@ -57112,14 +57114,26 @@ const MI_LISTS = {
   wizard: { name: "Wizard spells", abil: "int" }
 };
 const ABIL_NAME = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" };
-
+// a hero's Magic Initiate spells: [{ list, spell, abil, used }] (an older save's single h.mi becomes the first one)
+function miList(h) {
+  if (!h) return [];
+  if (h.mi && !h.mis) {
+    h.mis = [Object.assign({}, h.mi, { used: !!h.miUsed })];
+    delete h.mi;
+    delete h.miUsed;
+  }
+  return h.mis || [];
+}
+const miTaken = h => (h && h.feats ? h.feats.filter(f => f === "magicinit").length : 0);
 // the level 1 spells on a list this hero doesn't already have (and that can be cast from a button)
 function miSpells(h, list) {
-  const own = typeof spellsOf === "function" ? spellsOf(h) : [];
+  const own = (typeof spellsOf === "function" ? spellsOf(h) : []).concat(miList(h).map(e => e.spell));
   return ((CINFO[list] && CINFO[list].spells) || []).filter(
     s => SPELLS[s] && SPELLS[s].lvl === 1 && SPELL_RUN[s] && s !== "shield" && !own.includes(s)
   );
 }
+// lists they haven't learned from yet that still have something new for them
+const miOpenLists = h => Object.keys(MI_LISTS).filter(k => !miList(h).some(e => e.list === k) && miSpells(h, k).length);
 // "Uses Wisdom (yours: +2 · spell DC 12 · +4 to hit)"
 function miAbilNote(h, a) {
   const m = abm(h, a);
@@ -57127,23 +57141,31 @@ function miAbilNote(h, a) {
 }
 async function chooseMagicInitiate(h) {
   let backs = 0; // (BACK is offered once, so nothing can go round in circles)
+  const who = h.nick || "the " + h.name;
   for (;;) {
     const lists = Object.keys(MI_LISTS);
+    const open = miOpenLists(h);
+    if (!open.length) return;
+    const again = miList(h).length > 0;
     const c = await choose(
-      `Magic Initiate: which kind of magic does ${h.nick || "the " + h.name} learn? Each uses a different ability, so pick one they're good at.`,
+      `Magic Initiate${again ? " (again)" : ""}: which kind of magic does ${who} learn? Each uses a different ability, so pick one they're good at.${
+        again ? " (A list they've already learned from can't be picked twice.)" : ""
+      }`,
       lists.map(k => {
+        const had = miList(h).find(e => e.list === k);
         const sp = miSpells(h, k);
         return {
           t: MI_LISTS[k].name.toUpperCase(),
-          sub: `${miAbilNote(h, MI_LISTS[k].abil)} · ${sp.length ? sp.map(s => SPELLS[s].name).join(", ") : "nothing new for them"}`,
-          dis: !sp.length
+          sub: had
+            ? `Already learned from this list (${SPELLS[had.spell].name})`
+            : `${miAbilNote(h, MI_LISTS[k].abil)} · ${sp.length ? sp.map(s => SPELLS[s].name).join(", ") : "nothing new for them"}`,
+          dis: !open.includes(k)
         };
       })
     );
     $("tBox").hidden = true;
-    const list = lists[c >= 0 && c < lists.length ? c : 0];
+    const list = c >= 0 && c < lists.length && open.includes(lists[c]) ? lists[c] : open[0];
     const pool = miSpells(h, list);
-    if (!pool.length) continue;
     const a = MI_LISTS[list].abil;
     const c2 = await choose(
       `${MI_LISTS[list].name}: choose ${h.nick ? h.nick + "'s" : "the " + h.name + "'s"} level 1 spell. ${miAbilNote(h, a)}.`,
@@ -57152,36 +57174,33 @@ async function chooseMagicInitiate(h) {
           t: SPELLS[s].name.toUpperCase(),
           sub: `${SPELLS[s].cost === "bonus" ? "Bonus action" : "Action"} · once per long rest · ${SPELLS[s].desc}`
         }))
-        .concat(backs < 1 ? [{ t: "BACK", sub: "Choose a different kind of magic" }] : [])
+        .concat(backs < 1 && open.length > 1 ? [{ t: "BACK", sub: "Choose a different kind of magic" }] : [])
     );
     $("tBox").hidden = true;
-    if (c2 === pool.length && backs < 1) {
+    if (c2 === pool.length && backs < 1 && open.length > 1) {
       backs++;
       continue;
     }
-    const k2 = c2 >= 0 && c2 < pool.length ? c2 : 0;
-    h.mi = { list, spell: pool[k2], abil: a };
-    h.miUsed = false;
-    log(
-      `${esc(h.nick || h.name)} learns ${esc(SPELLS[h.mi.spell].name)} (Magic Initiate, ${ABIL_NAME[a]}).`,
-      "magic"
-    );
+    const e = { list, spell: pool[c2 >= 0 && c2 < pool.length ? c2 : 0], abil: a, used: false };
+    miList(h);
+    h.mis = (h.mis || []).concat([e]);
+    log(`${esc(h.nick || h.name)} learns ${esc(SPELLS[e.spell].name)} (Magic Initiate, ${ABIL_NAME[a]}).`, "magic");
     return;
   }
 }
 // heroes for hire who come with the feat: the best list for them, and a random spell from it
 function miRandom(h) {
-  const lists = Object.keys(MI_LISTS).filter(k => miSpells(h, k).length);
+  const lists = miOpenLists(h);
   if (!lists.length) return;
   lists.sort((x, y) => abm(h, MI_LISTS[y].abil) - abm(h, MI_LISTS[x].abil));
   const list = lists[0];
-  h.mi = { list, spell: pick(miSpells(h, list)), abil: MI_LISTS[list].abil };
-  h.miUsed = false;
+  h.mis = miList(h).concat([{ list, spell: pick(miSpells(h, list)), abil: MI_LISTS[list].abil, used: false }]);
 }
-// taking the feat asks for the spell straight away
+// taking the feat asks for the spell straight away (once for each time it was taken)
 {
   const run = async () => {
-    for (const h of (G && G.party) || []) if (!h.dead && hasFeat(h, "magicinit") && !h.mi) await chooseMagicInitiate(h);
+    for (const h of (G && G.party) || [])
+      while (!h.dead && miTaken(h) > miList(h).length && miOpenLists(h).length) await chooseMagicInitiate(h);
     $("tBox").hidden = true;
   };
   const bf = chooseFeats;
@@ -57197,36 +57216,37 @@ function miRandom(h) {
     return r;
   };
 }
-// a long rest brings it back
+// a long rest brings them back
 {
   const base = applyLongRest;
   applyLongRest = async function (...a) {
     const r = await base(...a);
-    if (G) for (const h of G.party) if (h.mi) h.miUsed = false;
+    if (G) for (const h of G.party) for (const e of miList(h)) e.used = false;
     return r;
   };
 }
-// in a fight: its own button, cast without a slot, using the list's ability
+// in a fight: a button for each, cast without a slot, using that list's ability
 if (typeof SKIP_KEYS !== "undefined") SKIP_KEYS.infoBase = 1; // (a save mid-cast keeps the hero's own class info)
 function miRestore(u) {
   if (u && u.infoBase) {
     u.info = u.infoBase;
     delete u.infoBase;
   }
-  if (u) u.miNow = false;
+  if (u) u.miNow = 0;
 }
-function miCast(u) {
-  const s = u.mi.spell;
+function miCast(u, i) {
+  const e = miList(u)[i];
+  if (!e) return;
   miRestore(u);
   // for this cast only: the spell's ability is the Magic Initiate one
   u.infoBase = u.info;
-  u.info = Object.assign(Object.create(u.info), { castAbil: u.mi.abil });
-  u.miNow = true;
+  u.info = Object.assign(Object.create(u.info), { castAbil: e.abil });
+  u.miNow = i + 1;
   u.miStarting = true;
   const saved = u.slots;
   u.slots = []; // (no "which slot?" question: it doesn't use one)
   try {
-    return SPELL_RUN[s](u);
+    return SPELL_RUN[e.spell](u);
   } finally {
     u.slots = saved;
     u.miStarting = false;
@@ -57235,11 +57255,12 @@ function miCast(u) {
 {
   const base = useSlot;
   useSlot = function (h, lvl) {
-    if (h && h.miNow && h.mi) {
-      h.miNow = false;
-      h.miUsed = true;
+    const e = h && h.miNow ? miList(h)[h.miNow - 1] : null;
+    if (e) {
+      h.miNow = 0;
+      e.used = true;
       h.upcast = null;
-      return (SPELLS[h.mi.spell] && SPELLS[h.mi.spell].lvl) || 1;
+      return (SPELLS[e.spell] && SPELLS[e.spell].lvl) || 1;
     }
     return base(h, lvl);
   };
@@ -57277,18 +57298,20 @@ for (const k of Object.keys(SPELL_RUN)) {
   const base = featButtons;
   featButtons = function (u) {
     const B = base(u);
-    if (u && u.side === "h" && u.mi && SPELLS[u.mi.spell] && SPELL_RUN[u.mi.spell] && !u.wild) {
-      const sp = SPELLS[u.mi.spell];
+    if (!u || u.side !== "h" || u.wild) return B;
+    miList(u).forEach((e, i) => {
+      const sp = SPELLS[e.spell];
+      if (!sp || !SPELL_RUN[e.spell]) return;
       const costOK = sp.cost === "bonus" ? C.bonus : hasAction() && C.attacksLeft === 0;
       B.push({
         t: sp.name.toUpperCase(),
         sub: `${sp.cost === "bonus" ? "bonus action" : "action"} · Magic Initiate · ${
-          u.miUsed ? "used: back after a long rest" : "once per long rest"
-        } · ${u.mi.abil.toUpperCase()}${sp.conc ? " · concentration" : ""}`,
-        dis: !costOK || !!u.miUsed || !!(u.st && u.st.raging),
-        f: () => miCast(u)
+          e.used ? "used: back after a long rest" : "once per long rest"
+        } · ${e.abil.toUpperCase()}${sp.conc ? " · concentration" : ""}`,
+        dis: !costOK || !!e.used || !!(u.st && u.st.raging),
+        f: () => miCast(u, i)
       });
-    }
+    });
     return B;
   };
 }
@@ -57336,6 +57359,34 @@ for (const name of ["chooseFeats", "humanFeats", "chooseSubclasses", "learnKnown
       });
     }
     return p;
+  };
+}
+
+// ---------- the character card lists the hero's feats (so they can be checked before choosing another) ----------
+function featsHTML(h) {
+  if (!h || h.side !== "h") return "";
+  const rows = [];
+  let mi = 0;
+  for (const f of h.feats || []) {
+    const F = FEAT_OPTS[f];
+    if (!F) continue;
+    if (f === "magicinit") {
+      const e = miList(h)[mi++];
+      rows.push(
+        e && SPELLS[e.spell]
+          ? `<div class="good"><b>Magic Initiate</b>: ${esc(SPELLS[e.spell].name)} (${esc(MI_LISTS[e.list].name.toLowerCase())}, ${
+              ABIL_NAME[e.abil]
+            }) · ${e.used ? "used, back after a long rest" : "ready"}</div>`
+          : `<div class="good"><b>Magic Initiate</b>: spell not chosen yet</div>`
+      );
+    } else rows.push(`<div class="good"><b>${esc(F.name)}</b>: ${esc(F.desc)}</div>`);
+  }
+  return `<div class="fxlist"><b>Feats</b>${rows.length ? rows.join("") : '<div class="none">None yet.</div>'}</div>`;
+}
+{
+  const base = effectsListHTML;
+  effectsListHTML = function (h) {
+    return base(h) + featsHTML(h);
   };
 }
 
