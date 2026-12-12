@@ -2787,7 +2787,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 12 Dec 2026, 14:00 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 12 Dec 2026, 19:10 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -57184,6 +57184,145 @@ FB_BUTTONS.push({
         if (m.blurUntil) m.tr.flyby = true;
       }
     return g;
+  };
+}
+
+// ================= the way to the final boss =================
+// On the final floor the passage into the boss's hall is made grand: the last stretch of corridor is twice as wide,
+// lined with torches on both walls, with old bones and rune-cut stones along it, and it ends in a pair of great doors.
+// The first time the party comes near (or reaches any other way in), they feel what is waiting and are warned.
+function grandApproach() {
+  const r = G.rooms.find(q => q.fbArena) || G.rooms.find(q => q.role === "boss");
+  if (!r || G.grand) return;
+  const L = G.party.find(h => !h.dead) || G.party[0];
+  if (!L) return;
+  // how far every square is from the party's starting point (through open floor)
+  const dist = new Map();
+  const q = [[L.x, L.y]];
+  dist.set(L.y * G.W + L.x, 0);
+  for (let i = 0; i < q.length; i++) {
+    const [x, y] = q[i];
+    const d = dist.get(y * G.W + x);
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx,
+        ny = y + dy,
+        k = ny * G.W + nx;
+      if (isWall(nx, ny) || dist.has(k)) continue;
+      dist.set(k, d + 1);
+      if (!inRoom(r, nx, ny)) q.push([nx, ny]);
+    }
+  }
+  const ents = entrances(r).filter(e => dist.has(e.y * G.W + e.x));
+  if (!ents.length) return;
+  // the main way in: the nearest one that has room for the grand stretch (the longest of the near ones)
+  const plan = e0 => {
+    // which way the corridor runs away from the hall
+    const out = e0.y < r.y ? [0, -1] : e0.y >= r.y + r.h ? [0, 1] : e0.x < r.x ? [-1, 0] : [1, 0];
+    // the second door goes beside the first, along the hall's wall (whichever side still opens onto the hall)
+    const sides = out[0] === 0 ? [[1, 0], [-1, 0]] : [[0, 1], [0, -1]];
+    const inHall = (x, y) => inRoom(r, x - out[0], y - out[1]);
+    const side = sides.find(([sx, sy]) => inHall(e0.x + sx, e0.y + sy) && inB(e0.x + 2 * sx, e0.y + 2 * sy));
+    if (!side) return null;
+    const [sx, sy] = side;
+    const okCarve = (x, y) =>
+      x >= 1 && y >= 1 && x < G.W - 1 && y < G.H - 1 && !roomOf(x, y) && !G.closets.some(c => c.cells.some(p => p.x === x && p.y === y));
+    // walk the straight stretch outwards from the doors (up to 9 squares, until the corridor turns or opens into a room)
+    const run = [];
+    for (let i = 0; i < 9; i++) {
+      const x = e0.x + out[0] * i,
+        y = e0.y + out[1] * i;
+      if (isWall(x, y) || (i > 0 && roomOf(x, y))) break;
+      if (!okCarve(x + sx, y + sy) && !(i === 0 && inHall(x + sx, y + sy)) && isWall(x + sx, y + sy)) break;
+      run.push({ x, y });
+    }
+    return { e0, out, sx, sy, run, okCarve };
+  };
+  const plans = ents
+    .slice()
+    .sort((a, b) => dist.get(a.y * G.W + a.x) - dist.get(b.y * G.W + b.x))
+    .slice(0, 6)
+    .map(plan)
+    .filter(P => P && P.run.length >= 2);
+  if (!plans.length) return;
+  const best = plans.find(P => P.run.length >= 4) || plans.sort((a, b) => b.run.length - a.run.length)[0];
+  const { e0, sx, sy, run, okCarve } = best;
+  if (run.length < 2) return;
+  G.grand = { cells: [], doors: [] };
+  // widen it
+  for (const p of run) {
+    const x2 = p.x + sx,
+      y2 = p.y + sy;
+    if (isWall(x2, y2) && okCarve(x2, y2)) G.t[y2][x2] = 0;
+    G.ground[p.y][p.x] = G.ground[y2][x2] = 0;
+    G.grand.cells.push({ x: p.x, y: p.y }, { x: x2, y: y2 });
+  }
+  // nothing left lying about in it: no traps, no clutter, no stray doors partway along
+  const inRun = (x, y) => G.grand.cells.some(c => c.x === x && c.y === y);
+  G.objs = G.objs.filter(o => !inRun(o.x, o.y));
+  G.traps = G.traps.filter(t => !inRun(t.x, t.y));
+  G.items = G.items.filter(i => !inRun(i.x, i.y));
+  // the great doors (iron-bound, closed, never locked)
+  for (const p of [{ x: e0.x, y: e0.y }, { x: e0.x + sx, y: e0.y + sy }]) {
+    G.objs.push({ type: "door", x: p.x, y: p.y, open: false, locked: false, iron: true, grand: true });
+    G.grand.doors.push(p);
+  }
+  // torches on both walls, every other square (and on every square if the walls are too broken up for that)
+  const torchAt = p => {
+    const a = { x: p.x - sx, y: p.y - sy },
+      b = { x: p.x + 2 * sx, y: p.y + 2 * sy };
+    for (const [w, l] of [[a, p], [b, { x: p.x + sx, y: p.y + sy }]])
+      if (inB(w.x, w.y) && isWall(w.x, w.y) && !G.torches.some(t => t.x === w.x && t.y === w.y))
+        G.torches.push({ x: w.x, y: w.y, lx: l.x, ly: l.y, grand: true });
+  };
+  for (let i = 1; i < run.length; i += 2) torchAt(run[i]);
+  if (G.torches.filter(t => t.grand).length < 2) run.forEach(torchAt);
+  // old bones of those who came before, and rune-cut stones, against the walls (never in the way of the doors)
+  for (let i = 2; i < run.length; i += 3) {
+    const p = run[i];
+    const c = i % 2 ? { x: p.x + sx, y: p.y + sy } : { x: p.x, y: p.y };
+    if (!objAt(c.x, c.y)) G.objs.push({ type: i % 2 ? "runes" : "oldbones", x: c.x, y: c.y, deco: true, flat: true, grand: true });
+  }
+}
+// standing by the way in, before the fight: you feel it
+function nearBossWay(x, y) {
+  if (G.grand && G.grand.cells.some(c => c.x === x && c.y === y)) return true;
+  const r = G.rooms.find(q => q.fbArena);
+  return !!r && !inRoom(r, x, y) && entrances(r).some(e => Math.abs(e.x - x) + Math.abs(e.y - y) <= 2);
+}
+{
+  const base = genFloor;
+  genFloor = function (...a) {
+    if (G) {
+      G.grand = null;
+      G.fbWarned = false;
+    }
+    const res = base(...a);
+    if (G && !G.demo && typeof isFinalFloor === "function" && isFinalFloor()) {
+      try {
+        grandApproach();
+      } catch (e) {
+        console.warn("grand approach", e);
+      }
+      if (typeof fixTrapSpots === "function") fixTrapSpots(); // (a trap beside the new doors or bones can still be jumped)
+      if (typeof buildTerrain === "function") buildTerrain(); // (repaint the walls and floor around the widened stretch)
+      computeLight();
+    }
+    return res;
+  };
+}
+{
+  const base = onEnter;
+  onEnter = async function (u, x, y, o) {
+    const r = await base(u, x, y, o);
+    if (u && u.side === "h" && !C && G && !G.demo && !G.fbWarned && typeof isFinalFloor === "function" && isFinalFloor() && !(G.fb && G.fb.woke) && nearBossWay(x, y)) {
+      G.fbWarned = true;
+      cam.shake = now();
+      await say(
+        `A chill runs down your spine. Dark energy is pouring out from ${G.grand ? "beyond the great doors" : "the chamber ahead"}: something ancient and powerful waits on the other side. This is the heart of the dungeon. Make ready before you go in.`,
+        3200
+      );
+    }
+    return r;
   };
 }
 
