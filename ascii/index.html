@@ -2787,7 +2787,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 12 Dec 2026, 00:32 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 12 Dec 2026, 12:50 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -9831,7 +9831,18 @@ async function nextTurn() {
       if (u.hp <= 0) continue;
       if (u.boss) u.legend = 2;
       if (await conditionTurn(u)) continue;
-      if (await monsterPreTurn(u)) continue;
+      // a prone monster stands up at the start of its turn (half its movement), whoever is steering it this turn
+      // (bosses, guardians and fleeing or talking monsters take their turns their own way and used to stay lying down)
+      if (u.st.prone && !u.st.paralysed && !u.st.grappled && !u.st.restrained && u.hp > 0) {
+        delete u.st.prone;
+        u.halfMove = true;
+        float(u, "STANDS", "#ffffff");
+        log(`The ${esc(u.name)} gets back to its feet (half movement).`, "miss");
+      }
+      if (await monsterPreTurn(u)) {
+        delete u.halfMove;
+        continue;
+      }
     }
     if (fireAt(u.x, u.y)) {
       busy = true;
@@ -11587,10 +11598,11 @@ async function monsterTurn(m) {
   const T = m.tr;
   await wait(200);
   let move = m.speed;
-  if (m.st.prone) {
+  if (m.st.prone || m.halfMove) {
+    if (m.st.prone) float(m, "STANDS", "#ffffff");
     delete m.st.prone;
+    delete m.halfMove;
     move = Math.floor(move / 2);
-    float(m, "STANDS", "#ffffff");
   }
   if (m.st.grappled || m.st.paralysed) move = 0;
   if (m.st.restrained) {
@@ -19424,7 +19436,7 @@ function drawSmoke(camX, camY, t) {
   for (const k of G.smoke.keys()) {
     const x = k % G.W,
       y = (k / G.W) | 0;
-    if (!G.explored[y][x]) continue;
+    if (!G.explored[y] || !G.explored[y][x]) continue; // (smoke left over from a bigger map)
     const sx = x * TS - camX,
       sy = y * TS - camY,
       o = Math.sin(t / 400 + x * 1.7 + y) * 2;
@@ -61816,7 +61828,7 @@ function a3TileColours() {
           dy = tc.ly - tc.y;
         addL(tc.x + 0.5 + dx * 0.62, tc.y + 0.5 + dy * 0.62, a3TorchLow(tc) ? 0.6 : 1.1, 7.5, [1.35, 0.78, 0.38], 1.25, n);
       });
-      G.dropLights.forEach((l, n) => addL(l.x + 0.5, l.y + 0.5, 0.6, 5, [1.3, 0.85, 0.45], 1.1, n + 20));
+      G.dropLights.forEach((l, n) => addL(l.x + 0.5, l.y + 0.5, 0.75, 7, [1.35, 0.84, 0.44], 1.35, n + 20)); // (a torch on the floor)
       for (const o of G.objs)
         if (o.type === "forge" && !o.gone) addL(o.x + 0.5, o.y + 0.7, 0.7, 7, [1.6, 0.75, 0.3], 1.4, o.x * 7 + o.y);
         else if (o.type === "campfire" && o.duoFire && !o.gone) addL(o.x + 0.5, o.y + 0.5, 0.5, 5, [1.5, 0.8, 0.35], 1.2, o.x * 7 + o.y);
