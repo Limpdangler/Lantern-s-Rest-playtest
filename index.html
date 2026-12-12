@@ -2787,7 +2787,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 12 Dec 2026, 12:50 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 12 Dec 2026, 14:00 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -8602,6 +8602,7 @@ async function dealDamage(u, amt, type, o) {
   // magic items: fire immunity, poison resistance
   if (u && u.side === "h" && type === "fire" && gearFx(u).fireImm && amt > 0) {
     float(u, "IMMUNE", "#ffb070");
+    log(`${esc(u.nick || u.name)} takes no damage: their gear makes them immune to fire.`, "miss");
     return 0;
   }
   if (u && u.side === "h" && type === "poison" && gearFx(u).poisonRes) amt = Math.floor(amt / 2);
@@ -8632,6 +8633,7 @@ async function dealDamageBasics(u, amt, type, o) {
   const tr = u.side === "m" ? u.tr : null;
   if (tr && tr.immune && tr.immune.includes(type)) {
     float(u, "IMMUNE", "#ffffff");
+    if (amt > 0) log(`The ${esc(u.name)} takes no damage: it's immune to ${esc(type || "that")} damage.`, "miss");
     return 0;
   }
   if (tr && tr.resist && tr.resist.includes(type)) n = Math.floor(n / 2);
@@ -8639,9 +8641,11 @@ async function dealDamageBasics(u, amt, type, o) {
     n *= 2;
     float(u, "WEAK!", "#ffe060");
   }
+  let why = "";
   {
     const e = await fireAsync("damageIn", { u, n, type, o });
     n = e.n;
+    why = e.why || "";
   }
   if (u.st.asleep) {
     delete u.st.asleep;
@@ -8649,6 +8653,9 @@ async function dealDamageBasics(u, amt, type, o) {
   }
   if (n <= 0) {
     float(u, "0", "#ffffff");
+    // say so in the log (the attack line above shows the damage rolled, before anything stopped it)
+    if (amt > 0 && why !== "logged")
+      log(`${u.side === "m" ? "The " + esc(u.name) : esc(u.nick || u.name)} takes no damage${why ? ": " + esc(why) : ""}.`, "miss");
     hud();
     return 0;
   }
@@ -20043,6 +20050,7 @@ effect("shieldSunder", "Sunder Shield: the next attack that hits does no damage,
     if (!C || !c.o.attack || c.n <= 0 || !u.st.sunder || !hasShield(u)) return;
     delete u.st.sunder;
     c.n = 0;
+    c.why = "logged";
     fx.push({ type: "ring", u, col: "#d0b080", t: now() });
     const keeps = hasFeat(u, "shieldmaster") && Math.random() < 0.5;
     if (!keeps) {
@@ -26402,15 +26410,17 @@ function buildPanel() {
   // stuck (webbed, grabbed, in a pit): the way out goes first
   const isEscape = o => o.escape || /^(ESCAPE|CLIMB OUT|BREAK FREE)/.test(o.t || "");
   const esc0 = ab.filter(isEscape).concat(fb.filter(isEscape));
+  // the most important thing in the room (the Lich King's coffins and phylactery, say) goes next, before the weapons
+  const tops = ab.filter(o => o.top && !isEscape(o));
   const fb2 = fb.filter(o => !isEscape(o)),
-    ab2 = ab.filter(o => !isEscape(o));
+    ab2 = ab.filter(o => !isEscape(o) && !o.top);
   const list0 =
     C.panel === "main"
-      ? esc0.concat(weapons, fb2, ab2)
+      ? esc0.concat(tops, weapons, fb2, ab2)
       : C.panel === "skills"
         ? fb2
         : C.panel === "actions"
-          ? esc0.concat(weapons, ab2)
+          ? esc0.concat(tops, weapons, ab2)
           : itemTiles;
   // what you can still do this turn comes first; greyed-out options move to the back (in the same order as before)
   const list = list0.filter(o => !o.dis).concat(list0.filter(o => o.dis));
@@ -53038,6 +53048,7 @@ effect("fbNonMagic", "Final bosses shrug off ordinary weapons (unless the lanter
     }
     if (u.tr.nmImmune) {
       c.n = 0;
+      c.why = "logged";
       float(u, "NO EFFECT", "#c8c8d8");
       log(`Ordinary weapons can't hurt the ${esc(u.name)}. Strike from inside the lantern's light, or with magic.`, "miss");
     } else {
@@ -53256,7 +53267,10 @@ const FB_BUTTONS = []; // { when(u) -> obj|null, make(u, o) -> button }
       if (C && u && u.side === "h" && G.fb && !u.wild)
         for (const F of FB_BUTTONS) {
           const o = F.when(u);
-          if (o) B.push(F.make(u, o));
+          if (!o) continue;
+          // (the most important ones, like the Lich King's coffins and phylactery, go first)
+          if (F.top) B.unshift(Object.assign(F.make(u, o), { top: true }));
+          else B.push(F.make(u, o));
         }
     } catch (e) {
       console.warn(e);
@@ -53563,6 +53577,53 @@ D2_DRAW.forcewall = (f, o, t) => {
 };
 const LICH_SKEL = { name: "Skeleton Guard", sprite: "skelguard", hp: 13, ac: 15, hit: 4, dmg: "1d8+2", range: 1, speed: 6, dmgL: true };
 const LICH_WIGHT = { name: "Wight", sprite: "wight", hp: 30, hpL: 4, ac: 14, hit: 5, dmg: "1d8+3", range: 1, speed: 6, dmgL: true };
+// his phylactery is uncovered (or someone's hitting it): the Lich King drops everything to stop them. His servants close
+// in on that hero, his spells all go their way, and if he can (not in the lantern's light) he blinks right beside them
+// and grabs them with his Paralysing Touch.
+function lichThreat() {
+  const ph = G.objs.find(o => o.phyl && o.phylOut && !o.smashed);
+  if (!ph || !G.fb) return null;
+  let t = G.fb.phylThreat;
+  if (!t || t.dead || t.down || t.hp <= 0 || t.st.hidden || cheb(t, ph) > 3) t = null;
+  if (!t) t = heroesUp().filter(h => !h.st.hidden && cheb(h, ph) <= 2).sort((a, c) => cheb(a, ph) - cheb(c, ph))[0] || null;
+  return t;
+}
+async function lichDefend(m, b) {
+  const t = lichThreat();
+  if (!t) return false;
+  const who = t.nick || "the " + t.name;
+  if (G.fb.phylRaged !== t) {
+    G.fb.phylRaged = t;
+    await fbSay(m, `"GET AWAY FROM THAT!" The Lich King turns all his fury on ${who}!`, 1300);
+  }
+  // not next to them: blink to their side (he can't in the lantern's light), or blast them from where he stands
+  if (cheb(m, t) > 1) {
+    let spot = null;
+    if (!fbLanternNear(m))
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+        const x = t.x + dx,
+          y = t.y + dy;
+        if (inB(x, y) && !isWall(x, y) && !unitAt(x, y) && !objAt(x, y)) {
+          spot = { x, y };
+          break;
+        }
+      }
+    if (spot) {
+      fbPlace(m, spot);
+      await fbSay(m, `The Lich King blinks across the hall in a burst of green fire and appears right beside ${who}!`, 1100);
+    } else if (los(m.x, m.y, t.x, t.y) && cheb(m, t) <= 10) {
+      await fbSay(m, `The Lich King hurls a wave of necrotic power at ${who}! (Constitution save, DC ${m.gdc})`);
+      await fbBlast(m, inRadius(t, 2), "con", `${b.L >= 5 ? 4 : 3}d8+${b.dmgB}`, "necrotic");
+      return true;
+    } else return false;
+  }
+  // right beside them: the Paralysing Touch (twice for the Archmage)
+  for (let i = 0; i < (m.version === "archmage" ? 2 : 1); i++) {
+    if (t.dead || t.down || t.hp <= 0 || cheb(m, t) > 1) break;
+    await attack(m, t, weaponOf(m), {});
+  }
+  return true;
+}
 FB.lich = {
   key: "lich",
   name: "the Lich King",
@@ -53606,6 +53667,8 @@ FB.lich = {
   helpers: (v, b, i) => (b.N >= 3 && i === 0 ? LICH_WIGHT : LICH_SKEL),
   helperMod: (v, b) => (v === "necro" ? 2 : Math.min(2, b.helpers) - b.helpers),
   async turn(m, b) {
+    // his phylactery is out in the open: nothing matters more than the hero at it
+    if (await lichDefend(m, b)) return true;
     // the Necromancer: the graves give up a skeleton every round (up to a limit), and the fallen don't stay down
     if (m.version === "necro") {
       const mine = G.mons.filter(q => q.gid === m.gid && q.fbHelper && fbAlive(q)).length;
@@ -53675,9 +53738,17 @@ FB.lich = {
           continue;
         }
       }
+      // with a hero right next to him he doesn't fire rays (they'd have disadvantage): the Paralysing Touch instead
+      if (adj.length) {
+        if (!big) {
+          await attack(m, fbPick(m, adj), weaponOf(m), {});
+          used = true;
+        }
+        continue;
+      }
       // a cantrip at someone else
       const t = fbPick(m, fbFoes(m, 10));
-      if (t && (!big || !adj.length)) {
+      if (t) {
         await attack(m, t, fbRayW("Ray of Frost", fbDice(b, "3d8", "2d8"), "cold", 10), {
           onHit: async tt => {
             tt.st.slowed = Math.max(tt.st.slowed || 0, 1);
@@ -53692,7 +53763,8 @@ FB.lich = {
   },
   legend: m => [
     {
-      can: () => fbFoes(m, 10).length > 0,
+      // (not with someone right next to him: that's what the touch is for)
+      can: () => fbFoes(m, 10).length > 0 && !heroesUp().some(h => cheb(h, m) <= 1),
       async run(m, b) {
         const t = fbPick(m, fbFoes(m, 10));
         await legSay(`The Lich King flicks a ray of frost at the ${t.name}.`);
@@ -53709,6 +53781,18 @@ FB.lich = {
           frighten(t, m, m.gdc);
           float(t, "FRIGHTENED", "#ffffff");
         }
+      }
+    },
+    {
+      // Paralysing Touch (2 legendary actions) on someone next to him
+      can: () => heroesUp().some(h => cheb(h, m) <= 1),
+      cost: 2,
+      w: 2,
+      async run(m, b) {
+        const t = fbPick(m, heroesUp().filter(h => cheb(h, m) <= 1));
+        if (!t) return;
+        await legSay(`The Lich King lashes out at the ${t.name} with a freezing, withering touch.`);
+        await attack(m, t, weaponOf(m), {});
       }
     },
     {
@@ -53761,6 +53845,11 @@ FB.lich = {
   ],
   bloodName: "The Soul Jar",
   async bloodied(m, b) {
+    if (!G.objs.some(o => o.phyl && !o.smashed)) {
+      // (the party already found and smashed it)
+      await fbSay(m, "The Lich King reaches for his soul... and finds only shards. \"NO! What have you DONE?\" Nothing is holding him together now.", 2200);
+      return;
+    }
     m.soulJar = true;
     G.fb.phylSeen = true;
     await fbSay(
@@ -53797,8 +53886,11 @@ effect("lichSoul", "The Lich King's soul jar, and his Counterspell", {
     const u = c.u,
       o = c.o || {};
     if (!u || u.fbKey !== "lich") return;
+    // (his soul jar only protects him while the phylactery is whole: smashing it early, before he's bloodied, counts too)
+    if (u.soulJar && !G.objs.some(q => q.phyl && !q.smashed)) u.soulJar = false;
     if (u.soulJar && c.type !== "force" && c.n > 0) {
       c.n = 0;
+      c.why = "his soul is safe in the phylactery, so only force damage hurts him until it's smashed";
       float(u, "SOUL JAR", "#7ad88a");
       return;
     }
@@ -53812,8 +53904,9 @@ effect("lichSoul", "The Lich King's soul jar, and his Counterspell", {
           u.cs2 = C.round;
         }
         c.n = 0;
+        c.why = "logged";
         float(u, "COUNTERSPELL", "#a0c8ff");
-        log(`The Lich King counterspells! The magic unravels before it touches him.`, "magic");
+        log(`The Lich King counterspells! The magic unravels before it touches him (no damage).`, "magic");
       }
     }
   }
@@ -53843,6 +53936,7 @@ effect("lichSoul", "The Lich King's soul jar, and his Counterspell", {
 }
 // finding and smashing the phylactery
 FB_BUTTONS.push({
+  top: true,
   when: u => G.fb.key === "lich" && adjObj(u, "coffin", o => o.fbCoffin && !o.fbOpened),
   make: (u, o) => ({
     t: "OPEN THE STONE COFFIN",
@@ -53857,16 +53951,18 @@ FB_BUTTONS.push({
         o.phylOut = true;
         o.phylHp = 12 + 3 * (G.level || 1);
         G.fb.phylSeen = true;
-        await say(`The ${u.name} heaves the lid aside. Inside, a jewelled box pulses with green light: the PHYLACTERY!`, 1300);
+        G.fb.phylThreat = u;
+        await say(`${u.nick || "The " + u.name} heaves the lid aside. Inside, a jewelled box pulses with green light: the PHYLACTERY!`, 1300);
       } else if (G.fb.version === "necro" && Math.random() < 0.4) {
-        await say(`The ${u.name} heaves the lid aside... and a skeleton sits up inside!`, 1000);
+        await say(`${u.nick || "The " + u.name} heaves the lid aside... and a skeleton sits up inside!`, 1000);
         await fbSummon(fbBoss(true), LICH_SKEL, 1, { at: o, extra: true });
-      } else await say(`The ${u.name} heaves the lid aside. Only dust and old bones.`, 900);
+      } else await say(`${u.nick || "The " + u.name} heaves the lid aside. Only dust and old bones.`, 900);
       afterAction();
     }
   })
 });
 FB_BUTTONS.push({
+  top: true,
   when: u => G.fb.key === "lich" && adjObj(u, "coffin", o => o.phylOut && !o.smashed),
   make: (u, o) => ({
     t: "SMASH THE PHYLACTERY",
@@ -53876,11 +53972,12 @@ FB_BUTTONS.push({
     f: async () => {
       busy = true;
       C.actions--;
+      G.fb.phylThreat = u;
       const w = weaponOf(u);
       const n = roll(w.dice || "1d6").total + Math.max(abm(u, "str"), abm(u, "dex"), 0) + (w.spell ? abm(u, u.info.castAbil || "int") : 0);
       o.phylHp -= n;
       fx.push({ type: "boom", x: o.x, y: o.y, t: now() });
-      if (o.phylHp > 0) await say(`The ${u.name} smashes at the phylactery! (${n}) It cracks, but holds.`, 900);
+      if (o.phylHp > 0) await say(`${u.nick || "The " + u.name} smashes at the phylactery! (${n} damage) It cracks, but holds. ${o.phylHp} left.`, 900);
       else {
         o.smashed = true;
         const L = G.mons.find(q => q.fbKey === "lich" && fbAlive(q));
@@ -53895,6 +53992,79 @@ FB_BUTTONS.push({
     }
   })
 });
+// or shoot at it from a distance once it's out of the coffin: a bow, a thrown weapon or an attack spell, rolled against
+// its AC like any object (the smash, from right next to it, always lands)
+const PHYL_AC = 13;
+function phylShots(u, o) {
+  const d = cheb(u, o);
+  if (d <= 1 || !los(u.x, u.y, o.x, o.y)) return [];
+  return ["main", "alt"]
+    .map(k => weaponOf(u, k))
+    .filter((w, i, a) => w && a.indexOf(w) === i && w.dice && !w.save && !w.heal && (!w.melee || w.thrown) && (w.range || 1) >= d);
+}
+FB_BUTTONS.push({
+  top: true,
+  when: u => G.fb.key === "lich" && G.objs.find(o => o.phyl && o.phylOut && !o.smashed && phylShots(u, o).length),
+  make: (u, o) => {
+    const w = phylShots(u, o)[0];
+    return {
+      t: `${w.spell ? "CAST AT" : w.thrown ? "THROW AT" : "SHOOT AT"} THE PHYLACTERY`,
+      icon: "attack",
+      sub: `Action · ${w.name} (+${atkBonus(u, w)} vs AC ${PHYL_AC}) · ${o.phylHp} left to break`,
+      dis: !hasAction(),
+      f: async () => {
+        busy = true;
+        C.actions--;
+        G.fb.phylThreat = u;
+        const r = d20(false, false, u);
+        const tot = r.r + atkBonus(u, w);
+        fx.push({ type: "shot", from: { x: u.x, y: u.y }, to: { x: o.x, y: o.y }, t: now(), col: w.spell ? "#c0a0ff" : "#d8d0b0" });
+        await wait(200);
+        const who = u.nick || "The " + u.name;
+        if (r.r === 1 || (r.r !== 20 && tot < PHYL_AC)) {
+          await say(`${who} aims at the phylactery with the ${w.name}: ${r.r}${atkBonus(u, w) >= 0 ? "+" : ""}${atkBonus(u, w)} = ${tot} vs AC ${PHYL_AC}. A miss!`, 900);
+        } else {
+          let n = roll(w.dice).total + (r.r === 20 ? roll(w.dice).total : 0) + Math.max(0, dmgBonus(u, w));
+          n = Math.max(1, n);
+          o.phylHp -= n;
+          fx.push({ type: "boom", x: o.x, y: o.y, t: now() });
+          if (o.phylHp > 0)
+            await say(`${who} hits the phylactery with the ${w.name}! (${tot} vs AC ${PHYL_AC}: ${n} damage) It cracks, but holds. ${o.phylHp} left.`, 1000);
+          else {
+            o.smashed = true;
+            const L = G.mons.find(q => q.fbKey === "lich" && fbAlive(q));
+            cam.shake = now();
+            await say("The phylactery SHATTERS! A shriek tears through the hall. The Lich King's soul has nowhere left to run.", 1600);
+            if (L) {
+              L.soulJar = false;
+              float(L, "MORTAL", "#ff7a6a");
+            }
+          }
+        }
+        afterAction();
+      }
+    };
+  }
+});
+// his spells and his servants go for whoever is at the phylactery
+{
+  const base = fbScore;
+  fbScore = function (m, h) {
+    const s = base(m, h);
+    return m && m.fbKey === "lich" && G.fb && G.fb.key === "lich" && h === lichThreat() ? s + 20 : s;
+  };
+}
+{
+  const base = targetsOf;
+  targetsOf = function (m) {
+    const T = base(m);
+    if (!m || !G.fb || G.fb.key !== "lich" || !C) return T;
+    const L = G.mons.find(q => q.fbKey === "lich" && fbAlive(q));
+    if (!L || m === L || m.gid !== L.gid) return T;
+    const t = lichThreat();
+    return t && T.includes(t) && cheb(m, t) <= 12 ? [t] : T;
+  };
+}
 // the phylactery glows (once seen, or near the lantern)
 {
   const base = D2_DRAW.coffin;
@@ -54175,6 +54345,7 @@ effect("antiMagic", "The anti-magic cone: no spells work inside it", {
     if (!spell || o.src.fbKey === "eye") return;
     if (inCone(c.u) || inCone(o.src)) {
       c.n = 0;
+      c.why = "logged";
       float(c.u, "NO MAGIC", "#c0a0ff");
       log("The anti-magic cone swallows the spell.", "miss");
     }
@@ -56625,6 +56796,7 @@ effect("dragonHide", "The Shadow Dragon and the light", {
     const glow = lanternGlowAt(u.x, u.y) || (u.lastDark && bearerOf() && cheb(bearerOf(), u) <= 2);
     if (u.lastDark && !glow) {
       c.n = 0;
+      c.why = "logged";
       float(u, "ONLY THE LIGHT", "#c8c0ff");
       log("Only the lantern's light can wound the Shadow Dragon now.", "miss");
       return;
