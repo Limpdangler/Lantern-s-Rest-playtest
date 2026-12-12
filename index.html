@@ -2787,7 +2787,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 11 Dec 2026, 13:30 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 12 Dec 2026, 00:32 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -51546,7 +51546,7 @@ function lightHandTorch(h) {
   if (G.vis !== undefined) fov();
   hud();
   float(h, "TORCH LIT", "#ffb040");
-  return `The ${h.name} lights a torch. It takes a hand: ${twoHanded(weaponOf(h, "main")) ? `they'll fight with their ${weaponOf(h, "alt").name} while they hold it, ` : ""}and no shield while it's lit.`;
+  return `${h.nick || "The " + h.name} lights a torch. It takes a hand: ${twoHanded(weaponOf(h, "main")) ? `they'll fight with their ${weaponOf(h, "alt").name} while they hold it, ` : ""}and no shield while it's lit.`;
 }
 function putOutHandTorch(h) {
   if (!h.torch) return;
@@ -51566,8 +51566,8 @@ function putOutHandTorch(h) {
           h.torch.fuel -= n;
           if (h.torch.fuel <= 0) {
             h.torch = null;
-            log(`${esc(h.name)}'s torch burns out.`, "miss");
-            if (mode === "explore") toast(`The ${h.name}'s torch gutters and burns out.`);
+            log(`${esc(h.nick || h.name)}'s torch burns out.`, "miss");
+            if (mode === "explore") toast(`${h.nick ? h.nick + "'s" : "The " + h.name + "'s"} torch gutters and burns out.`);
           }
         }
     } catch (e) {}
@@ -51620,7 +51620,7 @@ function torchButtons(h, inFight) {
         if (inFight) C.objUsed = true;
         putOutHandTorch(h);
         if (inFight) buildPanel();
-        else toast(`The ${h.name} puts the torch out (it can be lit again).`);
+        else toast(`${h.nick || "The " + h.name} puts the torch out (it can be lit again).`);
       }
     });
   } else if (!why || why === "they're down") {
