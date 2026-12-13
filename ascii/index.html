@@ -2787,7 +2787,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 13 Dec 2026, 17:04 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 13 Dec 2026, 21:51 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -8557,7 +8557,7 @@ async function attackInner(a, t, w, o) {
     if (trip && !t.st.prone && !isLargeUnit(t) && !(typeof proneImmune === "function" && proneImmune(t))) {
       const s = saveRoll(t, "str", trip);
       if (!s.ok) {
-        t.st.prone = true;
+        inflict(t, "prone", true);
         float(t, "PRONE", "#ffffff");
         await say(`The ${t.name} is knocked prone! (${s.txt})`, 850);
       }
@@ -8566,12 +8566,12 @@ async function attackInner(a, t, w, o) {
       const s = saveRoll(t, "con", a.tr.poison.dc);
       const pd = roll(a.tr.poison.dice).total;
       const amt = s.ok ? Math.floor(pd / 2) : pd;
-      if (!s.ok) t.st.poisoned = 3;
+      if (!s.ok) inflict(t, "poisoned", 3);
       await say(`Venom! ${s.txt}: ${amt} poison damage${s.ok ? "" : " and poisoned"}.`, 900);
       await dealDamage(t, amt, "poison", { src: a });
     }
     if (a.side === "m" && a.tr.adhesive && !t.st.restrained && t.hp > 0) {
-      t.st.restrained = { dc: a.tr.adhesive, by: "mimic", src: a };
+      inflict(t, "restrained", { dc: a.tr.adhesive, by: "mimic", src: a });
       float(t, "STUCK", "#ffffff");
       await say(`The ${t.name} is stuck fast to the ${a.name}!`, 850);
     }
@@ -8941,7 +8941,7 @@ async function onEnter(u, x, y, o) {
     const s = saveRoll(u, "dex", 12);
     if (s.ok) await say(`The cracked floor gives way, but the ${u.name} scrambles clear! (${s.txt})`, 900);
     else {
-      u.st.prone = true;
+      inflict(u, "prone", true);
       await say(`The floor collapses under the ${u.name}! (${s.txt})`, 900);
       await dealDamage(u, roll("2d6").total, "bludgeoning", {});
       res.stop = true;
@@ -8954,7 +8954,7 @@ async function onEnter(u, x, y, o) {
   ) {
     const s = saveRoll(u, "dex", 10);
     if (!s.ok) {
-      u.st.prone = true;
+      inflict(u, "prone", true);
       float(u, "SLIP!", "#ffffff");
       await say(`The ${u.name} slips on the oil and falls prone! (${s.txt})`, 850);
       res.stop = true;
@@ -8999,7 +8999,7 @@ async function triggerTrap(t, u) {
       if (u.hp > 0 && !u.down && !(u.tr && u.tr.immune && u.tr.immune.includes("poison"))) {
         const s = saveRoll(u, "con", 11);
         if (!s.ok) {
-          u.st.poisoned = 3;
+          inflict(u, "poisoned", 3);
           await say(`The darts were poisoned! (${s.txt})`, 800);
         }
       }
@@ -9018,7 +9018,7 @@ async function triggerTrap(t, u) {
       await say(`A pit trap! ${who} leaps clear as the floor drops away into darkness. (${s.txt})`, 950);
       return true;
     }
-    u.st.prone = true;
+    inflict(u, "prone", true);
     await say(`A pit trap! ${who} falls in. (${s.txt})`, 950);
     await dealDamage(u, roll(`${trapN()}d6`).total, "bludgeoning", { trap: true, fall: true });
     return true;
@@ -9312,7 +9312,7 @@ async function pushUnit(u, dx, dy, n) {
     await wait(150);
     fov();
     if (fe > elevAt(nx, ny) && !isRamp(nx, ny)) {
-      u.st.prone = true;
+      inflict(u, "prone", true);
       await say(`The ${u.name} is knocked off the ledge!`, 750);
       await dealDamage(u, roll("1d6").total, "bludgeoning", { fall: true });
     }
@@ -9362,7 +9362,7 @@ async function shove(a, t, choice) {
         ? "push"
         : "prone";
   if (choice === "prone") {
-    t.st.prone = true;
+    inflict(t, "prone", true);
     float(t, "PRONE", "#ffffff");
     await say(`The ${a.name} knocks the ${t.name} to the ground!`, 850);
     return true;
@@ -9807,7 +9807,7 @@ async function nextTurn() {
       delete u.st.surprised;
       // a natural 20 brings them back up: they take this turn (from the floor)
       if (u.down || u.dead) continue;
-      u.st.prone = true;
+      inflict(u, "prone", true);
       busy = false;
     }
     // a turn can be lost (surprise, sleep, a hold or a grip): the start-of-turn steps below still happen
@@ -11007,7 +11007,7 @@ const SPELL_RUN = {
         for (const v of list) {
           const s = saveRoll(v, "str", dc);
           if (!s.ok) {
-            v.st.restrained = { dc, by: "entangle", src: u };
+            inflict(v, "restrained", { dc, by: "entangle", src: u });
             n++;
             float(v, "TANGLED", "#8aff7a");
           } else float(v, "SAVED", "#ffffff");
@@ -11689,7 +11689,7 @@ async function monsterTurn(m) {
       const r = rnd(20) + 5;
       await dice(t, r - 5, null);
       if (r >= acOf(t)) {
-        t.st.restrained = { dc: 12, by: "web", src: m };
+        inflict(t, "restrained", { dc: 12, by: "web", src: m });
         float(t, "WEBBED", "#ffffff");
         await say(
           `The ${m.name} spits a web: ${r} vs AC ${acOf(t)}. The ${t.name} is stuck! (Escape DC 12)`,
@@ -14895,7 +14895,7 @@ async function restNow(long, collapsed) {
     if (camp.owl) log("The owl hoots a warning from its perch: something is coming!", "lv");
     for (const h of G.party) {
       if (h.dead || h.down) continue;
-      if (long && h !== w) h.st.prone = true;
+      if (long && h !== w) inflict(h, "prone", true);
       if (long && camp.armourOff && armoured(h)) h.armourOff = true;
       if (!spotted && !hasFeat(h, "alert")) h.st.surprised = true;
     }
@@ -15048,7 +15048,7 @@ async function chestTrap(o, h) {
   const dm = roll("2d4").total;
   await say(`A needle jabs out of the lock! ${s.txt}.`, 1000, true);
   await dealDamage(h, s.ok ? Math.floor(dm / 2) : dm, "poison", {});
-  if (!s.ok && !h.down) h.st.poisoned = 3;
+  if (!s.ok && !h.down) inflict(h, "poisoned", 3);
 }
 
 const maxShort = () => (hasUp("healer") ? 3 : 2);
@@ -15747,8 +15747,7 @@ Object.assign(SPELL_RUN, {
         for (const m of l) {
           if (m.hp > pool) break;
           pool -= m.hp;
-          m.st.asleep = true;
-          m.st.prone = true;
+          if (inflict(m, "asleep", true)) inflict(m, "prone", true);
           float(m, "ZZZ", "#c0a0ff");
           n++;
         }
@@ -15786,7 +15785,7 @@ Object.assign(SPELL_RUN, {
               if (tt.hp <= 0) return;
               const s = saveRoll(tt, "con", spellDC(u));
               if (!s.ok) {
-                tt.st.poisoned = 2;
+                inflict(tt, "poisoned", 2);
                 float(tt, "POISONED", "#8aff7a");
               }
             }
@@ -16003,7 +16002,7 @@ async function subAfterHit(a, t, w) {
   if (k === "trip") {
     const s = saveRoll(t, "str", dc);
     if (!s.ok && !(t.tr && t.tr.large)) {
-      t.st.prone = true;
+      inflict(t, "prone", true);
       float(t, "PRONE", "#ffffff");
     }
     await say(`Trip Attack: ${s.ok ? "it keeps its footing" : "knocked prone"}! (${s.txt})`, 850);
@@ -17969,18 +17968,18 @@ async function grappleThrow(u, t, x, y) {
   fx.push({ type: "shot", from: { x: t.x, y: t.y }, to: { x: tx, y: ty }, t: now(), col: "#ffffff" });
   t.x = tx;
   t.y = ty;
-  t.st.prone = true;
+  inflict(t, "prone", true);
   cam.shake = now();
   await say(`The ${u.name} hoists the ${t.name} overhead and HURLS it! (${a.total} vs ${d})`, 1000);
   await dealDamage(t, roll("1d6").total + abm(u, "str"), "bludgeoning", { src: u });
   if (land && land !== t && land.hp > 0) {
-    land.st.prone = true;
+    inflict(land, "prone", true);
     await dealDamage(land, roll("1d6").total, "bludgeoning", { src: u });
   }
   if (t.hp > 0) {
     const o = objAt(tx, ty);
     if (G.objs.some(q => q.type === "web" && !q.gone && q.x === tx && q.y === ty)) {
-      t.st.restrained = { dc: 12, by: "web" };
+      inflict(t, "restrained", { dc: 12, by: "web" });
       float(t, "WEBBED", "#ffffff");
     }
     await onEnter(t, tx, ty, {});
@@ -18746,7 +18745,7 @@ effect("coatedWeapon", "Poison or acid on a weapon: used up by the next attack",
     if (coat.type === "poison") {
       const s = saveRoll(t, "con", 12);
       if (!s.ok && !(t.tr && t.tr.immune && t.tr.immune.includes("poison"))) {
-        t.st.poisoned = 2;
+        inflict(t, "poisoned", 2);
         msg += " and it's poisoned";
       }
       msg += ` (${s.txt})`;
@@ -19184,7 +19183,7 @@ function rules2Buttons(u) {
           const a = await check(u, "athletics", 0, { quiet: true });
           const d = rnd(20) + Math.max(skillBonus(t, "athletics"), skillBonus(t, "acrobatics"));
           if (a.total >= d) {
-            t.st.grappled = { by: u };
+            inflict(t, "grappled", { by: u });
             float(t, "GRAPPLED", "#ffffff");
             await say(`The ${u.name} grabs the ${t.name} and holds on! (${a.total} vs ${d})`, 900);
           } else await say(`The ${t.name} slips out of reach. (${a.total} vs ${d})`, 800);
@@ -19209,7 +19208,7 @@ function rules2Buttons(u) {
             fx.push({ type: "boom", x: t.x, y: t.y, t: now() });
             const s = saveRoll(t, "con", 12);
             if (!s.ok) {
-              t.st.blinded = C.round + 1;
+              inflict(t, "blinded", C.round + 1);
               float(t, "BLINDED", "#ffffff");
             }
             await say(`A blinding flash! (${s.txt})`, 800);
@@ -19330,7 +19329,7 @@ Object.assign(SPELL_RUN, {
         useSlot(u, 2);
         const s = saveRoll(t, "wis", spellDC(u));
         if (!s.ok) {
-          t.st.paralysed = { dc: spellDC(u), by: u };
+          inflict(t, "paralysed", { dc: spellDC(u), by: u });
           startConc(u, { type: "hold", name: "Hold Person", target: t });
           float(t, "PARALYSED", "#d0a0ff");
           await say(`The ${t.name} freezes rigid! (${s.txt}) Melee hits on it are critical.`, 1000);
@@ -19475,7 +19474,7 @@ async function triggerNewTrap(t, u) {
       if (!v.dead && !(v.side === "m" && v.hp <= 0) && !(v.side === "h" && v.down) && cheb(v, t) <= 1) {
         const s = saveRoll(v, "con", 12);
         const dm = roll(`${trapN()}d6`).total;
-        if (!s.ok && !(v.tr && v.tr.immune && v.tr.immune.includes("poison"))) v.st.poisoned = 3;
+        if (!s.ok && !(v.tr && v.tr.immune && v.tr.immune.includes("poison"))) inflict(v, "poisoned", 3);
         log(`${esc(v.name)}: ${s.txt}.`, "hurt");
         await dealDamage(v, s.ok ? Math.floor(dm / 2) : dm, "poison", {});
       }
@@ -20578,7 +20577,7 @@ effect("monkCombat", "Monk: Shadow Step advantage, stunned targets, Open Hand fl
     if (a.sub === "openhand" && C && C.flurry && !t.st.prone) {
       const s = saveRoll(t, "dex", dc);
       if (!s.ok) {
-        t.st.prone = true;
+        inflict(t, "prone", true);
         float(t, "PRONE", "#ffffff");
       }
       log(`Open Hand: the ${esc(t.name)} ${s.ok ? "keeps its feet" : "is knocked prone"} (${s.txt}).`, "hit");
@@ -20596,7 +20595,7 @@ effect("monkCombat", "Monk: Shadow Step advantage, stunned targets, Open Hand fl
       a.res.ki--;
       const s = saveRoll(t, "con", dc);
       if (!s.ok) {
-        t.st.stunned = true;
+        inflict(t, "stunned", true);
         float(t, "STUNNED", "#ffe060");
       }
       await say(`Stunning Strike! The ${t.name} ${s.ok ? "shrugs it off" : "is stunned"} (${s.txt}).`, 850);
@@ -22059,7 +22058,7 @@ Object.assign(FEAT_RUN, {
         u.res.channel--;
         const s = saveRoll(t, "str", spellDC(u));
         if (!s.ok) {
-          t.st.restrained = { dc: spellDC(u), by: "vines", src: u };
+          inflict(t, "restrained", { dc: spellDC(u), by: "vines", src: u });
           float(t, "TANGLED", "#8aff7a");
         }
         await say(
@@ -22306,7 +22305,7 @@ function gunButtons(u) {
                 if (T.k === "winging") {
                   const s = saveRoll(tt, "dex", dc);
                   if (!s.ok) {
-                    tt.st.prone = true;
+                    inflict(tt, "prone", true);
                     float(tt, "PRONE", "#ffffff");
                   }
                   await tell(
@@ -27297,7 +27296,7 @@ async function topple(p, u, dx, dy) {
     const s = await dodgeRoll(v, 13);
     let d = roll("3d6").total;
     if (s.ok) d = Math.floor(d / 2);
-    v.st.prone = true;
+    inflict(v, "prone", true);
     float(v, "PRONE", "#ffffff");
     log(
       `${esc(v.name)} is caught by the pillar${thrown.includes(v) ? " and thrown aside" : ""}, knocked prone: ${s.txt}.`,
@@ -27350,7 +27349,7 @@ async function tipShelf(o, u) {
     let d = roll("2d6").total;
     if (s.ok) d = Math.floor(d / 2);
     else {
-      v.st.prone = true;
+      inflict(v, "prone", true);
       float(v, "PRONE", "#ffffff");
     }
     log(`${esc(v.name)}: ${s.txt}.`, "hurt");
@@ -30619,7 +30618,7 @@ D2_ACT.pit = async o => {
     } else {
       L.x = o.x;
       L.y = o.y;
-      L.st.prone = true;
+      inflict(L, "prone", true);
       await say(`The ${L.name} jumps... and doesn't quite make it. (${r.txt})`, 1000, true);
       await dealDamage(L, roll(`${trapN()}d6`).total, "bludgeoning", { fall: true });
     }
@@ -31684,7 +31683,7 @@ async function chestTrap2(o, h) {
     const dm = roll(`${N + 1}d4`).total;
     await say(`A needle jabs out of the lock! (${s.txt})`, 1000, true);
     await dealDamage(h, s.ok ? Math.floor(dm / 2) : dm, "poison", {});
-    if (!s.ok && !h.down) h.st.poisoned = 3;
+    if (!s.ok && !h.down) inflict(h, "poisoned", 3);
   } else if (t.kind === "dart") {
     const r = rnd(20) + 4;
     fx.push({ type: "shot", from: { x: o.x, y: o.y }, to: { x: h.x, y: h.y }, t: now(), col: "#d0d0d0" });
@@ -31697,7 +31696,7 @@ async function chestTrap2(o, h) {
       await dealDamage(h, roll(`${N}d6`).total, "piercing", { trap: true });
       const s = saveRoll(h, "con", dc);
       if (!s.ok && !h.down) {
-        h.st.poisoned = 3;
+        inflict(h, "poisoned", 3);
         await say(`It was poisoned! (${s.txt})`, 800, true);
       }
     }
@@ -31717,7 +31716,7 @@ async function chestTrap2(o, h) {
       const s = saveRoll(v, "con", dc);
       log(`${esc(v.name)}: ${s.txt}.`, "hurt");
       await dealDamage(v, s.ok ? Math.floor(roll(`${N}d6`).total / 2) : roll(`${N}d6`).total, "poison", {});
-      if (!s.ok && !v.down) v.st.poisoned = 3;
+      if (!s.ok && !v.down) inflict(v, "poisoned", 3);
     }
   } else if (t.kind === "rocks") {
     cam.shake = now();
@@ -32482,7 +32481,7 @@ async function setSnare(h) {
       return false;
     }
     t.done = true;
-    u.st.restrained = { dc: t.dc, by: "snare" };
+    inflict(u, "restrained", { dc: t.dc, by: "snare" });
     float(u, "SNARED!", "#ffffff");
     makeNoise(t.x, t.y, 4);
     if (C) await say(`The ${u.name} steps in the snare and is yanked off its feet! (Escape DC ${t.dc})`, 900);
@@ -32712,7 +32711,7 @@ const coffinKey = o => (o.inside === "ghost" ? (o.inside = cryptUndead(G.floor))
 effect("tentacleGrab", "Tentacles grab and hold whoever they hit", {
   onHit: async c => {
     if (c.a && c.a.key === "tentacle" && c.t && c.t.side === "h" && !c.t.st.restrained && !c.t.down) {
-      c.t.st.restrained = { dc: 12, by: "tentacle" };
+      inflict(c.t, "restrained", { dc: 12, by: "tentacle" });
       float(c.t, "GRABBED", "#d890e0");
     }
   }
@@ -36714,7 +36713,7 @@ effect("ghoulTouch", "Ghoul claws can paralyse (CON save)", {
     const s = saveRoll(t, "con", a.tr.paralyse);
     log(`${esc(t.name)} vs paralysis: ${s.txt}.`, "hurt");
     if (!s.ok) {
-      t.st.paralysed = { dc: a.tr.paralyse, by: "ghoul", ghoul: true };
+      inflict(t, "paralysed", { dc: a.tr.paralyse, by: "ghoul", ghoul: true });
       float(t, "PARALYSED", "#d0a0ff");
       await say(`The ${a.name}'s claws leave the ${t.name} rigid and unable to move!`, 900);
     }
@@ -40056,7 +40055,7 @@ async function pitCheck(u) {
   }
   if (u.side === "h" && !u.down && !u.dead && !u.st.inPit) {
     u.st.inPit = true;
-    u.st.prone = true;
+    inflict(u, "prone", true);
     float(u, "IN THE PIT", "#ffb070");
     await say(`The ${u.name} lands at the bottom of the pit! It'll take an action to climb out.`, 1100);
   }
@@ -40603,7 +40602,7 @@ effect("rivalRider", "Rival battle masters trip, open hand monks knock down", {
     ) {
       const s = saveRoll(t, a.sub === "openhand" ? "dex" : "str", dc);
       if (!s.ok) {
-        t.st.prone = true;
+        inflict(t, "prone", true);
         float(t, "PRONE", "#ffb070");
         log(
           `The ${esc(a.name)} ${a.sub === "openhand" ? "sweeps the legs out from under" : "trips"} the ${esc(t.name)}! (${s.txt})`,
@@ -41689,7 +41688,7 @@ D2_ACT.fountain = async o => {
     } else if (q < 0.65) {
       for (const h of heroesUp()) {
         const s = saveRoll(h, "con", 11);
-        if (!s.ok) h.st.poisoned = Math.max(h.st.poisoned || 0, 3);
+        if (!s.ok) inflict(h, "poisoned", Math.max(h.st.poisoned || 0, 3));
       }
       hud();
       await say("It tastes of rust and rot. Some of the party feel sick.", 1300, true);
@@ -48126,7 +48125,7 @@ async function duoShoot(m, t, w, opts) {
         await say(`Hyrum aims low: a Trip Shot at the ${t.name}'s legs!`, 800);
         const r = await duoShoot(m, t, { name: "Trip Shot" });
         if (t.hp > 0 && r && r.hit) {
-          t.st.prone = true;
+          inflict(t, "prone", true);
           float(t, "PRONE", "#ffd060");
         }
       } else {
@@ -48983,7 +48982,7 @@ effect("jasperWeight", "Mountain's Weight (the jasper)", {
       return;
     }
     if (ch === 0) {
-      t.st.prone = true;
+      inflict(t, "prone", true);
       float(t, "PRONE", "#ffc488");
       await say(`The ${t.name} is knocked flat! (${s.txt})`, 800);
       return;
@@ -48996,7 +48995,7 @@ effect("jasperWeight", "Mountain's Weight (the jasper)", {
       float(t, "SHOVED", "#ffc488");
       await say(`The ${t.name} is sent staggering back! (${s.txt})`, 800);
     } else {
-      t.st.prone = true;
+      inflict(t, "prone", true);
       float(t, "PRONE", "#ffc488");
       await say(`The ${t.name} slams into something behind it and goes down! (${s.txt})`, 800);
     }
@@ -49191,8 +49190,7 @@ async function moonSleep(x, y) {
   for (const m of l) {
     if (m.hp > pool) break;
     pool -= m.hp;
-    m.st.asleep = true;
-    m.st.prone = true;
+    if (inflict(m, "asleep", true)) inflict(m, "prone", true);
     float(m, "ZZZ", "#e8ecff");
     n++;
   }
@@ -49394,7 +49392,7 @@ async function wildSurge(u) {
     for (const m of f) {
       const s = saveRoll(m, "con", 13);
       if (!s.ok) {
-        m.st.blinded = C.round + 1;
+        inflict(m, "blinded", C.round + 1);
         float(m, "BLINDED", "#ffffff");
         n++;
       }
@@ -50487,7 +50485,7 @@ effect("mindGrip", "The mind flayer's tentacles", {
   afterHit: async c => {
     if (!c.a || c.a.guardian !== "sapphire" || !c.w || !c.w.melee || !c.t || c.t.side !== "h") return;
     if (c.t.dead || c.t.down || c.t.st.restrained) return;
-    c.t.st.restrained = { dc: c.a.gdc || 12, by: "tentacle", src: c.a };
+    inflict(c.t, "restrained", { dc: c.a.gdc || 12, by: "tentacle", src: c.a });
     float(c.t, "GRIPPED", "#c6a0e8");
     await say(`The ${c.a.name}'s tentacles wrap around the ${c.t.name}'s head! (Escape: Strength save DC ${c.a.gdc || 12})`, 900);
   }
@@ -50568,7 +50566,7 @@ const GUARD_TURN = {
         const s = gSave(h, "int", m.gdc);
         const n = roll(`${b.L <= 2 ? "1d8" : "2d6"}+${b.dmgB}`).total;
         if (!s.ok) {
-          h.st.stunned = true;
+          inflict(h, "stunned", true);
           float(h, "STUNNED", "#d0a0ff");
         }
         await dealDamage(h, s.ok ? Math.floor(n / 2) : n, "psychic", { src: m });
@@ -50586,7 +50584,7 @@ const GUARD_TURN = {
         const s = gSave(v, "dex", m.gdc);
         const n = roll(`1d6+${b.L}`).total;
         if (!s.ok) {
-          v.st.prone = true;
+          inflict(v, "prone", true);
           float(v, "PRONE", "#ffffff");
         }
         await dealDamage(v, s.ok ? Math.floor(n / 2) : n, "bludgeoning", {});
@@ -50610,7 +50608,7 @@ const GUARD_TURN = {
         if (tt.hp > 0 && !tt.down) {
           const s = gSave(tt, "str", m.gdc);
           if (!s.ok) {
-            tt.st.prone = true;
+            inflict(tt, "prone", true);
             float(tt, "THROWN DOWN", "#ffffff");
           }
         }
@@ -50630,8 +50628,7 @@ const GUARD_TURN = {
         for (const h of awake) {
           const s = gSave(h, "wis", m.gdc);
           if (!s.ok) {
-            h.st.asleep = true;
-            h.st.prone = true;
+            if (inflict(h, "asleep", true)) inflict(h, "prone", true);
             float(h, "ASLEEP", "#c0a0ff");
           }
         }
@@ -50640,7 +50637,7 @@ const GUARD_TURN = {
         await gSay(m, `The ${m.name} plays a sweet, wild tune straight at the ${h.name}. (Wisdom save, DC ${m.gdc})`);
         const s = gSave(h, "wis", m.gdc);
         if (!s.ok) {
-          h.st.charmed = { by: m.name, dc: m.gdc, n: 2 };
+          inflict(h, "charmed", { by: m.name, dc: m.gdc, n: 2 });
           float(h, "CHARMED", "#ff9ad0");
         }
       } else {
@@ -50677,7 +50674,7 @@ const GUARD_TURN = {
       await gSay(m, `The ${m.name} smiles at the ${h.name}: "Why fight me, friend?" (Wisdom save, DC ${m.gdc})`);
       const s = gSave(h, "wis", m.gdc);
       if (!s.ok) {
-        h.st.charmed = { by: m.name, dc: m.gdc, n: 2 };
+        inflict(h, "charmed", { by: m.name, dc: m.gdc, n: 2 });
         float(h, "CHARMED", "#ff9ad0");
       }
       return true;
@@ -50751,8 +50748,7 @@ const GUARD_TURN = {
       for (const h of tg) {
         const s = gSave(h, "wis", m.gdc);
         if (!s.ok) {
-          h.st.asleep = true;
-          h.st.prone = true;
+          if (inflict(h, "asleep", true)) inflict(h, "prone", true);
           float(h, "ASLEEP", "#c0a0ff");
         }
       }
@@ -51916,7 +51912,7 @@ async function fbTurnHazards(u) {
     log(`${esc(u.name)} breathes the spores: ${s.txt}.`, s.ok ? "miss" : "hurt");
     await say(`Spores swirl around the ${u.name}${s.ok ? ", who holds their breath." : "! They choke and retch."}`, 650);
     if (!s.ok) {
-      u.st.poisoned = Math.max(u.st.poisoned || 0, 2);
+      inflict(u, "poisoned", Math.max(u.st.poisoned || 0, 2));
       float(u, "POISONED", "#9af08a");
     }
     await dealDamage(u, s.ok ? Math.floor(n / 2) : n, "poison", {});
@@ -53112,7 +53108,7 @@ async function fbMindBlast(m) {
   await fbBlast(m, tg, "int", `${b.L >= 5 ? "3d8" : "2d8"}+${b.dmgB}`, "psychic", {
     onFail: async h => {
       if (lostTurnOK(h)) {
-        h.st.stunned = true;
+        inflict(h, "stunned", true);
         fbLoseTurn(h);
         float(h, "STUNNED", "#d0a0ff");
       }
@@ -53141,7 +53137,7 @@ async function fbCharge(m, t) {
     const s = gSave(v, "str", m.gdc);
     const n = roll(`${gd}+${m.fbb.dmgB}`).total;
     if (!s.ok) {
-      v.st.prone = true;
+      inflict(v, "prone", true);
       float(v, "THROWN DOWN", "#ffffff");
     }
     await dealDamage(v, s.ok ? Math.floor(n / 2) : n, "piercing", { src: m, melee: true });
@@ -53156,8 +53152,7 @@ async function fbLullaby(m) {
   for (const h of tg) {
     const s = gSave(h, "wis", m.gdc);
     if (!s.ok) {
-      h.st.asleep = true;
-      h.st.prone = true;
+      if (inflict(h, "asleep", true)) inflict(h, "prone", true);
       fbLoseTurn(h);
       float(h, "ASLEEP", "#c0a0ff");
     }
@@ -53172,7 +53167,7 @@ async function fbCharm(m) {
   await gSay(m, `The ${m.name} speaks in the Cambion's honeyed voice: "Why fight me, friend?" (Wisdom save, DC ${m.gdc})`, 1100);
   const s = gSave(h, "wis", m.gdc);
   if (!s.ok) {
-    h.st.charmed = { by: m.name, dc: m.gdc, n: 1 };
+    inflict(h, "charmed", { by: m.name, dc: m.gdc, n: 1 });
     fbLoseTurn(h);
     float(h, "CHARMED", "#ff9ad0");
   }
@@ -53478,7 +53473,7 @@ for (const [k, col] of Object.entries(FB_BIG)) MON2[k] = () => (ART.ready && ART
 async function fbCharmFight(m, h, dc, n, label, why, saveO) {
   const s = gSave(h, "wis", dc, saveO);
   if (s.ok) return false;
-  h.st.charmed = { by: m.name, dc, n, fight: true, label, why };
+  inflict(h, "charmed", { by: m.name, dc, n, fight: true, label, why });
   fbLoseTurn(h);
   float(h, label || "CHARMED", "#ff9ad0");
   return true;
@@ -53559,13 +53554,13 @@ const legSay = txt => say(`Legendary action! ${txt}`, 900);
 async function fbRestrain(h, dc, by, src) {
   const s = gSave(h, "str", dc);
   if (s.ok) return false;
-  h.st.restrained = { dc, by, src };
+  inflict(h, "restrained", { dc, by, src });
   float(h, "HELD", "#ffffff");
   return true;
 }
 function fbParalyse(h, dc, by) {
   if (!lostTurnOK(h)) return;
-  h.st.paralysed = { dc, by, ghoul: true };
+  inflict(h, "paralysed", { dc, by, ghoul: true });
   fbLoseTurn(h);
   float(h, "PARALYSED", "#d0a0ff");
 }
@@ -54192,7 +54187,7 @@ async function eyeRay(m, t, kind, weak) {
     G._slam = { dmg: roll("2d6").total, src: m };
     await pushUnit(t, dx || 1, dy, 3);
     G._slam = null;
-    t.st.prone = true;
+    inflict(t, "prone", true);
     float(t, "FLUNG", "#ffffff");
   } else if (kind === "slow") {
     t.st.slowed = 2;
@@ -54200,8 +54195,7 @@ async function eyeRay(m, t, kind, weak) {
   } else if (kind === "paralyse") fbParalyse(t, dc, "ray");
   else if (kind === "sleep") {
     if (lostTurnOK(t)) {
-      t.st.asleep = true;
-      t.st.prone = true;
+      if (inflict(t, "asleep", true)) inflict(t, "prone", true);
       fbLoseTurn(t);
       float(t, "ASLEEP", "#c0a0ff");
     }
@@ -54210,7 +54204,7 @@ async function eyeRay(m, t, kind, weak) {
     float(t, "FRIGHTENED", "#ffffff");
   } else if (kind === "charm") {
     if (lostTurnOK(t)) {
-      t.st.charmed = { by: m.name, dc, n: 1 };
+      inflict(t, "charmed", { by: m.name, dc, n: 1 });
       fbLoseTurn(t);
       float(t, "CHARMED", "#ff9ad0");
     }
@@ -54294,7 +54288,7 @@ FB.eye = {
         const s = gSave(t, "dex", m.gdc);
         await dealDamage(t, s.ok ? Math.floor(roll("3d6").total / 2) : roll("3d6").total, "bludgeoning", {});
         if (!s.ok) {
-          t.st.prone = true;
+          inflict(t, "prone", true);
           float(t, "DROPPED", "#ffffff");
         }
       }
@@ -54826,7 +54820,7 @@ FB.vampire = {
         await lairSay(`A cloud of bats engulfs the ${t.name}'s head! (Constitution save, DC ${m.gdc})`);
         const s = gSave(t, "con", m.gdc);
         if (!s.ok) {
-          t.st.blinded = C.round + 1;
+          inflict(t, "blinded", C.round + 1);
           float(t, "BLINDED", "#ffffff");
         }
       }
@@ -55145,7 +55139,7 @@ async function hagCoven(m, b) {
   await fbSay(m, `The coven points three crooked fingers: BLINDNESS on the ${t.name}! (Constitution save, DC ${m.gdc})`);
   const s = gSave(t, "con", m.gdc, t.st.hexed ? { dis: true } : undefined);
   if (!s.ok) {
-    t.st.blinded = C.round + 2;
+    inflict(t, "blinded", C.round + 2);
     float(t, "BLINDED", "#ffffff");
   }
   return true;
@@ -55345,7 +55339,7 @@ async function fomorEye(m, b) {
   await dealDamage(t, roll(`${b.L >= 5 ? 3 : 2}d8+${b.dmgB}`).total, "psychic", { src: m });
   if (t.dead || t.down) return true;
   if (t.st.evileye && m.version === "seer" && lostTurnOK(t)) {
-    t.st.stunned = true;
+    inflict(t, "stunned", true);
     fbLoseTurn(t);
     float(t, "TURNED TO STONE", "#c8ccd0");
     await say(`A second curse! The ${t.name} turns to stone for a round!`, 1000);
@@ -55366,7 +55360,7 @@ async function fomorThrow(m, b, t) {
   if (G._slam) await dealDamage(t, Math.floor(G._slam.dmg / 2), "bludgeoning", { src: m });
   G._slam = null;
   if (!t.dead && !t.down) {
-    t.st.prone = true;
+    inflict(t, "prone", true);
     float(t, "THROWN", "#ffffff");
   }
 }
@@ -55466,7 +55460,7 @@ FB.fomorian = {
         for (const h of heroesUp().filter(h => cheb(h, m) <= 1)) {
           const s = gSave(h, "dex", m.gdc);
           if (!s.ok) {
-            h.st.prone = true;
+            inflict(h, "prone", true);
             float(h, "PRONE", "#ffffff");
           }
         }
@@ -55500,7 +55494,7 @@ FB.fomorian = {
         await lairSay(`A loaded mine cart comes rattling down the tracks! (Dexterity save, DC ${m.gdc})`);
         await fbBlast(m, heroesUp().filter(h => h.y === y), "dex", `3d6+${Math.floor(b.L / 2)}`, "bludgeoning", {
           onFail: async h => {
-            h.st.prone = true;
+            inflict(h, "prone", true);
             float(h, "RUN DOWN", "#ffffff");
           }
         });
@@ -55515,7 +55509,7 @@ FB.fomorian = {
         for (const h of inRadius(c.t, 1)) {
           const s = gSave(h, "con", m.gdc);
           if (!s.ok) {
-            h.st.blinded = C.round + 1;
+            inflict(h, "blinded", C.round + 1);
             float(h, "BLINDED", "#ffffff");
           }
         }
@@ -55635,7 +55629,7 @@ FB_BUTTONS.push({
         const n = roll(`3d6+${Math.floor((G.level || 1) / 2)}`).total;
         await say(`It slams into the ${hit.name}! (${s.ok ? "half: " : ""}${s.ok ? Math.floor(n / 2) : n} bludgeoning)`, 900);
         await dealDamage(hit, s.ok ? Math.floor(n / 2) : n, "bludgeoning", { src: u });
-        if (!s.ok && hit.st && !(hit.tr && hit.tr.noProne)) hit.st.prone = true;
+        if (!s.ok && hit.st && !(hit.tr && hit.tr.noProne)) inflict(hit, "prone", true);
       }
       afterAction();
     }
@@ -55882,7 +55876,7 @@ FB.aboleth = {
         await legSay(`The Aboleth's tail sweeps round! (Dexterity save, DC ${m.gdc})`);
         await fbBlast(m, heroesUp().filter(h => cheb(h, m) <= 1), "dex", `2d6+${b.dmgB}`, "bludgeoning", {
           onFail: async h => {
-            h.st.prone = true;
+            inflict(h, "prone", true);
             float(h, "PRONE", "#ffffff");
           }
         });
@@ -56023,7 +56017,7 @@ effect("abolethFreeze", "Cold freezes the Aboleth's pool", {
   damageTaken: async c => {
     const u = c.u;
     if (!u || u.fbKey !== "aboleth" || c.type !== "cold" || !inWater(u) || !C) return;
-    u.st.restrained = { dc: u.gdc || 13, by: "ice", src: null };
+    inflict(u, "restrained", { dc: u.gdc || 13, by: "ice", src: null });
     aboSurface(u);
     float(u, "FROZEN IN", "#c8e8ff");
     log("The pool's surface freezes around the Aboleth: it's stuck!", "magic");
@@ -56172,7 +56166,7 @@ FB.dk = {
             onHit: async tt => {
               await dealDamage(tt, roll("2d8").total, "slashing", { src: m });
               if (!tt.dead && !tt.down && !gSave(tt, "str", m.gdc).ok) {
-                tt.st.prone = true;
+                inflict(tt, "prone", true);
                 float(tt, "TRAMPLED", "#ffffff");
               }
             }
@@ -56370,7 +56364,7 @@ async function titanStomp(m, b) {
   await fbSay(m, `The Forge Titan stamps, and a shockwave rolls out! (Dexterity save, DC ${m.gdc})`);
   await fbBlast(m, tg, "dex", `2d6+${b.dmgB}`, "thunder", {
     onFail: async h => {
-      h.st.prone = true;
+      inflict(h, "prone", true);
       float(h, "PRONE", "#ffffff");
     }
   });
@@ -56703,8 +56697,8 @@ FB.dragon = {
         const s = gSave(tt, "dex", m.gdc);
         if (s.ok) return;
         tt.fbSwallowed = m;
-        tt.st.blinded = C.round + 99;
-        tt.st.restrained = { dc: 99, by: "jaws", src: m };
+        inflict(tt, "blinded", C.round + 99);
+        inflict(tt, "restrained", { dc: 99, by: "jaws", src: m });
         tt.x = m.x;
         tt.y = m.y;
         await fbSay(m, `The Shadow Dragon SWALLOWS the ${tt.name} whole! (Deal it a lot of damage in one round to make it spit them out.)`, 1500);
@@ -56736,7 +56730,7 @@ FB.dragon = {
         await legSay(`The Shadow Dragon beats its wings! (Dexterity save, DC ${m.gdc})`);
         await fbBlast(m, heroesUp().filter(h => cheb(h, m) <= 2 && !h.fbSwallowed), "dex", `2d6+${b.dmgB}`, "bludgeoning", {
           onFail: async h => {
-            h.st.prone = true;
+            inflict(h, "prone", true);
             float(h, "PRONE", "#ffffff");
           }
         });
@@ -56823,7 +56817,7 @@ function dragonSpit(h, m) {
     h.dx = p.x * TS;
     h.dy = p.y * TS;
   }
-  h.st.prone = true;
+  inflict(h, "prone", true);
   fov();
 }
 // its hide: in the dark it shrugs off almost everything; in the lantern's light, nothing; at the last, only the light hurts it
@@ -57011,7 +57005,7 @@ FB.rotqueen = {
         for (const h of inRadius(c.t, 2).filter(h => G.spores && G.spores.has(h.y * G.W + h.x))) {
           const s = gSave(h, "con", m.gdc);
           if (!s.ok) {
-            h.st.poisoned = Math.max(h.st.poisoned || 0, 2);
+            inflict(h, "poisoned", Math.max(h.st.poisoned || 0, 2));
             float(h, "POISONED", "#9af08a");
             if (m.version === "bloom" && lostTurnOK(h) && G.party.filter(q => !q.dead && !q.down).length >= 2 && Math.random() < 0.5)
               await fbCharmFight(m, h, m.gdc, 1, "CONFUSED", `The ${h.name}, reeling from the spores, lashes out at the nearest shape!`, { small: false });
@@ -57033,7 +57027,7 @@ FB.rotqueen = {
       await attack(m, t, vine, {
         onHit: async tt => {
           if (i === 1 && !tt.dead && !tt.down && !tt.st.restrained) {
-            tt.st.restrained = { dc: m.gdc, by: "vines", src: m };
+            inflict(tt, "restrained", { dc: m.gdc, by: "vines", src: m });
             float(tt, "ENTWINED", "#9af08a");
           }
         }
@@ -57124,7 +57118,7 @@ FB.rotqueen = {
       const s = saveRoll(u, "con", q.gdc);
       log(`${esc(u.name)} breathes the spore storm: ${s.txt}.`, s.ok ? "miss" : "hurt");
       if (!s.ok) {
-        u.st.poisoned = Math.max(u.st.poisoned || 0, 2);
+        inflict(u, "poisoned", Math.max(u.st.poisoned || 0, 2));
         await dealDamage(u, roll("1d6").total, "poison", {});
       }
     }
@@ -57132,7 +57126,7 @@ FB.rotqueen = {
       for (const h of heroesUp().filter(h => h !== u && cheb(h, u) <= 1 && !h.st.poisoned)) {
         const s = saveRoll(h, "con", q.gdc - 2);
         if (!s.ok) {
-          h.st.poisoned = 2;
+          inflict(h, "poisoned", 2);
           float(h, "ROT SPREADS", "#9af08a");
           log(`The rot spreads from ${esc(u.name)} to ${esc(h.name)}.`, "hurt");
         }
@@ -57162,7 +57156,7 @@ effect("rotPuff", "The Rot Queen's Puffball (reaction)", {
     const s = gSave(c.a, "con", t.gdc || 13);
     await say(`A puffball bursts in the ${c.a.name}'s face!`, 650);
     if (!s.ok) {
-      c.a.st.poisoned = Math.max(c.a.st.poisoned || 0, 2);
+      inflict(c.a, "poisoned", Math.max(c.a.st.poisoned || 0, 2));
       float(c.a, "POISONED", "#9af08a");
     }
   }
@@ -57569,7 +57563,7 @@ async function catchFire(u, why) {
   monsterPreTurn = async function (m) {
     if (m && m.st && m.st.burning && m.hp > 0 && C && thinksForItself(m) && !m.fbKey) {
       delete m.st.burning;
-      m.st.prone = true;
+      inflict(m, "prone", true);
       float(m, "PUTS IT OUT", "#9ad8ff");
       await say(`The ${m.name} throws itself down and rolls, beating out the flames.`, 1000);
       return true;
@@ -57592,7 +57586,7 @@ async function catchFire(u, why) {
           busy = true;
           C.actions--;
           delete u.st.burning;
-          u.st.prone = true;
+          inflict(u, "prone", true);
           float(u, "PUT OUT", "#9ad8ff");
           await say(`The ${u.name} drops and rolls, beating out the flames.`, 900);
           afterAction();
@@ -58678,7 +58672,7 @@ function sicPath(w, t) {
               sic: true,
               onHit: async v => {
                 if (v.hp > 0 && !isLargeUnit(v) && !proneImmune(v)) {
-                  v.st.prone = true;
+                  inflict(v, "prone", true);
                   float(v, "PRONE", "#ffffff");
                   log(`${esc(w.nick)} drags the ${esc(v.name)} to the ground!`, "hit");
                 }
@@ -59367,13 +59361,109 @@ function moodHint(q, o) {
   };
 }
 
-// ================= creatures that can't be knocked prone =================
-// Like 5e: ghosts, shades and shadow demons (no real body), oozes (no legs), things that hover in the air (spectators,
-// eye tyrants), tentacles and shriekers (rooted in place), and the hag's illusions. Nothing can trip them: not a wolf, a
-// shove, a spell or a trap. Rather than change every place that can knock something down, anything that would leave one of
-// them prone is undone at once, and the message says it had no effect.
-const NO_PRONE_KEYS = new Set(["ghost", "shade", "shadowdemon", "ooze", "spectator", "eyetyrant", "tentacle", "shrieker"]);
+// ================= conditions: one place that decides =================
+// Every way of knocking someone prone, poisoning, charming, sleeping, paralysing, restraining, grappling, blinding or
+// stunning them goes through inflict() here. It checks, once, whether the creature can have that condition at all
+// (like 5e: a ghost can't be grabbed or tripped, a golem can't be poisoned or charmed, an elf can't be put to sleep by
+// magic, a monk from level 10 can't be poisoned...), sets it if so, and if not says so in the log instead.
+// (Frightened has its own single place: frighten() in fear.js.)
+
+// which creatures can't have which conditions (beyond "immune to poison damage" also meaning "can't be poisoned")
+const COND_IMMUNE = {
+  ghost: ["prone", "grappled", "restrained", "paralysed", "charmed"],
+  shade: ["prone", "grappled", "restrained", "paralysed"],
+  shadowdemon: ["prone", "grappled", "restrained", "paralysed", "poisoned"],
+  ooze: ["prone", "blinded", "charmed"],
+  spectator: ["prone"],
+  eyetyrant: ["prone"],
+  tentacle: ["prone"],
+  shrieker: ["prone", "blinded"],
+  lichking: ["charmed", "paralysed", "poisoned"],
+  golem: ["charmed", "paralysed", "poisoned"],
+  forgetitan: ["charmed", "paralysed", "poisoned"],
+  drone: ["charmed", "paralysed", "poisoned"],
+  deathknight: ["poisoned"]
+};
+const CONSTRUCTS = new Set(["golem", "forgetitan", "drone"]);
+const NO_PRONE_KEYS = new Set(Object.keys(COND_IMMUNE).filter(k => COND_IMMUNE[k].includes("prone")));
 for (const k of NO_PRONE_KEYS) if (MTRAITS[k]) MTRAITS[k].noProne = true;
+
+const COND_WORD = {
+  prone: "knocked prone",
+  poisoned: "poisoned",
+  charmed: "charmed",
+  asleep: "put to sleep",
+  paralysed: "paralysed",
+  restrained: "held",
+  grappled: "grabbed",
+  blinded: "blinded",
+  stunned: "stunned"
+};
+// the words a message uses when it claims the condition took hold (to put it right when it didn't)
+const COND_SAYS = {
+  prone: /prone|knocked down|to the ground|knocks? .* down|off (its|their) feet/i,
+  poisoned: /\bpoisoned\b|poison (takes|seeps|courses)/i,
+  charmed: /charm|beguil|enthral/i,
+  asleep: /asleep|falls? into .*sleep|sleeps\b|drowsy/i,
+  paralysed: /paraly|frozen stiff|can't move/i,
+  restrained: /restrain|caught|webbed|entangled|held fast|tangled|stuck|pinned|bound/i,
+  grappled: /grab|grappl|seized|in its grip/i,
+  blinded: /blind/i,
+  stunned: /stun/i
+};
+const unitName = u => (u.side === "h" ? u.nick || u.name : "The " + u.name);
+
+// why this creature can't have this condition (or "" if it can)
+function condImmune(u, c) {
+  if (!u || !u.st) return "";
+  if (u.illusion || u.phantasm) return "it isn't really there";
+  if (u.side === "m") {
+    const k = u.key,
+      tr = u.tr || {};
+    const list = COND_IMMUNE[k] || [];
+    if (c === "prone" && (list.includes("prone") || tr.noProne)) return proneWhy(u);
+    if (c === "poisoned" && (list.includes("poisoned") || (tr.immune && tr.immune.includes("poison")))) return "it's immune to poison";
+    if (c === "charmed" && list.includes("charmed")) return "its mind can't be swayed";
+    if (c === "paralysed" && list.includes("paralysed")) return "it can't be paralysed";
+    if ((c === "restrained" || c === "grappled") && list.includes(c)) return "there's no body to hold on to";
+    if (c === "blinded" && list.includes("blinded")) return "it doesn't see with eyes";
+    // magic sleep: like the Sleep spell, it doesn't work on the undead, constructs, or anything that can't be charmed
+    if (c === "asleep") {
+      if (tr.undead) return "the dead don't sleep";
+      if (CONSTRUCTS.has(k)) return "it never sleeps";
+      if (list.includes("charmed")) return "its mind can't be lulled";
+      if (u.race === "elf") return "elves can't be put to sleep by magic";
+    }
+    return "";
+  }
+  // heroes
+  if (c === "asleep" && u.race === "elf") return "elves can't be put to sleep by magic";
+  if (c === "poisoned" && u.id === "monk" && (u.level || 1) >= 10) return "a monk's purified body shrugs off poison";
+  if (c === "charmed" && u.id === "barbarian" && u.sub === "berserker" && (u.level || 1) >= 6 && u.st.raging)
+    return "their rage won't let anything sway them";
+  return "";
+}
+// give someone a condition, if they can have it; returns whether it took
+function inflict(u, c, v) {
+  if (!u || !u.st) return false;
+  const why = condImmune(u, c);
+  if (why) {
+    const line = `${unitName(u)} can't be ${COND_WORD[c] || c}: ${why}.`;
+    u._refused = { c, t: performance.now(), line, logged: false };
+    delete u.st[c];
+    if (G && !G.demo) {
+      float(u, "IMMUNE", "#ffffff");
+      if (typeof logOnce === "function") logOnce(line, "miss");
+      else log(esc(line), "miss");
+    }
+    u._refused.logged = true;
+    return false;
+  }
+  u.st[c] = v;
+  return true;
+}
+
+// ---- kept for the parts of the game that ask about tripping by name ----
 function proneImmune(u) {
   if (!u || u.side !== "m") return false;
   return !!((u.tr && u.tr.noProne) || NO_PRONE_KEYS.has(u.key) || u.illusion || u.phantasm);
@@ -59386,23 +59476,34 @@ function proneWhy(u) {
   if (k === "tentacle" || k === "shrieker") return "it's rooted in place";
   return "it has no body to knock down";
 }
-function unProne() {
-  if (!G || !G.mons) return;
-  for (const m of G.mons) if (m.st && m.st.prone && proneImmune(m)) delete m.st.prone;
+
+// ---- safety net: a condition someone can't have never stays on them, and a message that claims it did is put right ----
+function clearImmuneConditions() {
+  if (!G) return;
+  for (const u of (G.mons || []).concat(G.party || []))
+    if (u && u.st) for (const c of Object.keys(COND_WORD)) if (u.st[c] && condImmune(u, c)) delete u.st[c];
 }
-// rewrite a message that claims one of them was knocked down
-function proneText(text) {
-  if (!G || !G.mons || typeof text !== "string" || !/prone|knocked down|to the ground|knocks? .* down|off (its|their) feet/i.test(text))
-    return text;
-  const who = G.mons.filter(m => proneImmune(m) && m.name && text.includes(m.name));
+function condText(text, dropLogged) {
+  if (!G || typeof text !== "string") return text;
+  const now = performance.now();
+  const units = (G.mons || []).concat(G.party || []).filter(u => u && u.name);
+  // who just shrugged a condition off (or can never be tripped)
+  const who = [];
+  for (const u of units) {
+    const nm = u.side === "h" ? u.nick || u.name : u.name;
+    if (!text.includes(nm)) continue;
+    if (u._refused && now - u._refused.t < 2500) who.push({ u, nm, c: u._refused.c, line: u._refused.line });
+    else if (proneImmune(u)) who.push({ u, nm, c: "prone", line: `The ${u.name} can't be knocked prone: ${proneWhy(u)}.` });
+  }
   if (!who.length) return text;
   const parts = text.split(/(?<=[.!?])\s+/);
   const out = [];
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i];
-    const m = who.find(q => p.includes(q.name));
-    if (m && /prone|knocked down|to the ground|knocks? .* down|off (its|their) feet/i.test(p)) {
-      out.push(`The ${m.name} can't be knocked prone: ${proneWhy(m)}.`);
+    const w = who.find(q => p.includes(q.nm) && COND_SAYS[q.c] && COND_SAYS[q.c].test(p));
+    if (w) {
+      // (in the log, the line saying so is already there)
+      if (!out.includes(w.line) && !(dropLogged && w.u._refused && w.u._refused.logged && w.u._refused.line === w.line)) out.push(w.line);
       if (parts[i + 1] && /^\(.*(save|vs DC)/.test(parts[i + 1])) i++; // (its pointless saving throw)
       continue;
     }
@@ -59413,47 +59514,41 @@ function proneText(text) {
 {
   const base = say;
   say = function (text, ...a) {
-    unProne();
-    return base(proneText(text), ...a);
+    clearImmuneConditions();
+    return base(condText(text), ...a);
   };
 }
 {
   const base = log;
   log = function (html, ...a) {
-    unProne();
-    return base(proneText(html), ...a);
+    clearImmuneConditions();
+    const t = condText(html, true);
+    if (typeof t === "string" && !t.trim()) return;
+    return base(t, ...a);
   };
 }
 {
   const base = float;
   float = function (u, text, col) {
-    unProne();
-    if (proneImmune(u) && /PRONE/i.test(String(text))) return base(u, "NO EFFECT", "#aaaaaa");
-    return base(u, text, col);
-  };
-}
-{
-  const base = attack;
-  attack = async function (...a) {
-    unProne();
-    try {
-      return await base(...a);
-    } finally {
-      unProne();
+    if (u && u.st) {
+      const t = String(text);
+      for (const c of Object.keys(COND_WORD))
+        if (new RegExp("^" + c.slice(0, 5), "i").test(t) && condImmune(u, c)) return base(u, "IMMUNE", "#ffffff");
     }
+    return base(u, text, col);
   };
 }
 {
   const base = nextTurn;
   nextTurn = async function (...a) {
-    unProne();
+    clearImmuneConditions();
     return base(...a);
   };
 }
 {
   const base = hud;
   hud = function (...a) {
-    unProne();
+    clearImmuneConditions();
     return base(...a);
   };
 }
