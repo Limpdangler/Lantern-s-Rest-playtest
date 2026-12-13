@@ -2787,7 +2787,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 12 Dec 2026, 19:10 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 13 Dec 2026, 17:04 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -9810,60 +9810,62 @@ async function nextTurn() {
       u.st.prone = true;
       busy = false;
     }
+    // a turn can be lost (surprise, sleep, a hold or a grip): the start-of-turn steps below still happen
+    let lost = false;
     if (u.st.surprised) {
       delete u.st.surprised;
       u.acted = true;
       busy = true;
       buildPanel();
       float(u, "!?", "#ffffff");
-      await say(`The ${u.name} is caught by surprise and loses this turn!`, 750);
-      continue;
+      await say(`${u.side === "h" ? u.nick || u.name : "The " + u.name} is caught by surprise and loses this turn!`, 750);
+      lost = true;
     }
     u.acted = true;
-    if (u.st.asleep && !u.st.surprised && C.round >= 2 && Math.random() < 0.5) {
+    if (!lost && u.st.asleep && C.round >= 2 && Math.random() < 0.5) {
       delete u.st.asleep;
       float(u, "AWAKE!", "#ffffff");
     }
-    if (u.st.asleep) {
+    if (!lost && u.st.asleep) {
       busy = true;
       buildPanel();
       float(u, "ZZZ", "#c0a0ff");
-      await say(`The ${u.name} is fast asleep.`, 600);
-      continue;
+      await say(`${u.side === "h" ? u.nick || u.name : "The " + u.name} is fast asleep.`, 600);
+      lost = true;
     }
-    if (u.side === "m") {
+    if (u.side === "m" && !lost) {
       busy = true;
       buildPanel();
       await sporesHalo(u);
       if (u.hp <= 0) continue;
       if (u.boss) u.legend = 2;
-      if (await conditionTurn(u)) continue;
+      if (await conditionTurn(u)) lost = true;
       // a prone monster stands up at the start of its turn (half its movement), whoever is steering it this turn
       // (bosses, guardians and fleeing or talking monsters take their turns their own way and used to stay lying down)
-      if (u.st.prone && !u.st.paralysed && !u.st.grappled && !u.st.restrained && u.hp > 0) {
+      if (!lost && u.st.prone && !u.st.paralysed && !u.st.grappled && !u.st.restrained && u.hp > 0) {
         delete u.st.prone;
         u.halfMove = true;
         float(u, "STANDS", "#ffffff");
         log(`The ${esc(u.name)} gets back to its feet (half movement).`, "miss");
       }
-      if (await monsterPreTurn(u)) {
-        delete u.halfMove;
-        continue;
-      }
     }
-    if (fireAt(u.x, u.y)) {
+    // ---- the same start-of-turn steps for everyone, whoever is steering this turn ----
+    // (bosses, guardians, fleeing or talking monsters used to skip these: they never burned in fire or acid, and their
+    // poison, fear and burning never wore off.) Something on the Ethereal Plane, or an illusion, isn't touched by them.
+    const solid = !(u.st.ethereal || u.illusion);
+    if (solid && fireAt(u.x, u.y)) {
       busy = true;
       buildPanel();
       await say(`The ${u.name} is standing in flames!`, 600);
       await dealDamage(u, roll("2d4").total, "fire", {});
     }
-    if (gnd(u.x, u.y) === GROUND.acid && (u.side === "h" || u.hp > 0)) {
+    if (solid && gnd(u.x, u.y) === GROUND.acid && (u.side === "h" || u.hp > 0)) {
       busy = true;
       buildPanel();
       await say(`Acid eats at the ${u.name}!`, 600);
       await dealDamage(u, roll("1d6+1").total, "acid", {});
     }
-    await fbTurnHazards(u);
+    if (solid) await fbTurnHazards(u);
     if ((u.side === "m" && u.hp <= 0) || u.down || u.dead) continue;
     if (u.st.poisoned) {
       u.st.poisoned--;
@@ -9883,10 +9885,16 @@ async function nextTurn() {
         log(`${esc(u.name)} stops fleeing.`, "miss");
       }
     }
+    if (lost) {
+      await wait(120);
+      continue;
+    }
+    // ---- then what it does: a special way of taking the turn (a boss, a guardian, fleeing, talking...) or the usual ----
     if (u.side === "m") {
       busy = true;
       buildPanel();
-      await monsterTurn(u);
+      if (!(await monsterPreTurn(u)) && u.hp > 0 && u.inCombat) await monsterTurn(u);
+      delete u.halfMove;
       delete u.disengaged;
       await wait(120);
       continue;
@@ -22705,8 +22713,22 @@ function boulderSpr() {
 // ================= text box, toasts, choices =================
 let sayState = null,
   toastT = 0;
+// Messages take turns: each one waits for the one before it to finish, so two parts of the game talking at once can't
+// knock each other off the screen (and leave one waiting forever). A question waits for them too.
+let sayQ = Promise.resolve(),
+  sayPending = 0,
+  uiSeq = 0,
+  promptSeq = 0;
 function say(text, auto = 1000, noLog) {
   if (!noLog) log(esc(text), "say");
+  sayPending++;
+  const mine = ++uiSeq;
+  // (a standing prompt put up after this message was asked for, like "choose a target", replaces it, as it always did)
+  const p = sayQ.then(() => (promptSeq > mine ? undefined : sayShow(text, auto))).finally(() => sayPending--);
+  sayQ = p.catch(() => {});
+  return p;
+}
+function sayShow(text, auto) {
   note(text);
   const hold = mode !== "combat" && !window.__fast;
   $("tBox").hidden = false;
@@ -22739,10 +22761,20 @@ function say(text, auto = 1000, noLog) {
       if (st.done) return;
       st.done = true;
       clearTimeout(st.timer);
+      clearInterval(watch);
       more.hidden = true;
       if (sayState === st) sayState = null;
       res();
     }
+    // if something else hides the box or puts other words in it (a target prompt, a screen change), this message is
+    // over: let it go rather than wait for a tap that can never come
+    const watch = setInterval(() => {
+      if (st.done) return clearInterval(watch);
+      if ($("tBox").hidden || (!st.typing && el.textContent !== text)) {
+        clearInterval(iv);
+        adv();
+      }
+    }, 250);
     st.skip = () => {
       if (st.typing) finish();
       else if (!hold || performance.now() - st.at > 350) adv();
@@ -22754,6 +22786,7 @@ function say(text, auto = 1000, noLog) {
   });
 }
 function prompt(text) {
+  promptSeq = ++uiSeq;
   sayState = null;
   $("tBox").hidden = false;
   $("tText").textContent = text;
@@ -22797,6 +22830,10 @@ function toast(text) {
 }
 let choosing = null;
 function choose(q, opts) {
+  // (after any messages still waiting to be shown)
+  return sayQ.then(() => chooseNow(q, opts));
+}
+function chooseNow(q, opts) {
   return new Promise(res => {
     const panel = $("chPanel");
     if (!$("ovMenu").hidden) show(null);
@@ -44607,8 +44644,12 @@ const letsYouPass = m => !!(m && m.hp > 0 && m.peace && !m.inCombat && !isHidden
     return r;
   };
   const baseSay = say;
-  say = async function (...a) {
-    await hold();
+  say = function (...a) {
+    // (the pause for the dice goes into the message queue, so this message keeps its place in line)
+    if (G && G.trapDice) {
+      G.trapDice = 0;
+      sayQ = sayQ.then(() => wait(800));
+    }
     return baseSay(...a);
   };
   const baseDmg = dealDamage;
@@ -51395,10 +51436,7 @@ if (typeof COND_INFO !== "undefined") COND_INFO.guarding = ["shield", "Guarding"
           }
         }
         if (best !== null) {
-          // (the flames still bite first: once it's out, the usual start-of-turn burn won't hit it again)
-          await say(`The ${m.name} is standing in flames!`, 600);
-          await dealDamage(m, roll("2d4").total, "fire", {});
-          if (m.hp <= 0) return true;
+          // (the flames have already bitten, in the start-of-turn steps everyone goes through: now it gets out)
           float(m, "OUT OF THE FIRE", "#ffb070");
           await walk(m, pathTo(dist, best), {});
           if (m.hp <= 0) return true;
