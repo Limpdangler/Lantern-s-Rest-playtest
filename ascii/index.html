@@ -2787,7 +2787,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 14 Dec 2026, 11:13 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 14 Dec 2026, 12:28 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -2926,6 +2926,236 @@ class Heap {
   }
 }
 const aN = w => (/^[aeiou]/i.test(w) ? "an " : "a ") + w;
+
+// ================= class levels (multiclassing) =================
+// A hero's CHARACTER level is the party's level (G.level). Most heroes have one class, at that level. A multiclassed hero
+// keeps their first class in h.id and the levels they've put into other classes in h.mc ({ wizard: 2 }); their level in
+// the first class is whatever is left. Each class's features use that class's own level, so a level 10 druid who takes
+// one level of wizard is a level 9 druid and a level 1 wizard. A second or third class's subclass is in h.subs.
+// (These are plain function declarations so every file can use them, whatever order they're built in.)
+function isCls(x, c) {
+  return !!x && (x.id === c || !!(x.mc && x.mc[c] > 0));
+}
+function hasSub(x, s) {
+  if (!x) return false;
+  if (x.sub === s) return true;
+  if (x.subs) for (const k in x.subs) if (x.subs[k] === s) return true;
+  return false;
+}
+function charLvl() {
+  return G ? G.level || 1 : 1;
+}
+function mcOn(h) {
+  if (!h || !h.mc) return false;
+  for (const k in h.mc) if (h.mc[k] > 0) return true;
+  return false;
+}
+function mcSum(h) {
+  let n = 0;
+  if (h && h.mc) for (const k in h.mc) n += h.mc[k] || 0;
+  return n;
+}
+function clsLvl(h, c) {
+  if (!h) return 0;
+  if (!mcOn(h)) return h.id === c ? charLvl() : 0;
+  if (h.id === c) return Math.max(1, charLvl() - mcSum(h));
+  return h.mc[c] || 0;
+}
+// every class a hero has levels in, their first class first
+function classesOf(h) {
+  if (!h) return [];
+  const out = [h.id];
+  if (h.mc) for (const k in h.mc) if (h.mc[k] > 0 && k !== h.id) out.push(k);
+  return out;
+}
+// a hero's subclass in a given class
+function subFor(h, c) {
+  if (!h) return null;
+  return c === h.id ? h.sub || null : (h.subs && h.subs[c]) || null;
+}
+// which class a subclass belongs to
+function subClassOf(s) {
+  if (typeof SUBS === "undefined") return null;
+  for (const c in SUBS) if ((SUBS[c] || []).some(x => x.id === s)) return c;
+  return null;
+}
+function subLvl(h, s) {
+  const c = subClassOf(s);
+  return c ? clsLvl(h, c) : charLvl();
+}
+// which classes a limited-use resource comes from (Rage from barbarian levels, Ki from monk levels...)
+let RES_OWNERS = null;
+function resOwners(k) {
+  if (!RES_OWNERS) {
+    RES_OWNERS = { indomitable: ["fighter"], wholeness: ["monk"], arcane: ["wizard"], natrec: ["druid"], grit: ["fighter"], ki: ["monk"], layonhands: ["paladin"] };
+    const add = (r, c) => {
+      if (!r) return;
+      RES_OWNERS[r] = RES_OWNERS[r] || [];
+      if (!RES_OWNERS[r].includes(c)) RES_OWNERS[r].push(c);
+    };
+    for (const c in CINFO) {
+      for (const f of CINFO[c].feats || []) add(FEATS[f] && FEATS[f].res, c);
+      if (typeof SUBS !== "undefined") for (const s of SUBS[c] || []) for (const f of s.feats || []) add(FEATS[f] && FEATS[f].res, c);
+    }
+  }
+  return RES_OWNERS[k] || null;
+}
+// the level a resource's uses are worked out from: the hero's level in the class it comes from
+function resLvl(h, k) {
+  const own = resOwners(k);
+  if (!h || !own || !mcOn(h)) return charLvl();
+  let L = 0;
+  for (const c of own) L = Math.max(L, clsLvl(h, c));
+  return L || charLvl();
+}
+function resMax(h, k) {
+  return RES[k] ? RES[k].max(resLvl(h, k)) : 0;
+}
+
+// ---------- spellcasting with more than one class ----------
+// what kind of caster a class makes you (its own, or its subclass's: an Eldritch Knight fighter is a third-caster)
+function casterTypeIn(h, c) {
+  if (CINFO[c] && CINFO[c].caster) return CINFO[c].caster;
+  const s = subFor(h, c);
+  const S = s && typeof SUBS !== "undefined" ? (SUBS[c] || []).find(x => x.id === s) : null;
+  return (S && S.caster) || null;
+}
+function slotTable(type) {
+  return type === "full" ? SLOTS_FULL : type === "half" ? SLOTS_HALF : type === "third" ? SLOTS_THIRD : null;
+}
+// the highest spell level a class lets you learn or prepare, from your level in THAT class (a level 1 wizard only
+// gets 1st-level wizard spells, however many big spell slots their other class gives them)
+function maxSpellLvl(h, c) {
+  const t = slotTable(casterTypeIn(h, c));
+  const L = clsLvl(h, c);
+  if (!t || L <= 0) return 0;
+  return (t[Math.min(L, t.length) - 1] || []).length;
+}
+function mcCasterOf(h) {
+  for (const c of classesOf(h)) {
+    const t = casterTypeIn(h, c);
+    if (t) return t;
+  }
+  return null;
+}
+// spell slots: one casting class uses its own table; two or more add up their caster levels (full casters count
+// every level, half-casters half rounded up, third-casters a third rounded down) and use the full casters' table
+function mcSlots(h) {
+  const cs = classesOf(h).filter(c => casterTypeIn(h, c));
+  if (!cs.length) return [];
+  if (cs.length === 1) {
+    const t = slotTable(casterTypeIn(h, cs[0]));
+    return (t[Math.min(clsLvl(h, cs[0]), t.length) - 1] || []).slice();
+  }
+  let CL = 0;
+  for (const c of cs) {
+    const t = casterTypeIn(h, c),
+      L = clsLvl(h, c);
+    CL += t === "full" ? L : t === "half" ? Math.ceil(L / 2) : Math.floor(L / 3);
+  }
+  if (CL <= 0) return [];
+  return (SLOTS_FULL[Math.min(CL, SLOTS_FULL.length) - 1] || []).slice();
+}
+// the spells each class gives, each only up to the level that class can reach
+function mcClassSpells(h, c) {
+  const top = maxSpellLvl(h, c);
+  const out = [];
+  if (c === "ranger") {
+    if (!h.known) h.known = [];
+    for (const s of h.known) out.push(s);
+  } else if (top > 0) for (const s of (CINFO[c] && CINFO[c].spells) || []) if (SPELLS[s] && SPELLS[s].lvl <= top) out.push(s);
+  const sb = subFor(h, c);
+  const S = sb ? (SUBS[c] || []).find(x => x.id === sb) : null;
+  if (S && S.spells) for (const s of S.spells) if (SPELLS[s] && (!top || SPELLS[s].lvl <= top)) out.push(s);
+  if (S && sb === "trickster" && h.known) for (const s of h.known) out.push(s);
+  return out;
+}
+function mcSpells(h) {
+  const out = [];
+  const add = s => {
+    if (SPELLS[s] && !out.includes(s)) out.push(s);
+  };
+  for (const c of classesOf(h)) for (const s of mcClassSpells(h, c)) add(s);
+  for (const s of h.learned || []) add(s);
+  return out;
+}
+// subclass spells are always ready
+function mcAlways(h) {
+  const out = [];
+  for (const c of classesOf(h)) {
+    const sb = subFor(h, c);
+    const S = sb ? (SUBS[c] || []).find(x => x.id === sb) : null;
+    if (S && S.spells) for (const s of S.spells) if (!out.includes(s)) out.push(s);
+  }
+  return out;
+}
+function isPrepCaster(h) {
+  return !!h && classesOf(h).some(c => PREP_CLASSES.includes(c));
+}
+// spells a multiclassed hero chooses from each morning: those of their classes that prepare spells
+function mcPrepPool(h) {
+  const always = mcAlways(h),
+    out = [];
+  for (const c of classesOf(h)) {
+    if (!PREP_CLASSES.includes(c)) continue;
+    const top = maxSpellLvl(h, c);
+    for (const s of (CINFO[c] && CINFO[c].spells) || [])
+      if (SPELLS[s] && SPELLS[s].lvl <= top && !always.includes(s) && !out.includes(s)) out.push(s);
+  }
+  return out;
+}
+// how many: each preparing class's own number, added up
+function mcPrepCount(h) {
+  let n = 0;
+  for (const c of classesOf(h)) {
+    if (!PREP_CLASSES.includes(c)) continue;
+    const L = clsLvl(h, c),
+      m = abm(h, (CINFO[c] && CINFO[c].castAbil) || "wis");
+    const base = c === "paladin" ? Math.floor(L / 2) : c === "artificer" ? Math.ceil(L / 2) : L;
+    n += Math.max(1, base + m);
+  }
+  return Math.max(1, n);
+}
+// which ability a spell is cast with: the class it comes from (the best one, if two classes both have it)
+function spellAbilFor(h, s) {
+  let best = null;
+  for (const c of classesOf(h)) {
+    const ab = CINFO[c] && CINFO[c].castAbil;
+    if (!ab || !mcClassSpells(h, c).includes(s)) continue;
+    if (!best || abm(h, ab) > abm(h, best)) best = ab;
+  }
+  return best;
+}
+
+// ---------- hit points: the first class's full hit die at level 1, then each level's die from the class that took it ----------
+function hitDieOf(c) {
+  const d = typeof S !== "undefined" && S && S.classes ? S.classes.find(x => x.id === c) : null;
+  return (d && d.hd) || 8;
+}
+function mcHpAfterFirst(h, con) {
+  let n = 0;
+  for (const c of classesOf(h)) {
+    const L = clsLvl(h, c) - (c === h.id ? 1 : 0);
+    n += Math.max(0, L) * (Math.floor(hitDieOf(c) / 2) + 1 + con);
+  }
+  return n;
+}
+
+// ---------- the class info a multiclassed hero works from ----------
+// (the first class's, plus skills and tools picked up from the others; casting ability from the first class that casts)
+function heroInfo(h) {
+  const base = CINFO[(h.def && h.def.id) || h.id] || CINFO[h.id];
+  if (!base || !mcOn(h)) return base;
+  const skills = base.skills.slice();
+  for (const s of h.mcSkills || []) if (!skills.includes(s)) skills.push(s);
+  if ((isCls(h, "rogue") || isCls(h, "artificer")) && !skills.includes("thieves")) skills.push("thieves");
+  let castAbil = base.castAbil;
+  if (!castAbil) for (const c of classesOf(h)) if (CINFO[c] && CINFO[c].castAbil) {
+    castAbil = CINFO[c].castAbil;
+    break;
+  }
+  return Object.assign(Object.create(base), { skills, castAbil, mcMerged: true });
+}
 
 // ================= the game's data tables: abilities, skills, classes, races, items, monsters, traps, settings =================
 const ABILS = ["str", "dex", "con", "int", "wis", "cha"];
@@ -6841,7 +7071,7 @@ function shopStock() {
     "scroll_mm",
     "shield"
   ];
-  if (G.party.some(h => h.sub === "gunslinger")) s.push("bullets", "bullets");
+  if (G.party.some(h => hasSub(h, "gunslinger"))) s.push("bullets", "bullets");
   if (!(G.lore && G.lore.forage) && Math.random() < 0.5) s.push("almanac");
   if (G.floor >= 3) s.push("gpotion", "scroll_fb");
   const gear = Object.keys(ITEMS).filter(k => ITEMS[k].kind === "gear" && !ITEMS[k].cursed && ITEMS[k].floor <= G.floor);
@@ -6888,7 +7118,7 @@ function lightSources() {
   if (L && on) s.push({ x: L.x, y: L.y, r: G.lightR || 4 });
   if (on)
     for (const h of G.party)
-      if (!h.dead && !h.down && h.id === "druid" && !h.wild) s.push({ x: h.x, y: h.y, r: 2 });
+      if (!h.dead && !h.down && isCls(h, "druid") && !h.wild) s.push({ x: h.x, y: h.y, r: 2 });
   return s;
 }
 function computeLight() {
@@ -6953,14 +7183,14 @@ function monsterSees(m, h) {
   const range = m.state === "sleep" ? 2 : 8;
   if (d > range || !los(m.x, m.y, h.x, h.y)) return false;
   if (h.st && h.st.hidden) return false;
-  if (h.sub === "gloom" && !litAt(h.x, h.y) && d > 1) return false;
+  if (hasSub(h, "gloom") && !litAt(h.x, h.y) && d > 1) return false;
   return m.tr.dv || litAt(h.x, h.y) || d <= 1;
 }
 function canSee(a, t) {
   // can attacker a see target t well enough to attack normally?
   if (cheb(a, t) > 1 && !los(a.x, a.y, t.x, t.y)) return false;
   if (a.side === "m")
-    return t.sub === "gloom" && !litAt(t.x, t.y) && cheb(a, t) > 1 ? false : a.tr.dv || litAt(t.x, t.y);
+    return hasSub(t, "gloom") && !litAt(t.x, t.y) && cheb(a, t) > 1 ? false : a.tr.dv || litAt(t.x, t.y);
   return litAt(t.x, t.y) || (heroDV(a) && cheb(a, t) <= 6) || cheb(a, t) <= 1 || (a.wild && cheb(a, t) <= 6);
 }
 
@@ -7959,7 +8189,7 @@ function applyLevel(h, init) {
   const con = amod(score(h, "con")),
     hd = h.def.hd;
   const max =
-    Math.max(1, hd + con + (L - 1) * (Math.floor(hd / 2) + 1 + con)) +
+    Math.max(1, hd + con + (mcOn(h) ? mcHpAfterFirst(h, con) : (L - 1) * (Math.floor(hd / 2) + 1 + con))) +
     (h.race === "dwarf" ? L : 0) +
     (hasFeat(h, "tough") ? 2 * L : 0);
   const old = h.maxHp || max;
@@ -7968,18 +8198,19 @@ function applyLevel(h, init) {
   h.hdMax = L;
 }
 function slotMax(h) {
+  if (mcOn(h)) return mcSlots(h);
   const cs = casterOf(h);
   const t = cs === "full" ? SLOTS_FULL : cs === "half" ? SLOTS_HALF : cs === "third" ? SLOTS_THIRD : null;
   return t ? t[Math.min(G.level, t.length) - 1].slice() : [];
 }
 function featRes(h) {
   const out = [];
-  if (h.sub === "land") out.push("natrec");
+  if (hasSub(h, "land")) out.push("natrec");
   for (const f of featsOf(h)) {
     const r = FEATS[f].res;
     if (r && !out.includes(r)) out.push(r);
   }
-  if (h.info.arcaneRecovery) out.push("arcane");
+  if (isCls(h, "wizard")) out.push("arcane");
   return out.filter((v, i) => out.indexOf(v) === i);
 }
 function restoreAll(h, keepHD) {
@@ -7988,12 +8219,12 @@ function restoreAll(h, keepHD) {
   h.goodberry = false;
   h.sanct = false;
   h.slots = slotMax(h);
-  for (const k of featRes(h)) h.res[k] = RES[k].max(G.level);
+  for (const k of featRes(h)) h.res[k] = resMax(h, k);
   h.wand = gearFx(h).wand ? 3 : 0;
   if (!keepHD) h.hdLeft = h.hdMax;
   h.rebukeUsed = false;
   h.relentlessUsed = false;
-  if (h.sub === "abjurer") h.ward = wardMax(h);
+  if (hasSub(h, "abjurer")) h.ward = wardMax(h);
 }
 function gearFx(h) {
   const f = {};
@@ -8026,7 +8257,7 @@ function acOf(u) {
   if (
     u.mageArmor &&
     (u.armourOff ||
-      (!u.armourItem && (u.id === "wizard" || u.id === "monk" || !u.info.armour || u.info.armour === "none")))
+      (!u.armourItem && (isCls(u, "wizard") || isCls(u, "monk") || !u.info.armour || u.info.armour === "none")))
   )
     ac = Math.max(ac, 13 + abm(u, "dex"));
   if (u.st.barkskin) ac = Math.max(ac, 16);
@@ -8105,7 +8336,7 @@ function skillBonus(u, sk) {
   )
     b += prof() * ((u.info.expertise || []).includes(sk) ? 2 : 1);
   if (sk === "thieves") b += gearFx(u).thieves || 0;
-  if (u.sub === "champion" && !u.info.skills.includes(sk) && (a === "str" || a === "dex"))
+  if (hasSub(u, "champion") && !u.info.skills.includes(sk) && (a === "str" || a === "dex"))
     b += Math.ceil(prof() / 2);
   return b;
 }
@@ -8115,10 +8346,10 @@ const passive = (u, sk) =>
   ((sk === "perception" || sk === "investigation") && typeof hasFeat === "function" && hasFeat(u, "observant")
     ? 5
     : 0);
-const castMod = u => abm(u, u.info.castAbil || "int");
+const castMod = u => abm(u, (u.side === "h" && u.castAs) || u.info.castAbil || "int");
 const spellDC = u =>
   8 + prof() + castMod(u) + (u.task === "herbs" ? 1 : 0) + (u.side === "h" ? gearFx(u).spellDC || 0 : 0);
-const sneakDice = () => `${Math.ceil(G.level / 2)}d6`;
+const sneakDice = u => `${Math.ceil((u ? clsLvl(u, "rogue") || G.level : G.level) / 2)}d6`;
 function slotAvail(h, lvl) {
   for (let i = lvl - 1; i < h.slots.length; i++) if (h.slots[i] > 0) return i + 1;
   return 0;
@@ -8203,7 +8434,7 @@ function saveRoll(u, a, dc, o) {
   let adv = !!o.adv,
     dis = !!o.dis;
   if (a === "dex" && u.st.dodge) adv = true;
-  if (a === "dex" && u.side === "h" && u.id === "barbarian" && !u.wild) adv = true;
+  if (a === "dex" && u.side === "h" && isCls(u, "barbarian")) adv = true; // (Danger Sense, beast form too)
   if (o.fear && u.race === "halfling") adv = true;
   if (a === "dex" && u.st.restrained) dis = true;
   if (a === "str" && (u.st.raging || u.st.giant)) adv = true;
@@ -8265,7 +8496,7 @@ function chosenWeapon(u, which) {
       if (o) return o;
     }
     // 3. the gunslinger's pistol and sidearm
-    if (u.sub === "gunslinger") {
+    if (hasSub(u, "gunslinger")) {
       if (slot !== "alt")
         return {
           name: "Pistol",
@@ -8945,6 +9176,7 @@ function gainXpNow(n) {
   while (G.xp >= xpNeed()) {
     G.xp -= xpNeed();
     const old = G.party.map(h => slotMax(h));
+    const oldRes = G.party.map(h => Object.fromEntries(featRes(h).map(k => [k, resMax(h, k)])));
     G.level++;
     G.party.forEach((h, i) => {
       if (h.dead) return;
@@ -8952,7 +9184,7 @@ function gainXpNow(n) {
       const nm = slotMax(h);
       h.slots = nm.map((v, j) => Math.min(v, (h.slots[j] || 0) + Math.max(0, v - (old[i][j] || 0))));
       for (const k of featRes(h)) {
-        const gain = RES[k].max(G.level) - RES[k].max(G.level - 1);
+        const gain = resMax(h, k) - (oldRes[i][k] || 0);
         if (gain > 0) h.res[k] = (h.res[k] || 0) + gain;
       }
       h.hdLeft++;
@@ -9309,7 +9541,7 @@ async function walk(u, path, o) {
           await say(`The ${e.name} lashes out as the ${u.name} moves away!`, 650);
           const r = await attack(e, u, meleeWeapon(e), {});
           if ((u.hp <= 0 && u.side === "m") || u.down || u.dead) return false;
-          if (r && r.hit && (hasFeat(e, "sentinel") || (e.side === "h" && e.id === "fighter"))) {
+          if (r && r.hit && (hasFeat(e, "sentinel") || (e.side === "h" && isCls(e, "fighter")))) {
             await say(`The ${e.name} holds the line: the ${u.name} is stopped in its tracks!`, 850);
             return false;
           }
@@ -9572,7 +9804,7 @@ async function startCombat(o) {
     if (h.dead) continue;
     rollInit(
       h,
-      abm(h, "dex") - exhOf(h) + (h.sub === "gloom" ? abm(h, "wis") : 0) + (hasFeat(h, "alert") ? 5 : 0)
+      abm(h, "dex") - exhOf(h) + (hasSub(h, "gloom") ? abm(h, "wis") : 0) + (hasFeat(h, "alert") ? 5 : 0)
     );
     if (hasFeat(h, "alert")) delete h.st.surprised;
     C.units.push(h);
@@ -9974,8 +10206,9 @@ async function nextTurn() {
   }
 }
 function attacksPer(u) {
-  if (u.wild) return u.wild.form === "bear" ? 2 : 1;
-  return u.info.extra && G.level >= 5 ? 2 : 1;
+  const extra = u.side === "h" && classesOf(u).some(c => CINFO[c] && CINFO[c].extra && clsLvl(u, c) >= 5) ? 2 : 1;
+  if (u.wild) return Math.max(u.wild.form === "bear" ? 2 : 1, extra); // (Extra Attack works in beast form; it doesn't stack)
+  return extra;
 }
 const canAttack = () => C.attacksLeft > 0 || C.actions > 0 || C.extraAtk > 0;
 function useAttack(u) {
@@ -10048,7 +10281,7 @@ function heroTurnBasics(u) {
     log(`${esc(u.name)} stands up (half movement).`, "miss");
   }
   C.extraAtk = 0;
-  if (u.sub === "gloom" && !u.dreadDone) {
+  if (hasSub(u, "gloom") && !u.dreadDone) {
     u.dreadDone = true;
     C.moveLeft += 2;
     C.extraAtk = 1;
@@ -10359,10 +10592,10 @@ function dmgPreview(u, w, t) {
   const b = dmgBonus(u, w);
   if (b) s += sgn(b);
   if (u.conc && u.conc.type === "mark" && u.conc.target === t && !w.spell) s += " +1d6";
-  if (u.info.sneak && !C.sneakUsed && (w.finesse || !w.melee)) {
+  if (isCls(u, "rogue") && !C.sneakUsed && (w.finesse || !w.melee)) {
     const md = attackMods(u, t, w);
     if (md.mode >= 0 && (md.mode > 0 || friendsOf(u).some(f => cheb(f, t) === 1)))
-      s += ` +${sneakDice()} sneak`;
+      s += ` +${sneakDice(u)} sneak`;
   }
   if (t.side === "m" && !loreKnown(t)) return s + " (unknown creature)";
   if (t.tr && t.tr.vuln && t.tr.vuln.includes(w.type)) s += " (×2 weakness)";
@@ -10503,7 +10736,7 @@ function featButtons(u) {
   const B = [];
   const info = u.info;
   if (u.wild) {
-    if (u.sub === "moon")
+    if (hasSub(u, "moon"))
       B.push({
         t: "MOON HEAL",
         sub: `Bonus action · spend a slot: heal 1d8 per level`,
@@ -10648,7 +10881,7 @@ const FEAT_RUN = {
     busy = true;
     C.bonus = false;
     u.res.secondwind--;
-    const d = roll(`1d10+${G.level}`);
+    const d = roll(`1d10+${clsLvl(u, "fighter")}`);
     heal(u, d.total);
     await say(`Second Wind! The ${u.name} recovers ${d.total} HP.`, 900);
     afterAction();
@@ -10744,7 +10977,7 @@ const FEAT_RUN = {
   },
   wildshape: async u => {
     let bear = false;
-    if (u.sub === "moon") {
+    if (hasSub(u, "moon")) {
       const c = await choose("Which beast?", [
         { t: "BROWN BEAR", sub: `${wildHP(u, "bear")} HP · AC 11 · two claw attacks 2d6+4` },
         { t: "WOLF", sub: `${wildHP(u, "wolf")} HP · AC 13 · bite knocks Medium or smaller foes prone` },
@@ -10777,7 +11010,7 @@ const FEAT_RUN = {
 // or in darkness it can't see through (rogues stay unseen in the dark even from creatures with darkvision).
 function seesClearly(e, u) {
   if (cheb(e, u) > 10 || !los(e.x, e.y, u.x, u.y)) return false;
-  const dark = !litAt(u.x, u.y) && (!(e.tr && e.tr.dv) || u.id === "rogue");
+  const dark = !litAt(u.x, u.y) && (!(e.tr && e.tr.dv) || isCls(u, "rogue"));
   return !dark && coverOf(e, u) < 2;
 }
 // why this hero can't hide right now ("" if they can): only behind cover, in darkness or out of sight
@@ -10799,7 +11032,7 @@ async function tryHide(u) {
   );
   const shade = !litAt(u.x, u.y);
   const dc = Math.max(10, ...watchers.map(e => passive(e, "perception")));
-  const c = await check(u, "stealth", dc, { adv: shade && u.id === "rogue" });
+  const c = await check(u, "stealth", dc, { adv: shade && isCls(u, "rogue") });
   if (c.ok) {
     u.st.hidden = true;
     // enemies who search have to beat this to find you
@@ -10879,7 +11112,7 @@ const SPELL_RUN = {
   thunderwave: async u => {
     // (an Evoker's Sculpt Spells spares the party and anyone fighting on its side)
     const friend = v => v.side === "h" || (v.side === "m" && (v.team === "pc" || v.team === "ally"));
-    const spare = u.sub === "evoker" ? friend : null;
+    const spare = hasSub(u, "evoker") ? friend : null;
     const list = unitsIn(u.x, u.y, 1, true).filter(v => v !== u && v.side !== "n" && !(spare && spare(v)));
     const allies = list.filter(friend).length;
     const barrels = G.objs.filter(o => o.type === "barrel" && !o.gone && cheb(o, u) === 1);
@@ -10930,7 +11163,7 @@ const SPELL_RUN = {
       range: 12,
       area: 2,
       label: "Fireball: tap a square within 12 to aim (5×5 blast).",
-      preview: (x, y) => areaPreview("Fireball", x, y, 2, !(u.sub === "evoker" && !o.scroll)),
+      preview: (x, y) => areaPreview("Fireball", x, y, 2, !(hasSub(u, "evoker") && !o.scroll)),
       onPick: async (x, y) => {
         C.actions--;
         let lvl = 3,
@@ -10962,7 +11195,7 @@ const SPELL_RUN = {
           mod = castMod(u);
         }
         const was = t.down;
-        const n = roll(`${1 + lvl}d8+${mod}`).total + (u.sub === "life" && !o.scroll ? 2 + lvl : 0);
+        const n = roll(`${1 + lvl}d8+${mod}`).total + (hasSub(u, "life") && !o.scroll ? 2 + lvl : 0);
         heal(t, n);
         await say(
           was
@@ -10983,7 +11216,7 @@ const SPELL_RUN = {
         C.bonus = false;
         const lvl = useSlot(u, 1);
         const was = t.down;
-        const n = roll(`${lvl * 2}d4+${castMod(u)}`).total + (u.sub === "life" ? 2 + lvl : 0);
+        const n = roll(`${lvl * 2}d4+${castMod(u)}`).total + (hasSub(u, "life") ? 2 + lvl : 0);
         heal(t, n);
         await say(
           was
@@ -11106,7 +11339,7 @@ async function castFireball(u, x, y, lvl, dc) {
   fx.push({ type: "boom", x, y, big: true, t: now() });
   await wait(350);
   const dm = roll(`${5 + lvl}d6`).total;
-  const list = unitsIn(x, y, 2, u.sub !== "evoker");
+  const list = unitsIn(x, y, 2, !hasSub(u, "evoker"));
   await say(
     `FIREBALL! ${dm} fire damage. Everyone in the blast makes a DEX save (DC ${dc}) to halve it.`,
     1100
@@ -11337,7 +11570,7 @@ function actionButtonsBasics(u) {
     ...gunButtons(u)
   );
   {
-    const fast = u.id === "rogue";
+    const fast = isCls(u, "rogue");
     const ok = fast ? C.bonus : hasAction() && C.attacksLeft === 0;
     const spend = () => {
       if (fast) C.bonus = false;
@@ -11377,7 +11610,7 @@ function actionButtonsBasics(u) {
     const d = doorAt(u.x + dx, u.y + dy);
     if (!d) continue;
     if (d.locked) {
-      const fh = u.sub === "thief";
+      const fh = hasSub(u, "thief");
       d.tried = d.tried || { pick: [], force: [] };
       const done = d.tried.pick.includes(u.id);
       B.push({
@@ -11419,7 +11652,7 @@ function actionButtonsBasics(u) {
   for (const [dx, dy] of DIRS8) {
     const t = trapAt(u.x + dx, u.y + dy);
     if (t && t.found) {
-      const fh = u.sub === "thief";
+      const fh = hasSub(u, "thief");
       B.push({
         t: "DISARM TRAP",
         sub: `${fh ? "Bonus action" : "Action"} · Thieves' Tools DC ${t.dc}${toolNote(u)}`,
@@ -11439,7 +11672,7 @@ function actionButtonsBasics(u) {
 function itemButtons(u) {
   const B = [];
   const n = id => G.bag[id] || 0;
-  const fh = u.sub === "thief";
+  const fh = hasSub(u, "thief");
   const act = fh ? C.bonus : hasAction() && C.attacksLeft === 0;
   const spend = () => {
     if (fh) C.bonus = false;
@@ -12415,7 +12648,7 @@ async function stepBasics(dx, dy, act) {
   const up = elevAt(nx, ny) > elevAt(L.x, L.y),
     down = elevAt(nx, ny) < elevAt(L.x, L.y),
     noRamp = !isRamp(nx, ny) && !isRamp(L.x, L.y);
-  const easyClimb = L.sub === "thief" || (L.wild && L.wild.form === "spider") || perkOf(L, "surefooted");
+  const easyClimb = hasSub(L, "thief") || (L.wild && L.wild.form === "spider") || perkOf(L, "surefooted");
   if ((up || down) && noRamp && !easyClimb) {
     const sk = up ? "athletics" : "acrobatics";
     const c0 = await choose(
@@ -12476,7 +12709,7 @@ async function stepBasics(dx, dy, act) {
         { t: "LEAVE IT" }
       ]
         .concat(
-          heroesUp().some(h => h.sub === "trickster")
+          heroesUp().some(h => hasSub(h, "trickster"))
             ? [
                 {
                   t: "MAGE HAND",
@@ -12492,13 +12725,13 @@ async function stepBasics(dx, dy, act) {
           }
         ])
     );
-    if (c === 4 + (heroesUp().some(h => h.sub === "trickster") ? 1 : 0)) {
+    if (c === 4 + (heroesUp().some(h => hasSub(h, "trickster")) ? 1 : 0)) {
       $("tBox").hidden = true;
       await jumpOver(dx, dy);
       return;
     }
     if (c === 4) {
-      const tr = heroesUp().find(h => h.sub === "trickster");
+      const tr = heroesUp().find(h => hasSub(h, "trickster"));
       const r = await check(tr, "thieves", t.dc, { adv: !!t.easy });
       t.done = true;
       if (r.ok) {
@@ -12591,7 +12824,8 @@ async function stepBasics(dx, dy, act) {
   hud();
   autoSave();
   await loreCheck();
-  if (G.level >= 3 && G.party.some(h => !h.dead && !h.sub && SUBS[h.id])) await chooseSubclasses();
+  if (G.party.some(h => mcPending(h))) await chooseClassLevels(); // (which class takes each new level)
+  if (G.party.some(h => needsSub(h))) await chooseSubclasses();
   if (G.level >= 4 && G.party.some(h => !h.dead && h.id !== "beast" && (h.picks || 0) < featSlotsFor(h)))
     await chooseFeats();
   await checkAwareness();
@@ -12650,7 +12884,7 @@ async function checkAwareness() {
     await parley(p);
     return;
   }
-  const dr = heroesUp().find(h => h.id === "druid" && !h.wild);
+  const dr = heroesUp().find(h => isCls(h, "druid") && !h.wild);
   const gid = aware[0].gid;
   if (dr && aware.every(m => m.fac === "beasts" && m.gid === gid) && !G.spokeTo?.[gid]) {
     G.spokeTo = G.spokeTo || {};
@@ -12836,7 +13070,7 @@ async function doorInteract(d) {
   }
   d.fail = d.fail || {};
   const hasKey = (G.bag.key || 0) > 0;
-  const barb = heroesUp().find(h => h.id === "barbarian" && (h.res.rage || 0) > 0 && !h.wild);
+  const barb = heroesUp().find(h => isCls(h, "barbarian") && (h.res.rage || 0) > 0 && !h.wild);
   const th = bestAt("thieves"),
     st = bestAt("athletics");
   const fdc = d.iron ? 22 : 17;
@@ -12889,7 +13123,7 @@ async function doorInteract(d) {
       },
       { t: "LEAVE IT" }
     ].concat(
-      heroesUp().some(h => h.sub === "gunslinger" && !h.wild && !h.jammed)
+      heroesUp().some(h => hasSub(h, "gunslinger") && !h.wild && !h.jammed)
         ? [
             {
               t: "SHOOT THE LOCK OFF",
@@ -12903,7 +13137,7 @@ async function doorInteract(d) {
   if (c === 7) {
     await shootLock(
       d,
-      heroesUp().find(h => h.sub === "gunslinger")
+      heroesUp().find(h => hasSub(h, "gunslinger"))
     );
     hud();
     return;
@@ -13074,13 +13308,13 @@ async function interact(o) {
         },
         {
           t: "OPEN IT ANYWAY",
-          sub: heroesUp().some(h => h.sub === "trickster")
+          sub: heroesUp().some(h => hasSub(h, "trickster"))
             ? "With Mage Hand: from a safe distance"
             : "Take the risk"
         },
         { t: "LEAVE IT" }
       ]);
-      if (c === 1 && heroesUp().some(h => h.sub === "trickster")) {
+      if (c === 1 && heroesUp().some(h => hasSub(h, "trickster"))) {
         o.trap = null;
         await say("A spectral hand flips the lid. The needle stabs empty air.", 1100, true);
       }
@@ -13285,7 +13519,7 @@ async function parley(m) {
   const per = bestAt("persuasion"),
     inti = bestAt("intimidation"),
     dec = bestAt("deception");
-  const roarB = heroesUp().find(h => h.id === "barbarian" && (h.res.rage || 0) > 0 && !h.wild);
+  const roarB = heroesUp().find(h => isCls(h, "barbarian") && (h.res.rage || 0) > 0 && !h.wild);
   let liar = grp.some(q => q.treach);
   const tongue = speakerFor(m),
     lang = MLANG[m.key];
@@ -13301,7 +13535,7 @@ async function parley(m) {
   const ins = heroesUp()
     .slice()
     .sort((a, b) => passive(b, "insight") - passive(a, "insight"))[0];
-  const pal = heroesUp().find(h => h.id === "paladin" && !h.wild);
+  const pal = heroesUp().find(h => isCls(h, "paladin") && !h.wild);
   const sensed = liar && (!!tongue || !!pal || passive(ins, "insight") - 2 * exhOf(ins) >= 13);
   if (liar && tongue)
     log(
@@ -13702,7 +13936,7 @@ async function exploreTap(x, y) {
   }
   {
     const t = G.traps.find(q => q.x === x && q.y === y && q.disarmed && !q.rearmFail);
-    const rg = heroesUp().find(h => h.id === "rogue");
+    const rg = heroesUp().find(h => isCls(h, "rogue"));
     if (t && rg && cheb(G.party[0], t) <= 1) {
       busy = true;
       try {
@@ -13721,7 +13955,7 @@ async function exploreTap(x, y) {
   {
     const bo =
       G.objs.find(o => o.burn && o.x === x && o.y === y) || (G.fire.has(y * G.W + x) ? { x, y } : null);
-    const dr = heroesUp().find(h => h.id === "druid");
+    const dr = heroesUp().find(h => isCls(h, "druid"));
     if (bo && dr && cheb(G.party[0], bo) <= 2) {
       busy = true;
       try {
@@ -13772,7 +14006,7 @@ async function exploreTap(x, y) {
   const cp = (G.corpses || []).find(c => c.x === x && c.y === y);
   if (
     cp &&
-    (!cp.searched || (!cp.spoken && cp.kind === "body" && heroesUp().some(h => h.id === "cleric"))) &&
+    (!cp.searched || (!cp.spoken && cp.kind === "body" && heroesUp().some(h => isCls(h, "cleric")))) &&
     !monAt(x, y) &&
     cheb(G.party[0], cp) <= 1
   ) {
@@ -13785,7 +14019,7 @@ async function exploreTap(x, y) {
     return;
   }
   if (gnd(x, y) === GROUND.acid && cheb(G.party[0], { x, y }) <= 1 && !monAt(x, y)) {
-    const opts = heroesUp().filter(h => !h.coat && (h.id === "rogue" || h.id === "ranger") && !h.wild);
+    const opts = heroesUp().filter(h => !h.coat && (isCls(h, "rogue") || isCls(h, "ranger")) && !h.wild);
     if (opts.length) {
       busy = true;
       try {
@@ -13823,7 +14057,7 @@ async function exploreTap(x, y) {
       return;
     }
     const unaware = monsterSurprised(m);
-    const rg = heroesUp().find(h => h.id === "rogue" && cheb(h, m) <= 1);
+    const rg = heroesUp().find(h => isCls(h, "rogue") && cheb(h, m) <= 1);
     const canPick = rg && unaware && !m.picked && thinksForItself(m);
     const c = await choose(
       `Attack the ${m.name}? ${m.state === "sleep" ? "It's asleep: it'll be surprised." : unaware ? "It hasn't noticed you: it'll be surprised." : "No surprise: you'd need to be sneaking up on it."}${loreBrief(m)}`,
@@ -13911,7 +14145,7 @@ function needsReach(x, y) {
     return true;
   if (
     G.traps.some(q => q.x === x && q.y === y && q.disarmed && !q.rearmFail) &&
-    heroesUp().some(h => h.id === "rogue")
+    heroesUp().some(h => isCls(h, "rogue"))
   )
     return true;
   if (
@@ -14131,7 +14365,7 @@ async function pushMenu(o, dx, dy) {
         {
           t: "RAGE AND SMASH",
           sub: "Barbarian: uses a Rage, instant, loud",
-          dis: !heroesUp().some(b => b.id === "barbarian" && (b.res.rage || 0) > 0)
+          dis: !heroesUp().some(b => isCls(b, "barbarian") && (b.res.rage || 0) > 0)
         },
         { t: "LEAVE IT", sub: "Good cover from arrows" }
       ];
@@ -14156,7 +14390,7 @@ async function pushMenu(o, dx, dy) {
     return;
   }
   if (!barrel && c === 2) {
-    const b = heroesUp().find(b => b.id === "barbarian" && (b.res.rage || 0) > 0);
+    const b = heroesUp().find(b => isCls(b, "barbarian") && (b.res.rage || 0) > 0);
     b.res.rage--;
     o.gone = true;
     G.ground[o.y][o.x] = GROUND.rubble;
@@ -14360,7 +14594,7 @@ function rollSneak() {
   G.sneakArea = areaKey(L.x, L.y);
   const bits = [];
   for (const h of heroesUp()) {
-    const adv = !!gearFx(h).stealth || h.sub === "gloom" || (h.id === "rogue" && !litAt(h.x, h.y)),
+    const adv = !!gearFx(h).stealth || hasSub(h, "gloom") || (isCls(h, "rogue") && !litAt(h.x, h.y)),
       dis = !!(h.info.stealthDis && !h.wild && !h.armourOff);
     const d = d20(adv && !dis, dis && !adv);
     h.sneak = d.r + skillBonus(h, "stealth") - 2 * exhOf(h);
@@ -14589,7 +14823,7 @@ async function torchInteract(tc) {
   const L = G.party[0];
   const wz = heroesUp().find(
     h =>
-      h.id === "wizard" && cheb(h, tc) <= 12 && (los(h.x, h.y, tc.x, tc.y + 1) || los(h.x, h.y, tc.lx, tc.ly))
+      isCls(h, "wizard") && cheb(h, tc) <= 12 && (los(h.x, h.y, tc.x, tc.y + 1) || los(h.x, h.y, tc.lx, tc.ly))
   );
   if (cheb(L, tc) > 1) {
     if (!wz) {
@@ -14771,7 +15005,7 @@ async function campFlow(atLadder) {
     );
     camp.watch = up[Math.max(0, w)];
   } else camp.watch = up[0];
-  const cl = up.find(h => h.id === "cleric" && slotAvail(h, 1));
+  const cl = up.find(h => isCls(h, "cleric") && slotAvail(h, 1));
   if (cl && !atLadder) {
     const c4 = await choose(
       "The cleric can sanctify the camp with a prayer (uses a spell slot): monsters are far less likely to find you, and everyone regains an extra Hit Die.",
@@ -14814,7 +15048,7 @@ async function applyLongRest(camp) {
   let out = await longRestBasics(camp);
 
   // waking up
-  for (const h of G.party) if (!h.dead && PREP_CLASSES.includes(h.id)) await prepareSpells(h);
+  for (const h of G.party) if (!h.dead && isPrepCaster(h)) await prepareSpells(h);
   for (const h of G.party) {
     const l = doTask(h); // rest tasks (watch, mend, forage...)
     if (l) out.push(l);
@@ -14912,7 +15146,7 @@ async function longRestBasics(camp) {
     if (camp.sanct) h.hdLeft = Math.min(h.hdMax, h.hdLeft + 1);
   }
   for (const h of G.party)
-    if (h.sub === "beastmaster" && !h.dead && !(typeof wolfOf === "function" ? wolfOf(h) : G.party.some(b => b.id === "beast" && !b.dead))) summonBeast(h);
+    if (hasSub(h, "beastmaster") && !h.dead && !(typeof wolfOf === "function" ? wolfOf(h) : G.party.some(b => b.id === "beast" && !b.dead))) summonBeast(h);
   G.party = G.party.filter(h => !(h.id === "beast" && h.dead));
   // (going to bed hungry is handled in dungeon2.js: no healing, and it starts to hurt)
   G.coldUsed = camp.type === "cold";
@@ -15071,10 +15305,10 @@ async function shortRestBasics() {
       h.hp = Math.min(h.maxHp, h.hp + Math.max(1, r));
       healed += Math.max(1, r);
     }
-    for (const k of featRes(h)) if (RES[k].rest === "sr") h.res[k] = RES[k].max(G.level);
+    for (const k of featRes(h)) if (RES[k].rest === "sr") h.res[k] = resMax(h, k);
     h.pins = 2;
-    if (h.sub === "land" && h.res.natrec > 0) {
-      let budget = Math.ceil(G.level / 2);
+    if (hasSub(h, "land") && h.res.natrec > 0) {
+      let budget = Math.ceil(clsLvl(h, "druid") / 2);
       const mx = slotMax(h);
       for (let i = 0; i < h.slots.length && budget > 0; i++) {
         while (h.slots[i] < mx[i] && budget >= i + 1) {
@@ -15084,8 +15318,8 @@ async function shortRestBasics() {
       }
       h.res.natrec--;
     }
-    if (h.info.arcaneRecovery && h.res.arcane > 0) {
-      let budget = Math.ceil(G.level / 2);
+    if (isCls(h, "wizard") && h.res.arcane > 0) {
+      let budget = Math.ceil(clsLvl(h, "wizard") / 2);
       const mx = slotMax(h);
       for (let i = 0; i < h.slots.length && budget > 0; i++) {
         while (h.slots[i] < mx[i] && budget >= i + 1) {
@@ -15358,7 +15592,7 @@ async function corpseInteract(c) {
     toast("Paws and claws are no good for searching bodies. Change back first.");
     return;
   }
-  const cl = heroesUp().find(h => h.id === "cleric");
+  const cl = heroesUp().find(h => isCls(h, "cleric"));
   // Speak with Dead: only for creatures that could talk in life (not beasts, oozes or the undead)
   const lang = corpseLang(c);
   const canSpeak = cl && !c.spoken && c.kind === "body" && !!lang;
@@ -15468,7 +15702,7 @@ function snuffButtons(u) {
       !t.out &&
       (cheb(u, { x: t.x, y: t.y + 1 }) <= 1 ||
         cheb(u, t) <= 1 ||
-        (u.id === "wizard" && cheb(u, t) <= 12 && los(u.x, u.y, t.lx, t.ly)))
+        (isCls(u, "wizard") && cheb(u, t) <= 12 && los(u.x, u.y, t.lx, t.ly)))
   );
   if (tc)
     B.push({
@@ -15635,12 +15869,27 @@ const SUBS = {
   ]
 };
 const subOf = h => (h && h.sub ? (SUBS[h.id] || []).find(s => s.id === h.sub) : null);
-const featsOf = h => h.info.feats.concat((subOf(h) || {}).feats || []);
+// with multiclassing: the subclass picked in each class (first class first)
+const subsOf = h =>
+  classesOf(h)
+    .map(c => {
+      const s = subFor(h, c);
+      return s ? (SUBS[c] || []).find(x => x.id === s) || null : null;
+    })
+    .filter(Boolean);
+const featsOf = h => {
+  if (!mcOn(h)) return h.info.feats.concat((subOf(h) || {}).feats || []);
+  const out = [];
+  for (const c of classesOf(h)) for (const f of (CINFO[c] && CINFO[c].feats) || []) if (!out.includes(f)) out.push(f);
+  for (const s of subsOf(h)) for (const f of s.feats || []) if (!out.includes(f)) out.push(f);
+  return out;
+};
 let spellsOf = h => {
+  if (mcOn(h)) return mcSpells(h);
   const s = h.info.spells.concat((subOf(h) || {}).spells || [], h.learned || []);
   return s.filter((v, i) => s.indexOf(v) === i);
 };
-const casterOf = h => h.info.caster || (subOf(h) || {}).caster || null;
+const casterOf = h => (mcOn(h) ? mcCasterOf(h) : h.info.caster || (subOf(h) || {}).caster || null);
 const SLOTS_THIRD = [[], [], [2], [3], [3], [3], [4, 2], [4, 2], [4, 2]];
 Object.assign(RES, {
   natrec: { name: "Natural Recovery", rest: "lr", max: () => 1 },
@@ -15760,33 +16009,41 @@ Object.assign(SPELLS, {
   }
 });
 // ---------- choosing ----------
+// (each class picks its path at level 3 IN THAT CLASS: a fighter 2 / wizard 1 has no path yet)
+const needsSub = h =>
+  !!h && !h.dead && h.side === "h" && classesOf(h).some(c => SUBS[c] && clsLvl(h, c) >= 3 && !subFor(h, c));
 async function chooseSubclasses() {
-  if (!G || G.level < 3) return;
+  if (!G) return;
   for (const h of G.party.slice()) {
-    if (h.dead || h.sub || !SUBS[h.id]) continue;
-    const opts = SUBS[h.id];
-    const c = await choose(
-      `The ${h.name} has grown in skill. Choose a path:`,
-      opts.map(o => ({ t: o.name.toUpperCase(), sub: o.desc }))
-    );
-    const pick = opts[Math.max(0, c)];
-    h.sub = pick.id;
-    log(`${esc(h.name)} becomes a ${esc(pick.name)}.`, "lv");
-    applySub(h, true);
-    await say(`The ${h.name} is now a ${pick.name}!`, 1100, true);
+    if (h.dead || h.side !== "h") continue;
+    for (const cl of classesOf(h)) {
+      if (!SUBS[cl] || clsLvl(h, cl) < 3 || subFor(h, cl)) continue;
+      const opts = SUBS[cl];
+      const cname = (S.classes.find(d => d.id === cl) || { name: cl }).name;
+      const c = await choose(
+        mcOn(h) ? `${h.nick || h.name} has grown as a ${cname}. Choose a ${cname} path:` : `The ${h.name} has grown in skill. Choose a path:`,
+        opts.map(o => ({ t: o.name.toUpperCase(), sub: o.desc }))
+      );
+      const pick = opts[Math.max(0, c)];
+      if (cl === h.id) h.sub = pick.id;
+      else (h.subs = h.subs || {})[cl] = pick.id;
+      log(`${esc(h.nick || h.name)} becomes a ${esc(pick.name)}.`, "lv");
+      applySub(h, true);
+      await say(`${mcOn(h) ? h.nick || h.name : "The " + h.name} is now a ${pick.name}!`, 1100, true);
+    }
   }
   $("tBox").hidden = true;
   hud();
 }
 function applySub(h, fresh) {
-  if (h.sub === "abjurer") h.ward = wardMax(h);
-  for (const k of featRes(h)) if (h.res[k] === undefined) h.res[k] = RES[k].max(G.level);
+  if (hasSub(h, "abjurer")) h.ward = wardMax(h);
+  for (const k of featRes(h)) if (h.res[k] === undefined) h.res[k] = resMax(h, k);
   if (casterOf(h) && fresh) {
     h.slots = slotMax(h);
   }
-  if (h.sub === "beastmaster" && fresh) summonBeast(h);
+  if (hasSub(h, "beastmaster") && fresh) summonBeast(h);
 }
-const wardMax = h => 2 * G.level + abm(h, "int");
+const wardMax = h => 2 * (clsLvl(h, "wizard") || G.level) + abm(h, "int");
 // ---------- beast companion ----------
 const BEAST_DEF = {
   id: "beast",
@@ -15995,7 +16252,7 @@ Object.assign(FEAT_RUN, {
     busy = true;
     C.actions--;
     u.res.channel--;
-    let pool = 5 * G.level;
+    let pool = 5 * clsLvl(u, "cleric");
     const got = [];
     for (const h of hurt.sort((a, b) => a.hp - b.hp)) {
       const need = Math.ceil(h.maxHp / 2) - h.hp;
@@ -16020,7 +16277,7 @@ Object.assign(FEAT_RUN, {
     u.res.channel--;
     fx.push({ type: "wave", u, t: now() });
     await say("Radiance of the Dawn! Searing light bursts out.", 900);
-    const dm = roll("2d10").total + G.level;
+    const dm = roll("2d10").total + clsLvl(u, "cleric");
     for (const m of l) {
       const s = saveRoll(m, "con", spellDC(u));
       log(`${esc(m.name)}: ${s.txt}.`, "magic");
@@ -16048,7 +16305,7 @@ Object.assign(FEAT_RUN, {
     busy = true;
     C.actions--;
     u.res.wildshape--;
-    u.thp = Math.max(u.thp || 0, 4 * G.level);
+    u.thp = Math.max(u.thp || 0, 4 * clsLvl(u, "druid"));
     u.st.symbiotic = true;
     fx.push({ type: "ring", u, col: "#a0ff80", t: now() });
     await say(`Symbiotic Entity! Spores swarm around the ${u.name}: ${u.thp} temporary HP.`, 1000);
@@ -16057,7 +16314,7 @@ Object.assign(FEAT_RUN, {
   }
 });
 // ---------- passive hooks used by the core rules ----------
-const critMin = a => (a.side === "h" && a.sub === "champion" ? 19 : 20);
+const critMin = a => (a.side === "h" && hasSub(a, "champion") ? 19 : 20);
 async function subOnHit(a, t, w, crit, parts) {
   let extra = 0;
   if (a.side !== "h") return 0;
@@ -16069,7 +16326,7 @@ async function subOnHit(a, t, w, crit, parts) {
     C.turnFlags[key] = 1;
     return true;
   };
-  if (a.sub === "hunter" && !w.spell && t.hp < t.maxHp && once("colossus")) {
+  if (hasSub(a, "hunter") && !w.spell && t.hp < t.maxHp && once("colossus")) {
     const e = roll("1d8", crit).total;
     extra += e;
     parts.push("+1d8 colossus");
@@ -16079,7 +16336,7 @@ async function subOnHit(a, t, w, crit, parts) {
     extra += e;
     parts.push("+1d6 giant");
   }
-  if (a.sub === "gloom" && C && C.dreadHit) {
+  if (hasSub(a, "gloom") && C && C.dreadHit) {
     C.dreadHit = false;
     const e = roll("1d8", crit).total;
     extra += e;
@@ -16146,7 +16403,7 @@ function attackRollBonus(a) {
 async function sporesHalo(m) {
   if (!C) return;
   for (const h of heroesUp()) {
-    if (h.sub !== "spores" || !canReact(h) || cheb(h, m) > 1) continue;
+    if (!hasSub(h, "spores") || !canReact(h) || cheb(h, m) > 1) continue;
     h.reaction = false;
     const s = saveRoll(m, "con", spellDC(h));
     const dm = roll(h.st.symbiotic ? "2d4" : "1d4").total;
@@ -16158,7 +16415,7 @@ async function sporesHalo(m) {
 }
 function grimHarvest(m, o) {
   const src = o && o.src;
-  if (!src || src.side !== "h" || src.sub !== "necro" || !o.spellLvl || src.down || src.dead) return;
+  if (!src || src.side !== "h" || !hasSub(src, "necro") || !o.spellLvl || src.down || src.dead) return;
   const n = (o.necro ? 3 : 2) * o.spellLvl;
   heal(src, n);
   float(src, "+" + n, "#b080ff");
@@ -16166,11 +16423,8 @@ function grimHarvest(m, o) {
 }
 
 function wildHP(u, form) {
-  return form === "bear"
-    ? 20 + G.level * 5
-    : form === "rat" || form === "spider"
-      ? 4 + G.level
-      : 11 + G.level * 2;
+  const L = clsLvl(u, "druid") || G.level;
+  return form === "bear" ? 20 + L * 5 : form === "rat" || form === "spider" ? 4 + L : 11 + L * 2;
 }
 function startWild(u, form) {
   const hp = wildHP(u, form);
@@ -17147,7 +17401,7 @@ async function decoInteract(o) {
       {
         t: "RAGE AND SMASH",
         sub: "Barbarian: uses a Rage, instant, loud",
-        dis: !heroesUp().some(b => b.id === "barbarian" && (b.res.rage || 0) > 0)
+        dis: !heroesUp().some(b => isCls(b, "barbarian") && (b.res.rage || 0) > 0)
       },
       { t: "LEAVE IT" }
     ]);
@@ -17167,7 +17421,7 @@ async function decoInteract(o) {
       return;
     }
     if (c === 2) {
-      const b = heroesUp().find(b => b.id === "barbarian" && (b.res.rage || 0) > 0);
+      const b = heroesUp().find(b => isCls(b, "barbarian") && (b.res.rage || 0) > 0);
       b.res.rage--;
       o.gone = true;
       makeNoise(o.x, o.y, 12);
@@ -17471,7 +17725,17 @@ const FEAT_OPTS = {
 const hasFeat = (u, f) => !!(u && u.feats && u.feats.includes(f));
 function featSlotsFor(h) {
   const L = G.level;
-  return (L >= 4 ? 1 : 0) + (L >= 5 ? 1 : 0) + (L >= 8 ? 1 : 0) + (h && h.id === "fighter" && L >= 6 ? 1 : 0);
+  // (an Ability Score Improvement at levels 4 and 8 of EACH class, fighters' extra one at fighter 6, and the party's
+  // bonus feat at level 5)
+  if (mcOn(h)) {
+    let n = L >= 5 ? 1 : 0;
+    for (const c of classesOf(h)) {
+      const k = clsLvl(h, c);
+      n += (k >= 4 ? 1 : 0) + (k >= 8 ? 1 : 0) + (c === "fighter" && k >= 6 ? 1 : 0);
+    }
+    return n;
+  }
+  return (L >= 4 ? 1 : 0) + (L >= 5 ? 1 : 0) + (L >= 8 ? 1 : 0) + (h && isCls(h, "fighter") && L >= 6 ? 1 : 0);
 }
 async function chooseFeats() {
   if (!G) return;
@@ -17508,7 +17772,7 @@ function classActions(h) {
   const ready = !h.dead && !h.down && mode === "explore";
   if (ready) {
     A = A.concat(wizardFire(h), aimButtons(h)); // fire cantrips and aimed throws
-    if (h.id === "paladin")
+    if (isCls(h, "paladin"))
       A.push({
         t: "DIVINE SENSE",
         sub: "Feel for undead within 12 squares",
@@ -17524,7 +17788,7 @@ function classActions(h) {
         sub: "Cantrip: light or snuff a torch you can see",
         f: () => thaumaturgy(h, false)
       });
-    if (h.id === "cleric") {
+    if (isCls(h, "cleric")) {
       const ok = nearWater(G.party[0]);
       const used = (G.holyMade || 0) >= 2;
       A.push({
@@ -17550,19 +17814,19 @@ function classActions(h) {
         }
       });
     }
-    if (h.id === "wizard")
+    if (isCls(h, "wizard"))
       A.push({
         t: "MINOR ILLUSION",
         sub: "Cantrip: a noise somewhere else lures monsters away",
         f: () => minorIllusion(h)
       });
-    if (h.id === "druid")
+    if (isCls(h, "druid"))
       A.push({
         t: "PRODUCE FLAME",
         sub: "Cantrip: light a torch, oil or wood you can see",
         f: () => produceFlame(h, false)
       });
-    if (h.id === "ranger")
+    if (isCls(h, "ranger"))
       A.push({
         t: "SET A SNARE",
         sub:
@@ -17584,17 +17848,17 @@ function classActionsBasics(h) {
   const A = [];
   if (h.dead || h.down || mode !== "explore") return A;
   const L = G.party[0];
-  if (h.id !== "ranger" && forageLeader() === h)
+  if (!isCls(h, "ranger") && forageLeader() === h)
     A.push({
       t: "FORAGE",
       sub:
         G.foraged === G.floor
           ? "Already foraged this floor"
-          : `Survival: find food and firewood (takes time)${h.id === "druid" ? "" : " · learned from the almanac"}`,
+          : `Survival: find food and firewood (takes time)${isCls(h, "druid") ? "" : " · learned from the almanac"}`,
       dis: G.foraged === G.floor,
       f: () => rangerForage(h)
     });
-  if (h.id === "ranger") {
+  if (isCls(h, "ranger")) {
     A.push({
       t: "TRACK",
       sub:
@@ -17619,7 +17883,7 @@ function classActionsBasics(h) {
         f: () => chooseFavored(h)
       });
   }
-  if (h.id === "wizard") {
+  if (isCls(h, "wizard")) {
     A.push({
       t: "SEND THE OWL TO SCOUT",
       sub: G.owlCd > G.steps ? "The owl is resting" : "Your familiar flies ahead: tap where",
@@ -17639,7 +17903,7 @@ function classActionsBasics(h) {
       f: () => identifyRitual(h)
     });
   }
-  if (h.id === "cleric") {
+  if (isCls(h, "cleric")) {
     for (const t of G.party.filter(x => !x.dead && !x.down && x.id !== "beast"))
       A.push({
         t: `GUIDANCE: ${t.name.toUpperCase()}`,
@@ -17653,7 +17917,7 @@ function classActionsBasics(h) {
         }
       });
   }
-  if (h.id === "druid") {
+  if (isCls(h, "druid")) {
     A.push({
       t: "GOODBERRY",
       sub: h.goodberry ? "Already made since your last long rest" : "Spend a spell slot: +1 day of food",
@@ -17693,7 +17957,7 @@ function classActionsBasics(h) {
       });
     }
   }
-  if (h.id === "rogue") {
+  if (isCls(h, "rogue")) {
     A.push({
       t: "THROW A PEBBLE",
       sub: "Make a noise somewhere to lure monsters away: tap where",
@@ -18151,7 +18415,7 @@ function classCombatButtons(u) {
   const B = [];
   if (u.wild) return B;
   const act = hasAction() && C.attacksLeft === 0;
-  if (u.id === "fighter")
+  if (isCls(u, "fighter"))
     B.push({
       t: "SIZE UP",
       sub: "Bonus action · Insight: learn an enemy's AC and HP",
@@ -18164,7 +18428,7 @@ function classCombatButtons(u) {
           onPick: async (x, y, t) => sizeUp(u, t)
         })
     });
-  if (u.id === "barbarian")
+  if (isCls(u, "barbarian"))
     B.push({
       t: "GRAPPLE & THROW",
       sub: "Action · Athletics contest · hurl an adjacent enemy up to 3 squares",
@@ -18194,7 +18458,7 @@ function classCombatButtons(u) {
           }
         })
     });
-  if (u.id === "ranger") {
+  if (isCls(u, "ranger")) {
     const left = u.pins === undefined ? 2 : u.pins;
     B.push({
       t: "PINNING SHOT",
@@ -18224,7 +18488,7 @@ function classCombatButtons(u) {
       }
     });
   }
-  if (u.id === "wizard")
+  if (isCls(u, "wizard"))
     B.push({
       t: "OWL: HELP",
       sub: "Bonus action · your familiar harries an enemy: the next attack on it has advantage",
@@ -18243,7 +18507,7 @@ function classCombatButtons(u) {
           }
         })
     });
-  if (u.id === "cleric") {
+  if (isCls(u, "cleric")) {
     const dy = G.party.filter(a => a.down && !a.dead && !a.stable && cheb(a, u) <= 3);
     for (const a of dy)
       B.push({
@@ -18262,7 +18526,7 @@ function classCombatButtons(u) {
         }
       });
   }
-  if (u.id === "druid" && G.fire.size)
+  if (isCls(u, "druid") && G.fire.size)
     B.push({
       t: "SHAPE WATER: DOUSE",
       sub: "Action · put out fires in a 5×5 area within 6",
@@ -18472,7 +18736,7 @@ function unpackRun(data) {
   };
   const g = {};
   for (const k in raw) g[k] = fix(raw[k]);
-  for (const h of g.party) h.info = CINFO[h.def.id] || CINFO[h.id];
+  for (const h of g.party) h.info = heroInfo(h);
   for (const m of g.mons) m.tr = MTRAITS[m.key] || MTRAITS.goblin;
   // heroes for hire at an open trader (not in the party yet) need their class info re-linked too
   if (g.shopOpen && Array.isArray(g.shopOpen.hires))
@@ -18686,7 +18950,7 @@ const halve = (ctx, why) => {
 // ---------- subclass & class features ----------
 effect("assassinate", "Assassin: advantage on creatures that haven't acted yet", {
   attackMods: c => {
-    if (isHero(c.a) && c.a.sub === "assassin" && c.t.side === "m" && C && !c.t.acted)
+    if (isHero(c.a) && hasSub(c.a, "assassin") && c.t.side === "m" && C && !c.t.acted)
       c.adv.push("assassinate");
   }
 });
@@ -18695,7 +18959,7 @@ effect("wolfTotem", "Path of the Wolf: allies have advantage on melee attacks ne
     if (
       isHero(c.a) &&
       c.w.melee &&
-      heroesUp().some(f => f !== c.a && f.sub === "wolf" && f.st.raging && cheb(f, c.t) <= 1)
+      heroesUp().some(f => f !== c.a && hasSub(f, "wolf") && f.st.raging && cheb(f, c.t) <= 1)
     )
       c.adv.push("wolf totem");
   }
@@ -18714,7 +18978,7 @@ effect("wardingFlare", "Light Domain: reaction to give an attacker disadvantage"
       a = c.a;
     if (
       isHero(t) &&
-      t.sub === "light" &&
+      hasSub(t, "light") &&
       a.side === "m" &&
       canReact(t) &&
       (t.res.flare || 0) > 0 &&
@@ -18749,7 +19013,7 @@ effect("protect", "Guard an ally: the first attack on them has disadvantage (the
 effect("critRange", "Champion crits on 19–20; sleeping and surprised-by-assassin targets take crits", {
   critCheck: c => {
     if (c.d >= critMin(c.a)) c.crit = true;
-    if (c.hit && isHero(c.a) && c.a.sub === "assassin" && c.t.st.surprised) c.crit = true;
+    if (c.hit && isHero(c.a) && hasSub(c.a, "assassin") && c.t.st.surprised) c.crit = true;
   }
 });
 effect("shield", "Wizard: Shield reaction (+5 AC) can turn a hit into a miss", {
@@ -18758,7 +19022,7 @@ effect("shield", "Wizard: Shield reaction (+5 AC) can turn a hit into a miss", {
     if (
       !c.crit &&
       isHero(t) &&
-      t.id === "wizard" &&
+      isCls(t, "wizard") &&
       !t.wild &&
       isPrepared(t, "shield") &&
       canReact(t) &&
@@ -18773,7 +19037,7 @@ effect("shield", "Wizard: Shield reaction (+5 AC) can turn a hit into a miss", {
       t.reaction = false;
       t.st.shieldSpell = true;
       fx.push({ type: "ring", u: t, col: "#9fd0ff", t: now() });
-      if (t.sub === "abjurer") t.ward = Math.min(wardMax(t), (t.ward || 0) + 2);
+      if (hasSub(t, "abjurer")) t.ward = Math.min(wardMax(t), (t.ward || 0) + 2);
       c.miss = true;
       c.msg = `The Wizard casts Shield! AC ${c.ac} → ${c.ac + 5}. Miss!`;
     }
@@ -18821,14 +19085,14 @@ effect("sneakAttack", "Rogue: Sneak Attack once per turn with advantage or an al
     if (
       isHero(a) &&
       weaponHit(c.w) &&
-      a.info.sneak &&
+      isCls(a, "rogue") &&
       (c.w.finesse || !c.w.melee) &&
       C &&
       !C.sneakUsed &&
       md.mode >= 0 &&
       (md.mode > 0 || friendsOf(a).some(f => cheb(f, t) === 1))
     ) {
-      const sd = sneakDice();
+      const sd = sneakDice(a);
       c.total += roll(sd, c.crit).total;
       C.sneakUsed = true;
       c.parts.push(`+${sd} sneak attack`);
@@ -18870,13 +19134,13 @@ effect("rage", "Barbarian rage: resist weapon damage (Bear totem: all but psychi
     const u = c.u;
     if (!isHero(u) || !u.st.raging) return;
     const phys = ["slashing", "piercing", "bludgeoning"].includes(c.type);
-    if (phys || (u.sub === "bear" && c.type !== "psychic")) halve(c, "rage");
+    if (phys || (hasSub(u, "bear") && c.type !== "psychic")) halve(c, "rage");
   }
 });
 effect("raceResist", "Dwarf (poison) and Tiefling (fire) resistance", {
   damageIn: async c => {
     const u = c.u;
-    if (isHero(u) && !u.wild && u.race && RACES[u.race].resist && RACES[u.race].resist.includes(c.type))
+    if (isHero(u) && u.race && RACES[u.race].resist && RACES[u.race].resist.includes(c.type))
       halve(c, "resistance");
   }
 });
@@ -18885,7 +19149,7 @@ effect("uncannyDodge", "Rogue: reaction to halve an attack's damage", {
     const u = c.u;
     if (
       isHero(u) &&
-      u.info.uncanny &&
+      isCls(u, "rogue") &&
       c.o.attack &&
       canReact(u) &&
       c.n >= 4 &&
@@ -19943,7 +20207,7 @@ function revive(h, how) {
 async function offerRevivify() {
   if (!G) return;
   for (const h of G.party.filter(q => q.dead && q.id !== "beast" && !q.revAsked)) {
-    const cl = G.party.find(c => c.id === "cleric" && !c.dead && !c.down && slotAvail(c, 3));
+    const cl = G.party.find(c => isCls(c, "cleric") && !c.dead && !c.down && slotAvail(c, 3));
     const sc = (G.bag.scroll_revivify || 0) > 0;
     if (!cl && !sc) continue;
     h.revAsked = true;
@@ -19987,15 +20251,17 @@ async function offerRevivify() {
 
 // ---------- prepared spells (cleric, druid, wizard) ----------
 const PREP_CLASSES = ["cleric", "druid", "wizard"];
-const alwaysReady = (h, s) => ((subOf(h) || {}).spells || []).includes(s);
+const alwaysReady = (h, s) => (mcOn(h) ? mcAlways(h) : (subOf(h) || {}).spells || []).includes(s);
 function prepPool(h) {
+  if (mcOn(h)) return mcPrepPool(h);
   return spellsOf(h).filter(s => SPELLS[s] && SPELLS[s].lvl <= h.slots.length && !alwaysReady(h, s));
 }
 function prepCount(h) {
   return Math.max(1, G.level + abm(h, h.info.castAbil || "wis"));
 }
 function isPrepared(h, s) {
-  if (!h || h.side !== "h" || !PREP_CLASSES.includes(h.id) || !h.prepared || alwaysReady(h, s)) return true;
+  if (!h || h.side !== "h" || !isPrepCaster(h) || !h.prepared || alwaysReady(h, s)) return true;
+  if (mcOn(h) && !mcPrepPool(h).includes(s)) return true; // (a spell from a class that doesn't prepare)
   return h.prepared.includes(s);
 }
 async function prepareSpells(h) {
@@ -20395,7 +20661,7 @@ function placeMouseHoles() {
 async function holeInteract(hole, act) {
   const L = G.party[0];
   const ratL = L.wild && L.wild.form === "rat";
-  const druid = heroesUp().find(h => h.id === "druid" && !h.wild && (h.res.wildshape || 0) > 0);
+  const druid = heroesUp().find(h => isCls(h, "druid") && !h.wild && (h.res.wildshape || 0) > 0);
   if (!act) {
     hintA("A small hole at the bottom of the wall.");
     return;
@@ -20472,7 +20738,7 @@ ITEMS.almanac = {
 WEIGHT.almanac = 1;
 function forageLeader() {
   const up = heroesUp().filter(h => h.id !== "beast" && !h.wild);
-  const nat = up.filter(h => h.id === "ranger" || h.id === "druid");
+  const nat = up.filter(h => isCls(h, "ranger") || isCls(h, "druid"));
   if (nat.length) return nat.sort((a, b) => skillBonus(b, "survival") - skillBonus(a, "survival"))[0];
   if (G.lore && G.lore.forage)
     return up.sort((a, b) => skillBonus(b, "survival") - skillBonus(a, "survival"))[0] || null;
@@ -20678,9 +20944,9 @@ effect("monkCombat", "Monk: Shadow Step advantage, stunned targets, Open Hand fl
   afterHit: async c => {
     const a = c.a,
       t = c.t;
-    if (!isHero(a) || a.id !== "monk" || !c.w.melee || c.w.spell || t.hp <= 0 || t.dead) return;
+    if (!isHero(a) || !isCls(a, "monk") || !c.w.melee || c.w.spell || t.hp <= 0 || t.dead) return;
     const dc = 8 + prof() + abm(a, "wis");
-    if (a.sub === "openhand" && C && C.flurry && !t.st.prone) {
+    if (hasSub(a, "openhand") && C && C.flurry && !t.st.prone) {
       const s = saveRoll(t, "dex", dc);
       if (!s.ok) {
         inflict(t, "prone", true);
@@ -20689,7 +20955,7 @@ effect("monkCombat", "Monk: Shadow Step advantage, stunned targets, Open Hand fl
       log(`Open Hand: the ${esc(t.name)} ${s.ok ? "keeps its feet" : "is knocked prone"} (${s.txt}).`, "hit");
     }
     if (
-      G.level >= 5 &&
+      clsLvl(a, "monk") >= 5 &&
       (a.res.ki || 0) > 0 &&
       !t.st.stunned &&
       t.side === "m" &&
@@ -20714,8 +20980,7 @@ effect("deflectMissiles", "Monk: reaction to knock aside an arrow or bolt", {
       src = c.o.src;
     if (
       !isHero(u) ||
-      u.id !== "monk" ||
-      u.wild ||
+      !isCls(u, "monk") ||
       !c.o.attack ||
       !src ||
       cheb(src, u) <= 1 ||
@@ -20731,7 +20996,7 @@ effect("deflectMissiles", "Monk: reaction to knock aside an arrow or bolt", {
     )
       return;
     u.reaction = false;
-    const r = roll("1d10").total + abm(u, "dex") + G.level;
+    const r = roll("1d10").total + abm(u, "dex") + clsLvl(u, "monk");
     c.n = Math.max(0, c.n - r);
     float(u, c.n ? "DEFLECT -" + r : "CAUGHT IT!", "#d0e0ff");
   }
@@ -20860,7 +21125,7 @@ async function chooseTraits() {
 async function newHeroPrompts() {
   await humanFeats();
   await chooseTraits();
-  for (const h of G.party) if (h.id === "ranger" && !h.favored && !h.dead) await chooseFavored(h);
+  for (const h of G.party) if (isCls(h, "ranger") && !h.favored && !h.dead) await chooseFavored(h);
 }
 
 // ---------- rest tasks: what each class does while the others rest ----------
@@ -21210,7 +21475,7 @@ function aimButtons(h) {
   return A;
 }
 function wizardFire(h) {
-  if (h.id !== "wizard" || h.wild) return [];
+  if (!isCls(h, "wizard") || h.wild) return [];
   return [
     {
       t: "FIRE BOLT",
@@ -22192,7 +22457,7 @@ effect("paladin", "Paladin: Divine Smite, Sacred Weapon, Vow of Enmity, recited 
   onHit: async c => {
     const a = c.a,
       t = c.t;
-    if (!isHero(a) || a.id !== "paladin" || !c.w.melee || c.w.spell || a.wild) return;
+    if (!isHero(a) || !isCls(a, "paladin") || !c.w.melee || c.w.spell || a.wild) return;
     let lvl = 0;
     for (let i = 1; i <= a.slots.length; i++)
       if (slotAvail(a, i)) {
@@ -22221,8 +22486,10 @@ effect("paladin", "Paladin: Divine Smite, Sacred Weapon, Vow of Enmity, recited 
   const base = saveBonus;
   saveBonus = (u, a) => {
     let b = base(u, a);
-    if (u.side === "h" && G.level >= 6) {
-      const p = heroesUp().find(h => h.id === "paladin" && !h.wild && cheb(h, u) <= 2);
+    if (u.side === "h") {
+      const p = heroesUp()
+        .filter(h => clsLvl(h, "paladin") >= 6 && !h.wild && cheb(h, u) <= 2)
+        .sort((x, y) => abm(y, "cha") - abm(x, "cha"))[0];
       if (p) b += Math.max(1, abm(p, "cha"));
     }
     return b;
@@ -22291,7 +22558,7 @@ effect("gunslinger", "Gunslinger: bullets, noise, misfires, grit, close-quarters
       t.st.slowed = 2;
       float(t, "SLOWED", "#d0c0a0");
     }
-    if (isGun(c.w) && isHero(a) && (c.crit || t.hp <= 0) && a.res.grit < RES.grit.max(G.level)) {
+    if (isGun(c.w) && isHero(a) && (c.crit || t.hp <= 0) && a.res.grit < resMax(a, "grit")) {
       a.res.grit++;
       float(a, "+1 GRIT", "#ffd060");
     }
@@ -22323,7 +22590,7 @@ const TRICKS = [
 ];
 function gunButtons(u) {
   const B = [];
-  if (u.sub !== "gunslinger" || u.wild) return B;
+  if (!hasSub(u, "gunslinger") || u.wild) return B;
   const w = weaponOf(u, "main");
   const ammo = G.bag.bullets || 0;
   if (u.jammed) {
@@ -22501,7 +22768,7 @@ async function gunReady(u, w) {
   chooseSubclasses = async () => {
     await base();
     for (const h of G.party) {
-      if (h.sub === "gunslinger" && !h.gsAlt) {
+      if (hasSub(h, "gunslinger") && !h.gsAlt) {
         h.look = "gunslinger";
         addItem("bullets", 20);
         const c = await choose(`The ${h.name} takes up the pistol (and a hat). Pick a sidearm:`, [
@@ -22509,7 +22776,7 @@ async function gunReady(u, w) {
           { t: "SHORTSWORD", sub: "1d6, finesse" }
         ]);
         h.gsAlt = c === 0 ? "whip" : "sword";
-        if (h.res.grit === undefined) h.res.grit = RES.grit.max(G.level);
+        if (h.res.grit === undefined) h.res.grit = resMax(h, "grit");
         $("tBox").hidden = true;
         hud();
       }
@@ -22520,8 +22787,8 @@ async function gunReady(u, w) {
   const base = featRes;
   featRes = h => {
     const r = base(h);
-    if (h.sub === "gunslinger" && !r.includes("grit")) r.push("grit");
-    if (h.id === "paladin" && h.sub && !r.includes("channel")) r.push("channel");
+    if (hasSub(h, "gunslinger") && !r.includes("grit")) r.push("grit");
+    if (isCls(h, "paladin") && subFor(h, "paladin") && !r.includes("channel")) r.push("channel");
     return r;
   };
 }
@@ -22529,7 +22796,7 @@ async function gunReady(u, w) {
 {
   const base = doTask;
   doTask = h => {
-    if (h.sub === "gunslinger" && !h.dead && !h.wild) {
+    if (hasSub(h, "gunslinger") && !h.dead && !h.wild) {
       h.task = "clean";
       h.jammed = false;
       return `The ${h.name} strips and cleans the pistol (no misfires until the next rest).`;
@@ -22638,7 +22905,7 @@ function drawPowder(camX, camY) {
 }
 // outside combat: the gunslinger's abilities
 function gunExploreButtons(h) {
-  if (h.sub !== "gunslinger" || h.wild) return [];
+  if (!hasSub(h, "gunslinger") || h.wild) return [];
   const A = [];
   A.push({
     t: "SHOOT",
@@ -24396,14 +24663,14 @@ function renderMenu() {
       );
       const sk = h.info.skills.map(s => `${SKN[s]} ${sgn(skillBonus(h, s))}`).join(", ");
       const res = featRes(h)
-        .map(k => `${RES[k].name} ${h.res[k] || 0}/${RES[k].max(G.level)}`)
+        .map(k => `${RES[k].name} ${h.res[k] || 0}/${resMax(h, k)}`)
         .join(" · ");
       const slots = h.slots.length
         ? `Spell slots: ${h.slots.map((v, i) => `L${i + 1} ${v}/${slotMax(h)[i]}`).join(" · ")}`
         : "";
       d.insertAdjacentHTML(
         "beforeend",
-        `<div class="sh-h"><b>${h.nick ? esc(h.nick) + ", " : ""}${esc(RACES[h.race || "human"].name)} ${esc(h.name)}${subOf(h) ? " · " + esc(subOf(h).name) : ""}</b>${h.trait ? `<br><span class="sm">${TRAITS[h.trait].name} (likes ${TRAITS[h.trait].likes}; dislikes ${TRAITS[h.trait].dislikes}) · mood: ${(h.appr || 0) >= 5 ? "Loyal (+1 to hit and saves)" : (h.appr || 0) <= -5 ? "Unhappy (might leave!)" : (h.appr || 0) > 0 ? "Content" : (h.appr || 0) < 0 ? "Grumbling" : "Neutral"}</span>` : h.isYou ? '<br><span class="sm">That\'s you.</span>' : ""} Lv ${G.level}${h.exh ? ` <span class="tag">EXHAUSTION ${h.exh}</span>` : ""}${idx === 0 ? ' <span class="tag">LEADER</span>' : ""}<br><span class="sm">HP ${h.hp + (h.thp || 0)}/${h.gemHp ? `<span style="color:#7dff5a">${h.maxHp}</span>` : h.maxHp}${h.thp ? ` (${h.thp} temporary)` : ""} · AC ${acOf(h)} · Speed ${speedOf(h)} · Hit Dice ${h.hdLeft}/${h.hdMax} (d${h.def.hd}) · Prof +${prof()}</span></div>
+        `<div class="sh-h"><b>${h.nick ? esc(h.nick) + ", " : ""}${esc(RACES[h.race || "human"].name)} ${mcOn(h) ? classLine(h) : esc(h.name) + (subOf(h) ? " · " + esc(subOf(h).name) : "")}</b>${h.trait ? `<br><span class="sm">${TRAITS[h.trait].name} (likes ${TRAITS[h.trait].likes}; dislikes ${TRAITS[h.trait].dislikes}) · mood: ${(h.appr || 0) >= 5 ? "Loyal (+1 to hit and saves)" : (h.appr || 0) <= -5 ? "Unhappy (might leave!)" : (h.appr || 0) > 0 ? "Content" : (h.appr || 0) < 0 ? "Grumbling" : "Neutral"}</span>` : h.isYou ? '<br><span class="sm">That\'s you.</span>' : ""} Lv ${G.level}${h.exh ? ` <span class="tag">EXHAUSTION ${h.exh}</span>` : ""}${idx === 0 ? ' <span class="tag">LEADER</span>' : ""}<br><span class="sm">HP ${h.hp + (h.thp || 0)}/${h.gemHp ? `<span style="color:#7dff5a">${h.maxHp}</span>` : h.maxHp}${h.thp ? ` (${h.thp} temporary)` : ""} · AC ${acOf(h)} · Speed ${speedOf(h)} · Hit Dice ${h.hdLeft}/${h.hdMax} (d${h.def.hd}) · Prof +${prof()}</span></div>
         ${focus === null ? lanternSheetHTML(h) + effectsListHTML(h) : ""}<div class="abl">${abl}</div>${typeof breakdownHTML === "function" ? breakdownHTML(h) : ""}
         <p class="sm"><b>${esc(w.name)}</b> ${sgn(atkBonus(h, w))} to hit, ${esc(w.dice)}${dmgBonus(h, w) ? sgn(dmgBonus(h, w)) : ""} ${w.type}${w.melee ? "" : ", range " + w.range}${a.save ? "" : ` · <b>${esc(a.name)}</b> ${sgn(atkBonus(h, a))}, ${esc(a.dice)}${dmgBonus(h, a) ? sgn(dmgBonus(h, a)) : ""}`}<br>
         Saves: ${h.info.saves.map(s => ABN[s] + " " + sgn(saveBonus(h, s))).join(", ")} · Passive Perception ${passive(h, "perception")}<br>Skills: ${sk}<br>${res}${res && slots ? "<br>" : ""}${slots}</p>`
@@ -24419,7 +24686,7 @@ function renderMenu() {
           b.addEventListener("click", a.f);
           d.appendChild(b);
         }
-      if (focus === null && h.id === "druid" && !h.dead && !h.down && mode === "explore") {
+      if (focus === null && isCls(h, "druid") && !h.dead && !h.down && mode === "explore") {
         const b = document.createElement("button");
         b.type = "button";
         b.className = "big alt";
@@ -24442,7 +24709,7 @@ function renderMenu() {
             startWild(h, "wolf");
             renderMenu();
           });
-          if (h.sub === "moon") {
+          if (hasSub(h, "moon")) {
             const b2 = document.createElement("button");
             b2.type = "button";
             b2.className = "big alt";
@@ -24584,7 +24851,7 @@ function renderMenu() {
             h.hp >= h.maxHp && !h.down
           );
       if (COPYABLE[id] && isKnown(id)) {
-        const wz = G.party.find(h => h.id === "wizard" && !h.dead);
+        const wz = G.party.find(h => isCls(h, "wizard") && !h.dead);
         if (wz)
           btn(`COPY INTO SPELLBOOK (25g)`, () => {
             if (G.gold < 25) {
@@ -26772,7 +27039,7 @@ function heroUses(h) {
 }
 function heroWild(h) {
   const W = [];
-  if (h.id !== "druid" || h.dead || h.down || mode !== "explore") return W;
+  if (!isCls(h, "druid") || h.dead || h.down || mode !== "explore") return W;
   const n = h.res.wildshape || 0;
   if (h.wild) {
     W.push({
@@ -26801,7 +27068,7 @@ function heroWild(h) {
       toast(`The ${h.name} becomes a wolf.`);
     }
   });
-  if (h.sub === "moon")
+  if (hasSub(h, "moon"))
     W.push({
       t: "WILD SHAPE: BROWN BEAR",
       sub: `${n} left · tough, two claws · can smash wooden doors, chests, crates and tents, and shove boulders`,
@@ -26858,7 +27125,7 @@ function heroCardTop(el, i) {
         : `${h.hp + (h.thp || 0)}/${h.maxHp} HP${h.thp ? ` (${h.thp} temporary)` : ""}`;
   mid.insertAdjacentHTML(
     "beforeend",
-    `<div><b>${esc(h.nick || h.name)}</b><br><span class="sm">${esc(RACES[h.race || "human"].name)} ${esc(h.name)}${subOf(h) ? " · " + esc(subOf(h).name) : ""} · ${hp} · AC ${acOf(h)}${i === 0 ? " · LEADER" : ""}${h.perk && PERKS[h.perk] ? `<br>Trait: ${esc(PERKS[h.perk].name)} (${esc(PERKS[h.perk].desc)})` : ""}${h.bg && !h.bgHidden && typeof BACKGROUNDS !== "undefined" && BACKGROUNDS[h.bg] ? `<br>Background: ${esc(BACKGROUNDS[h.bg].name)} (${esc(bgBonusText(h.bg))})` : ""}</span></div>`
+    `<div><b>${esc(h.nick || h.name)}</b><br><span class="sm">${esc(RACES[h.race || "human"].name)} ${mcOn(h) ? classLine(h, true) : esc(h.name) + (subOf(h) ? " · " + esc(subOf(h).name) : "")} · ${hp} · AC ${acOf(h)}${i === 0 ? " · LEADER" : ""}${h.perk && PERKS[h.perk] ? `<br>Trait: ${esc(PERKS[h.perk].name)} (${esc(PERKS[h.perk].desc)})` : ""}${h.bg && !h.bgHidden && typeof BACKGROUNDS !== "undefined" && BACKGROUNDS[h.bg] ? `<br>Background: ${esc(BACKGROUNDS[h.bg].name)} (${esc(bgBonusText(h.bg))})` : ""}</span></div>`
   );
   nav.appendChild(mid);
   nav.appendChild(
@@ -27882,7 +28149,7 @@ const D2_ACT = {
     }
   },
   async rack(o) {
-    const gun = G.party.some(h => h.sub === "gunslinger" && !h.dead) && ITEMS.bullets;
+    const gun = G.party.some(h => hasSub(h, "gunslinger") && !h.dead) && ITEMS.bullets;
     const c = await choose("A weapon rack. Most of it was taken long ago.", [
       { t: "TAKE WHAT'S LEFT", sub: o.searched ? "It's empty now" : "Ammunition, maybe", dis: !!o.searched },
       { t: "LEAVE IT" }
@@ -27917,7 +28184,7 @@ const D2_ACT = {
   },
   async altar(o) {
     const h = bestAt("religion");
-    const holy = G.party.some(x => !x.dead && (x.id === "cleric" || x.id === "paladin"));
+    const holy = G.party.some(x => !x.dead && (isCls(x, "cleric") || isCls(x, "paladin")));
     const c = await choose(
       "A stone altar under a faded holy symbol. It feels like someone is still listening.",
       [
@@ -32205,7 +32472,7 @@ function puddleFrom(x, y) {
   const base = gunButtons;
   gunButtons = u => {
     const B = base(u);
-    if (!C || u.id !== "wizard" || u.wild) return B;
+    if (!C || !isCls(u, "wizard") || u.wild) return B;
     const ready = hasAction() && C.attacksLeft === 0;
     B.push({
       t: "SHOCKING GRASP",
@@ -32277,7 +32544,7 @@ ITEMS.holywater = {
   itemButtons = u => {
     const B = base(u);
     if (!(G.bag.holywater > 0) || u.wild) return B;
-    const fh = u.sub === "thief";
+    const fh = hasSub(u, "thief");
     const ok = fh ? C.bonus : hasAction() && C.attacksLeft === 0;
     B.push({
       t: "THROW HOLY WATER",
@@ -32363,7 +32630,7 @@ async function minorIllusion(h) {
   speakerFor = function (m) {
     const s = base(m);
     if (s || !MLANG[m.key]) return s;
-    return heroesUp().find(h => h.id === "wizard" && !h.wild) || null;
+    return heroesUp().find(h => isCls(h, "wizard") && !h.wild) || null;
   };
 }
 
@@ -32456,7 +32723,7 @@ async function produceFlame(h, inFight) {
   const base = gunButtons;
   gunButtons = u => {
     const B = base(u);
-    if (C && u.id === "druid" && !u.wild && flameTargets(u).length)
+    if (C && isCls(u, "druid") && !u.wild && flameTargets(u).length)
       B.push({
         t: "PRODUCE FLAME",
         sub: "Action · light a torch, oil or wood you can see",
@@ -32476,7 +32743,7 @@ async function produceFlame(h, inFight) {
 {
   const base = D2_ACT.pit;
   D2_ACT.pit = async o => {
-    const monk = heroesUp().find(h => h.id === "monk" && !h.wild);
+    const monk = heroesUp().find(h => isCls(h, "monk") && !h.wild);
     if (!monk) return base(o);
     const L = G.party[0];
     let dx = Math.sign(o.x - L.x),
@@ -32515,7 +32782,7 @@ async function produceFlame(h, inFight) {
   const base = climbOut;
   climbOut = async function (dx, dy) {
     const L = G.party[0];
-    if (L.id !== "monk") return base(dx, dy);
+    if (!isCls(L, "monk")) return base(dx, dy);
     delete L.st.prone;
     let p = { x: L.x + dx, y: L.y + dy };
     if (isWall(p.x, p.y) || blocksObj(p.x, p.y) || unitAt(p.x, p.y)) p = nearFree(L.x, L.y);
@@ -32531,7 +32798,7 @@ async function produceFlame(h, inFight) {
 
 // ---------- paladin: lies ring false ----------
 function liarSense() {
-  return heroesUp().find(h => h.id === "paladin" && !h.wild) || null;
+  return heroesUp().find(h => isCls(h, "paladin") && !h.wild) || null;
 }
 {
   const base = rivalJoin;
@@ -33232,13 +33499,13 @@ function noticeCracks() {
 }
 async function crackInteract(o) {
   const at = bestAt("athletics");
-  const barb = heroesUp().find(h => h.id === "barbarian" && (h.res.rage || 0) > 0 && !h.wild);
-  const gun = heroesUp().find(h => h.sub === "gunslinger" && !h.wild);
+  const barb = heroesUp().find(h => isCls(h, "barbarian") && (h.res.rage || 0) > 0 && !h.wild);
+  const gun = heroesUp().find(h => hasSub(h, "gunslinger") && !h.wild);
   const dc = 14 + Math.floor(G.floor / 2);
   // a druid in rat form (or one who can become a rat) squeezes through: always works, and quietly
   const L = G.party[0];
   const ratL = L.wild && L.wild.form === "rat";
-  const druid = ratL ? L : heroesUp().find(h => h.id === "druid" && !h.wild && (h.res.wildshape || 0) > 0);
+  const druid = ratL ? L : heroesUp().find(h => isCls(h, "druid") && !h.wild && (h.res.wildshape || 0) > 0);
   const c = await choose(
     "A jagged crack splits the wall. Cold air breathes through it: there's an open space on the other side.",
     [
@@ -35629,7 +35896,7 @@ const ARMOUR_PROF = {
 };
 function armourProfs(h) {
   const p = (ARMOUR_PROF[h.id] || ["light", "medium", "heavy"]).slice();
-  if (h.id === "cleric" && G.level >= 3 && ["life", "war"].includes(h.sub)) p.push("heavy");
+  if (clsLvl(h, "cleric") >= 3 && (hasSub(h, "life") || hasSub(h, "war"))) p.push("heavy");
   return p;
 }
 function parseArmour(id) {
@@ -36228,7 +36495,7 @@ async function spiderOver(o) {
   const base = classCombatButtons;
   classCombatButtons = function (u) {
     const B = base(u);
-    if (u.id !== "wizard" || u.wild || !C) return B;
+    if (!isCls(u, "wizard") || u.wild || !C) return B;
     const rats = G.mons.filter(
       m => m.inCombat && m.hp > 0 && m.key === "rat" && cheb(m, u) <= 12 && seen(m.x, m.y)
     );
@@ -37292,7 +37559,7 @@ function reinforcements() {
 // ---------- the wizard's owl keeps watch for a lone wizard ----------
 const soloWizard = () => {
   const up = G.party.filter(h => !h.dead && h.id !== "beast");
-  return up.length === 1 && up[0].id === "wizard";
+  return up.length === 1 && isCls(up[0], "wizard");
 };
 {
   const base = campFlow;
@@ -37922,7 +38189,7 @@ Object.assign(SPELL_RUN, {
       .sort((a, b) => (a.down ? 0 : 1) - (b.down ? 0 : 1) || a.hp / a.maxHp - b.hp / b.maxHp)
       .slice(0, 6);
     for (const t of tg) {
-      const n = roll(`${lvl - 2}d4+${castMod(u)}`).total + (u.sub === "life" ? 2 + lvl : 0);
+      const n = roll(`${lvl - 2}d4+${castMod(u)}`).total + (hasSub(u, "life") ? 2 + lvl : 0);
       heal(t, n);
     }
     await say(`Mass Healing Word! ${tg.length} allies feel their wounds close.`, 1000);
@@ -38007,7 +38274,7 @@ Object.assign(SPELL_RUN, {
       .concat(G.mons.filter(m => m.inCombat && dyingAllyOK(m) && !m._dead && (m.hp > 0 || m.down) && cheb(m, u) <= 6))
       .slice(0, 6);
     for (const t of tg) {
-      const n = roll(`${lvl - 2}d8+${castMod(u)}`).total + (u.sub === "life" ? 2 + lvl : 0);
+      const n = roll(`${lvl - 2}d8+${castMod(u)}`).total + (hasSub(u, "life") ? 2 + lvl : 0);
       heal(t, n);
     }
     await say(`Mass Cure Wounds! A wave of warm light washes over ${tg.length} allies.`, 1000);
@@ -38032,7 +38299,7 @@ Object.assign(SPELL_RUN, {
     const r = base(n);
     if (G.level > before)
       for (const h of G.party) {
-        if (h.dead || !h.prepared || !PREP_CLASSES.includes(h.id)) continue;
+        if (h.dead || !h.prepared || !isPrepCaster(h)) continue;
         const pool = prepPool(h);
         for (const s of pool)
           if (
@@ -38054,10 +38321,8 @@ Object.assign(SPELL_RUN, {
     let s = base(u);
     if (
       u.side === "h" &&
-      u.id === "barbarian" &&
-      !u.wild &&
-      G.level >= 5 &&
-      !(armourOf(u) && ARMOURS[armourOf(u).key].type === "heavy")
+      clsLvl(u, "barbarian") >= 5 &&
+      (u.wild || !(armourOf(u) && ARMOURS[armourOf(u).key].type === "heavy"))
     )
       s += 2;
     return s;
@@ -38066,7 +38331,7 @@ Object.assign(SPELL_RUN, {
 effect("uncannyDodge", "Rogue (level 5): halve the damage of an attack you can see", {
   damageIn: async c => {
     const u = c.u;
-    if (!isHero(u) || u.id !== "rogue" || u.wild || G.level < 5 || !c.o.attack || !canReact(u) || c.n < 4)
+    if (!isHero(u) || clsLvl(u, "rogue") < 5 || !c.o.attack || !canReact(u) || c.n < 4)
       return;
     u.reaction = false;
     halve(c, "Uncanny Dodge");
@@ -38077,7 +38342,7 @@ effect("uncannyDodge", "Rogue (level 5): halve the damage of an attack you can s
   const base = areaSave;
   areaSave = async function (u, list, abil, dice, type, lvl) {
     const ev = list.filter(
-      v => v.side === "h" && v.id === "rogue" && !v.wild && G.level >= 7 && abil === "dex"
+      v => v.side === "h" && clsLvl(v, "rogue") >= 7 && abil === "dex"
     );
     if (!ev.length) return base(u, list, abil, dice, type, lvl);
     const dc = spellDC(u);
@@ -38100,7 +38365,7 @@ effect("uncannyDodge", "Rogue (level 5): halve the damage of an attack you can s
 {
   const base = FEAT_RUN.turnundead;
   FEAT_RUN.turnundead = async u => {
-    if (G.level < 5) return base(u);
+    if (clsLvl(u, "cleric") < 5) return base(u);
     const before = new Set(G.mons.filter(m => m.st.turned));
     await base(u);
     for (const m of G.mons.filter(
@@ -38108,7 +38373,7 @@ effect("uncannyDodge", "Rogue (level 5): halve the damage of an attack you can s
         m.st.turned &&
         !before.has(m) &&
         m.hp > 0 &&
-        m.maxHp <= (G.level >= 8 ? 30 : 18) &&
+        m.maxHp <= (clsLvl(u, "cleric") >= 8 ? 30 : 18) &&
         !m.boss &&
         !m.chief
     )) {
@@ -39070,7 +39335,7 @@ function rollHire(def, race) {
     const ss = SUBS[h.id].filter(s => s.id !== "gunslinger");
     if (ss.length) h.sub = pick(ss).id;
   }
-  if (h.id === "ranger") h.favored = pick(Object.keys(FAV));
+  if (isCls(h, "ranger")) h.favored = pick(Object.keys(FAV));
   applyLevel(h, true);
   h.hp = h.maxHp;
   return h;
@@ -39183,7 +39448,7 @@ function renderLadderShop() {
     const desc =
       (it.desc || "") +
       (who ? ` · Trained: ${who.length ? who.join(", ") : "nobody in your party"}` : "") +
-      (s.sec === "Scrolls" && !G.party.some(h => h.id === "wizard" && !h.dead)
+      (s.sec === "Scrolls" && !G.party.some(h => isCls(h, "wizard") && !h.dead)
         ? " · (you have no wizard)"
         : "");
     const qty = s.id === "arrows" ? ` (bundle of 10, ${s.n} left)` : s.n > 1 ? ` (${s.n} left)` : "";
@@ -39886,10 +40151,10 @@ function shieldOf(h) {
 function shieldProf(h, id) {
   if (hasFeat(h, "shieldtrain")) return true;
   if (SHIELDS[id].kind === "iron") return IRON_SHIELD_CLASSES.includes(h.id);
-  return h.id !== "wizard" && h.id !== "monk";
+  return !isCls(h, "wizard") && !isCls(h, "monk");
 }
 function shieldBlock(h, id) {
-  if (SHIELDS[id].kind === "wood" && h.id === "monk") return "monks can't use one";
+  if (SHIELDS[id].kind === "wood" && isCls(h, "monk")) return "monks can't use one";
   if (h.wild) return "not in animal form";
   return null;
 }
@@ -40620,12 +40885,12 @@ function rivalLevelUp(m) {
   if (!w) return;
   const L = G.level;
   const dice = w.dice;
-  const bonus = dmgBonus(h, w) + (m.cls === "wizard" && h.sub === "evoker" && w.spell ? abm(h, "int") : 0);
+  const bonus = dmgBonus(h, w) + (m.cls === "wizard" && hasSub(h, "evoker") && w.spell ? abm(h, "int") : 0);
   m.lvl = L;
   m.sub = h.sub || null;
   m.feats = h.feats || [];
   m.hp = m.maxHp = Math.max(m.maxHp, Math.round(h.maxHp * 0.75));
-  m.ac = acOf(h) + (h.sub === "light" ? 1 : 0);
+  m.ac = acOf(h) + (hasSub(h, "light") ? 1 : 0);
   m.hit = atkBonus(h, w);
   m.dmg = bonus ? `${dice}${bonus > 0 ? "+" : ""}${bonus}` : dice;
   m.range = w.range || 1;
@@ -40635,7 +40900,7 @@ function rivalLevelUp(m) {
   for (const k of ["str", "dex", "con", "int", "wis", "cha"]) abil[k] = abm(h, k);
   const multi =
     (L >= 5 && MARTIAL.includes(m.cls) ? 2 : 1) +
-    (m.sub === "berserker" || m.sub === "war" || m.cls === "monk" ? 1 : 0);
+    (hasSub(m, "berserker") || hasSub(m, "war") || m.cls === "monk" ? 1 : 0);
   m.tr = Object.assign({}, m.tr, {
     atk: w.name,
     type: w.type || m.tr.type,
@@ -40644,8 +40909,8 @@ function rivalLevelUp(m) {
     multi: multi > 1 ? multi : m.tr.multi
   });
   m.used = {};
-  if (m.sub === "abjurer") m.ward = 2 * L + abm(h, "int");
-  if (m.sub === "moon") m.hp = m.maxHp = m.maxHp + 2 * L;
+  if (hasSub(m, "abjurer")) m.ward = 2 * L + abm(h, "int");
+  if (hasSub(m, "moon")) m.hp = m.maxHp = m.maxHp + 2 * L;
 }
 {
   const base = makeRival;
@@ -40709,13 +40974,13 @@ effect(
       if (a.cls === "rogue" && onceRound(a, "sneak") && (mAllies(a).some(q => cheb(q, t) <= 1) || t.st.prone))
         add(`${Math.ceil(L / 2)}d6`, "sneak attack");
       if (a.cls === "ranger") add("1d6", "hunter's mark");
-      if (a.sub === "hunter" && t.hp < t.maxHp && onceRound(a, "colossus")) add("1d8", "colossus slayer");
+      if (hasSub(a, "hunter") && t.hp < t.maxHp && onceRound(a, "colossus")) add("1d8", "colossus slayer");
       if (a.cls === "paladin" && c.w.melee && oncePer(a, "smite", L >= 5 ? 3 : 2)) add("2d8", "divine smite");
-      if (a.sub === "runeknight" && onceRound(a, "giant")) add("1d6", "giant's might");
-      if (a.sub === "spores" && c.w.melee) add("1d4", "spores");
-      if ((a.sub === "war" || a.sub === "life") && L >= 8 && onceRound(a, "dstrike"))
+      if (hasSub(a, "runeknight") && onceRound(a, "giant")) add("1d6", "giant's might");
+      if (hasSub(a, "spores") && c.w.melee) add("1d4", "spores");
+      if ((hasSub(a, "war") || hasSub(a, "life")) && L >= 8 && onceRound(a, "dstrike"))
         add("1d8", "divine strike");
-      if (a.sub === "vengeance" && onceRound(a, "vow")) add("1d6", "vow of enmity");
+      if (hasSub(a, "vengeance") && onceRound(a, "vow")) add("1d6", "vow of enmity");
     }
   }
 );
@@ -40733,7 +40998,7 @@ effect("rivalAdv", "Rival assassins and gloom stalkers strike hard in the first 
       c.t &&
       c.t.side === "h"
     )
-      c.adv.push(c.a.sub === "assassin" ? "assassinate" : "dread ambush");
+      c.adv.push(hasSub(c.a, "assassin") ? "assassinate" : "dread ambush");
     if (rv(c.a, null, "devotion") && c.t && c.t.side === "h") c.bonus += 1;
   }
 });
@@ -40745,15 +41010,15 @@ effect("rivalRider", "Rival battle masters trip, open hand monks knock down", {
     if (!rv(a) || !t || t.side !== "h" || t.down || t.dead || t.st.prone) return;
     const dc = 8 + prof() + Math.max(a.tr.abil.str, a.tr.abil.dex, a.tr.abil.wis);
     if (
-      (a.sub === "battlemaster" && oncePer(a, "sup", 4)) ||
-      (a.sub === "openhand" && onceRound(a, "palm"))
+      (hasSub(a, "battlemaster") && oncePer(a, "sup", 4)) ||
+      (hasSub(a, "openhand") && onceRound(a, "palm"))
     ) {
-      const s = saveRoll(t, a.sub === "openhand" ? "dex" : "str", dc);
+      const s = saveRoll(t, hasSub(a, "openhand") ? "dex" : "str", dc);
       if (!s.ok) {
         inflict(t, "prone", true);
         float(t, "PRONE", "#ffb070");
         log(
-          `The ${esc(a.name)} ${a.sub === "openhand" ? "sweeps the legs out from under" : "trips"} the ${esc(t.name)}! (${s.txt})`,
+          `The ${esc(a.name)} ${hasSub(a, "openhand") ? "sweeps the legs out from under" : "trips"} the ${esc(t.name)}! (${s.txt})`,
           "hurt"
         );
       }
@@ -40766,9 +41031,9 @@ effect("rivalDefend", "Rival barbarians resist weapons while raging, rogues dodg
   damageIn: async c => {
     const u = c.u;
     if (!rv(u) || c.n <= 0) return;
-    if (u.raging && (u.sub === "bear" || /slashing|piercing|bludgeoning/.test(c.type || "")))
+    if (u.raging && (hasSub(u, "bear") || /slashing|piercing|bludgeoning/.test(c.type || "")))
       halve(c, "rage");
-    else if (u.sub === "ancients" && c.o && (c.o.spellLvl || c.o.spell)) halve(c, "aura of warding");
+    else if (hasSub(u, "ancients") && c.o && (c.o.spellLvl || c.o.spell)) halve(c, "aura of warding");
     else if (u.cls === "rogue" && u.lvl >= 5 && c.o && c.o.attack && u.reaction && c.n >= 4) {
       u.reaction = false;
       halve(c, "uncanny dodge");
@@ -40809,7 +41074,7 @@ async function rivalTurnStart(m) {
       log(`The ${esc(m.name)} catches their second wind: +${n} HP.`, "magic");
     }
     // beast masters bring their wolf along
-    if (m.sub === "beastmaster" && oncePer(m, "wolf")) {
+    if (hasSub(m, "beastmaster") && oncePer(m, "wolf")) {
       const p = nearFree(m.x, m.y);
       if (p) {
         const w = mkMon(monByKey("wolf"), p.x, p.y);
@@ -40832,7 +41097,7 @@ async function rivalTurnStart(m) {
       }
     }
     // healers patch up a badly hurt friend (spends their turn)
-    const healer = m.cls === "cleric" || m.cls === "druid" || m.sub === "mercy" || m.cls === "paladin";
+    const healer = m.cls === "cleric" || m.cls === "druid" || hasSub(m, "mercy") || m.cls === "paladin";
     if (healer) {
       const hurt = mAllies(m)
         .concat([m])
@@ -40842,7 +41107,7 @@ async function rivalTurnStart(m) {
       if (hurt && cheb(hurt, m) <= 6 && oncePer(m, "heal", max)) {
         const lv = m.lvl >= 5 ? 3 : m.lvl >= 3 ? 2 : 1;
         let n = m.cls === "paladin" ? 5 * m.lvl : roll(`${lv}d4+${Math.max(1, m.tr.abil.wis)}`).total;
-        if (m.sub === "life") n += 2 + lv;
+        if (hasSub(m, "life")) n += 2 + lv;
         n = Math.min(n, hurt.maxHp - hurt.hp);
         heal(hurt, n);
         await say(
@@ -40858,8 +41123,14 @@ async function rivalTurnStart(m) {
 
 // ================= later class and subclass features (levels 6 to 10), for your heroes and anyone who joins =================
 const lvl = () => (G ? G.level : 1);
+// (with multiclassing, the level that counts is the hero's level in that class, not the party's level)
 const isH = (u, cls, sub, L) =>
-  u && u.side === "h" && !u.dead && (!cls || u.id === cls) && (!sub || u.sub === sub) && lvl() >= (L || 1);
+  u &&
+  u.side === "h" &&
+  !u.dead &&
+  (!cls || isCls(u, cls)) &&
+  (!sub || hasSub(u, sub)) &&
+  (cls ? clsLvl(u, cls) : sub ? subLvl(u, sub) : lvl()) >= (L || 1);
 // once-per-rest uses
 Object.assign(RES, {
   indomitable: { name: "Indomitable", rest: "lr", max: l => (l >= 9 ? 1 : 0) },
@@ -40869,12 +41140,12 @@ Object.assign(RES, {
   const base = featRes;
   featRes = h => {
     const r = base(h);
-    if (h.id === "fighter" && lvl() >= 9 && !r.includes("indomitable")) r.push("indomitable");
-    if (h.sub === "openhand" && lvl() >= 6 && !r.includes("wholeness")) r.push("wholeness");
+    if (clsLvl(h, "fighter") >= 9 && !r.includes("indomitable")) r.push("indomitable");
+    if (hasSub(h, "openhand") && clsLvl(h, "monk") >= 6 && !r.includes("wholeness")) r.push("wholeness");
     return r;
   };
 }
-const resLeft = (h, k) => (h.res && h.res[k] !== undefined ? h.res[k] : RES[k].max(lvl()));
+const resLeft = (h, k) => (h.res && h.res[k] !== undefined ? h.res[k] : resMax(h, k));
 
 // ---------- saving throws ----------
 {
@@ -40986,7 +41257,7 @@ effect(
         c.parts.push(`+${b} empowered evocation`);
       }
       // Exceptional Training (beast master 7): the wolf hits harder
-      if (a.id === "beast" && lvl() >= 7 && G.party.some(h => h.sub === "beastmaster" && !h.dead)) {
+      if (a.id === "beast" && G.party.some(h => hasSub(h, "beastmaster") && clsLvl(h, "ranger") >= 7 && !h.dead)) {
         c.total += 2;
         c.parts.push("+2 exceptional training");
       }
@@ -41023,8 +41294,7 @@ effect("laterDefence", "Aura of Warding, Inured to Undeath", {
     else if (
       c.o &&
       (c.o.spellLvl || c.o.spell) &&
-      lvl() >= 7 &&
-      heroesUp().some(p => p.sub === "ancients" && !p.wild && cheb(p, u) <= 2)
+      heroesUp().some(p => hasSub(p, "ancients") && clsLvl(p, "paladin") >= 7 && !p.wild && cheb(p, u) <= 2)
     )
       halve(c, "aura of warding");
   }
@@ -41036,7 +41306,7 @@ function wholenessBtn(h, inFight) {
   const left = resLeft(h, "wholeness");
   return {
     t: "WHOLENESS OF BODY",
-    sub: `${inFight ? "Action · " : ""}heal ${3 * lvl()} HP · ${left} use${left === 1 ? "" : "s"} left (long rest)`,
+    sub: `${inFight ? "Action · " : ""}heal ${3 * clsLvl(h, "monk")} HP · ${left} use${left === 1 ? "" : "s"} left (long rest)`,
     dis: left <= 0 || h.hp >= h.maxHp || (inFight && !hasAction()),
     f: async () => {
       h.res.wholeness = left - 1;
@@ -41044,7 +41314,7 @@ function wholenessBtn(h, inFight) {
         busy = true;
         C.actions--;
       }
-      heal(h, 3 * lvl());
+      heal(h, 3 * clsLvl(h, "monk"));
       await say(`The ${h.name} breathes deep and their wounds close.`, 900);
       if (inFight) afterAction();
     }
@@ -41101,9 +41371,9 @@ function shakeOffConditions(u) {
   };
   if (isH(u, "monk", null, 7)) clear("Stillness of Mind", "frightened", "charmed");
   if (isH(u, "barbarian", "berserker", 6) && u.st.raging) clear("Mindless Rage", "frightened", "charmed");
-  const pal = heroesUp().find(p => p.id === "paladin" && !p.wild && cheb(p, u) <= 2);
-  if (pal && lvl() >= 10) clear("Aura of Courage", "frightened");
-  if (pal && pal.sub === "devotion" && lvl() >= 7) clear("Aura of Devotion", "charmed");
+  const pals = heroesUp().filter(p => isCls(p, "paladin") && !p.wild && cheb(p, u) <= 2);
+  if (pals.some(p => clsLvl(p, "paladin") >= 10)) clear("Aura of Courage", "frightened");
+  if (pals.some(p => hasSub(p, "devotion") && clsLvl(p, "paladin") >= 7)) clear("Aura of Devotion", "charmed");
 }
 
 // ================= thrown weapons you have to pick up again, torches lost in fire, and the floor reroll =================
@@ -42205,12 +42475,13 @@ for (const k of Object.keys(CINFO))
 // ---------- prepared casters: clerics, druids and wizards prepare level + modifier; paladins half level + CHA ----------
 if (!PREP_CLASSES.includes("paladin")) PREP_CLASSES.push("paladin");
 prepCount = function (h) {
+  if (mcOn(h)) return mcPrepCount(h);
   const m = abm(h, h.info.castAbil || "wis");
-  return Math.max(1, (h.id === "paladin" ? Math.floor(G.level / 2) : G.level) + m);
+  return Math.max(1, (isCls(h, "paladin") ? Math.floor(G.level / 2) : G.level) + m);
 };
 // a brand new caster starts with their best spells ready (until their first long rest lets them choose)
 function startPrepared(h) {
-  if (h.prepared || !PREP_CLASSES.includes(h.id) || h.dead) return;
+  if (h.prepared || !isPrepCaster(h) || h.dead) return;
   const pool = prepPool(h);
   h.prepared = pool
     .slice()
@@ -42241,20 +42512,22 @@ const KNOWN = {
   }
 };
 const knownKind = h =>
-  h && h.side === "h" && (h.id === "ranger" ? "ranger" : h.sub === "trickster" ? "trickster" : null);
+  h && h.side === "h" && (isCls(h, "ranger") ? "ranger" : hasSub(h, "trickster") ? "trickster" : null);
 const knownCap = h => {
   const k = KNOWN[knownKind(h)];
-  return k ? k.n[Math.min(G.level, k.n.length) - 1] : 0;
+  const L = mcOn(h) ? clsLvl(h, knownKind(h) === "ranger" ? "ranger" : "rogue") : G.level;
+  return k && L > 0 ? k.n[Math.min(L, k.n.length) - 1] : 0;
 };
 const knownPool = h => {
   const k = KNOWN[knownKind(h)];
-  return k ? k.pool.filter(s => SPELLS[s] && SPELLS[s].lvl <= Math.max(1, (h.slots || []).length)) : [];
+  const top = mcOn(h) ? maxSpellLvl(h, knownKind(h) === "ranger" ? "ranger" : "rogue") : Math.max(1, (h.slots || []).length);
+  return k ? k.pool.filter(s => SPELLS[s] && SPELLS[s].lvl <= top) : [];
 };
 {
   const base = spellsOf;
   spellsOf = function (h) {
     const kk = knownKind(h);
-    if (!kk) return base(h);
+    if (!kk || mcOn(h)) return base(h); // (multiclassed: mcSpells takes the known spells in with the rest)
     if (!h.known) {
       const old = base(h).filter(s => knownPool(h).includes(s));
       h.known = old.slice(0, knownCap(h));
@@ -42291,7 +42564,7 @@ async function spellChecks() {
   for (const h of G.party) {
     if (h.dead) continue;
     startPrepared(h);
-    if (knownKind(h) && spellsOf(h).length < knownCap(h) && knownPool(h).some(s => !h.known.includes(s))) {
+    if (knownKind(h) && (spellsOf(h), (h.known || []).length) < knownCap(h) && knownPool(h).some(s => !h.known.includes(s))) {
       busy = true;
       try {
         await learnKnown(h);
@@ -45803,7 +46076,7 @@ ITEMS.water = {
   longRestBasics = async function (...a) {
     const lines = await base(...a);
     const n = G.bag.water || 0;
-    const priest = G.party.find(h => !h.dead && !h.down && (h.id === "cleric" || h.id === "paladin"));
+    const priest = G.party.find(h => !h.dead && !h.down && (isCls(h, "cleric") || isCls(h, "paladin")));
     if (n && priest) {
       delete G.bag.water;
       addItem("holywater", n);
@@ -46175,7 +46448,7 @@ async function acidMenu(x, y) {
   const k = y * G.W + x;
   const bottles = G.bag.bottle || 0;
   const taken = !!G.acidTaken[k];
-  const coaters = heroesUp().filter(h => !h.coat && (h.id === "rogue" || h.id === "ranger") && !h.wild);
+  const coaters = heroesUp().filter(h => !h.coat && (isCls(h, "rogue") || isCls(h, "ranger")) && !h.wild);
   const opts = [
     {
       t: "COLLECT SOME ACID",
@@ -46419,7 +46692,7 @@ function strikeFirst(h, m) {
     const m = G && mode === "explore" && !busy && !choosing && !G.aim && !G.pebble && !G.scout ? monAt(x, y) : null;
     if (!m || !seen(x, y) || isHiddenMon(m) || m.peace || m.recruitUnit) return base(x, y);
     const unaware = monsterSurprised(m);
-    const rg = heroesUp().find(q => q.id === "rogue" && cheb(q, m) <= 1);
+    const rg = heroesUp().find(q => isCls(q, "rogue") && cheb(q, m) <= 1);
     const canPick = rg && unaware && !m.picked && thinksForItself(m);
     const ups = heroesUp();
     const opts = ups.map(q => ({
@@ -47271,7 +47544,7 @@ function placeShrine() {
 }
 // who prays: a cleric or paladin if there is one (the gods listen to them), otherwise whoever knows Religion best
 function shrinePriest() {
-  const holy = heroesUp().filter(h => (h.id === "cleric" || h.id === "paladin") && !h.wild);
+  const holy = heroesUp().filter(h => (isCls(h, "cleric") || isCls(h, "paladin")) && !h.wild);
   return holy.length ? holy.sort((a, b) => skillBonus(b, "religion") - skillBonus(a, "religion"))[0] : bestAt("religion");
 }
 async function shrineBoon(h, great) {
@@ -47314,7 +47587,7 @@ D2_ACT.shrine = async o => {
     return;
   }
   const h = shrinePriest();
-  const holy = h.id === "cleric" || h.id === "paladin";
+  const holy = isCls(h, "cleric") || isCls(h, "paladin");
   const tag = `${h.name}: ${oddsTag(h, "religion", 13)}${holy ? " · advantage (the gods listen to the faithful)" : ""}`;
   const opts = [
     { t: "PRAY", sub: `Religion DC 13 · ${tag} · a small blessing, or a small curse`, k: "pray" },
@@ -48978,7 +49251,7 @@ rollSneak = function () {
   const shown = G.light !== undefined && lanternLit() && !gemAny("onyx");
   for (const h of heroesUp()) {
     const adv =
-        !!gearFx(h).stealth || h.sub === "gloom" || (h.id === "rogue" && !litAt(h.x, h.y)) || gemP(h, "onyx"),
+        !!gearFx(h).stealth || hasSub(h, "gloom") || (isCls(h, "rogue") && !litAt(h.x, h.y)) || gemP(h, "onyx"),
       dis = !!(h.info.stealthDis && !h.wild && !h.armourOff) || shown;
     const d = d20(adv && !dis, dis && !adv, h);
     h.sneak = d.r + skillBonus(h, "stealth") - 2 * exhOf(h);
@@ -53209,7 +53482,7 @@ effect("fbWeaponNote", "Remember the weapon of the attack in progress (for non-m
 function magicWeapon(src, w) {
   if (!w || w.spell) return true;
   if (w.plus > 0 || w.special) return true;
-  if (src && src.side === "h" && src.id === "monk" && (G.level || 1) >= 6) return true; // ki-empowered strikes
+  if (src && src.side === "h" && clsLvl(src, "monk") >= 6) return true; // ki-empowered strikes
   return false;
 }
 effect("fbNonMagic", "Final bosses shrug off ordinary weapons (unless the lantern's light blesses the blow)", {
@@ -58310,11 +58583,11 @@ const MI_CANTRIPS = {
 };
 // cantrips the hero already has from their class (or race) aren't offered again
 function ownCantrip(h, k) {
-  if (k === "sacredflame") return h.id === "cleric";
-  if (k === "guidance") return h.id === "cleric";
+  if (k === "sacredflame") return isCls(h, "cleric");
+  if (k === "guidance") return isCls(h, "cleric");
   if (k === "thaumaturgy") return h.race === "tiefling";
-  if (k === "produceflame") return h.id === "druid";
-  if (k === "firebolt" || k === "minorillusion") return h.id === "wizard";
+  if (k === "produceflame") return isCls(h, "druid");
+  if (k === "firebolt" || k === "minorillusion") return isCls(h, "wizard");
   return false;
 }
 const miAllCantrips = h => miList(h).flatMap(e => (e.cantrips || []).map(k => ({ k, e })));
@@ -58500,7 +58773,7 @@ function wolfOf(h) {
 }
 function ownerOf(w) {
   if (!G || !w) return null;
-  return G.party.find(h => !isWolf(h) && h.uid && h.uid === w.ownerUid) || G.party.find(h => h.sub === "beastmaster" && !isWolf(h)) || null;
+  return G.party.find(h => !isWolf(h) && h.uid && h.uid === w.ownerUid) || G.party.find(h => hasSub(h, "beastmaster") && !isWolf(h)) || null;
 }
 // names a ranger of each people would give a wolf
 const WOLF_NAMES_BY = {
@@ -58666,7 +58939,7 @@ effect("wolfBond", "A beast master's wolf: its bond's to-hit bonus, and pack tac
       const lines = Array.isArray(r) ? r : null;
       for (const h of G.party) delete h.wolfLost;
       for (const h of G.party.slice())
-        if (h.sub === "beastmaster" && !h.dead && !isWolf(h) && !wolfOf(h)) {
+        if (hasSub(h, "beastmaster") && !h.dead && !isWolf(h) && !wolfOf(h)) {
           summonBeast(h);
           const w = wolfOf(h);
           if (lines && w) lines.push(`A new wolf, ${w.nick}, finds the ${h.nick || h.name} at the camp.`);
@@ -58698,7 +58971,7 @@ const spareSuits = k => (G.bag[`a_${k}`] || 0);
   const base = classActions;
   classActions = function (h) {
     const A = base(h);
-    if (!G || !h || h.sub !== "beastmaster" || h.dead || h.down || h.wild || mode !== "explore") return A;
+    if (!G || !h || !hasSub(h, "beastmaster") || h.dead || h.down || h.wild || mode !== "explore") return A;
     const w = wolfOf(h);
     const cur = h.wolfBarding || 0;
     const can = Object.keys(BARDING).filter(k => BARDING[k].ac > cur && spareSuits(k) > 0);
@@ -58789,7 +59062,7 @@ function sicPath(w, t) {
   const base = featButtons;
   featButtons = function (u) {
     const B = base(u);
-    if (!u || u.side !== "h" || u.sub !== "beastmaster" || u.wild || !C) return B;
+    if (!u || u.side !== "h" || !hasSub(u, "beastmaster") || u.wild || !C) return B;
     const w = wolfOf(u);
     if (!w) return B;
     const ready = !w.down && !w.dead && w.reaction && !w.st.prone && cheb(w, u) <= 8 && !(C.held && C.held.has(w));
@@ -59196,7 +59469,7 @@ function wolfCardHTML(w) {
 // ---------- the barbarian's Wolf Totem, shown on the battlefield ----------
 // Enemies standing next to a raging Path of the Wolf barbarian get a paw mark: allies' melee attacks on them have advantage.
 const totemMarked = m =>
-  !!(mode === "combat" && C && m && m.hp > 0 && m.inCombat && heroesUp().some(f => f.sub === "wolf" && f.st.raging && cheb(f, m) <= 1));
+  !!(mode === "combat" && C && m && m.hp > 0 && m.inCombat && heroesUp().some(f => hasSub(f, "wolf") && f.st.raging && cheb(f, m) <= 1));
 {
   const base = drawMon;
   drawMon = function (m, camX, camY, t) {
@@ -59223,7 +59496,7 @@ const totemMarked = m =>
   const base = liveEffects;
   liveEffects = function (h) {
     const L = base(h);
-    if (h && h.sub === "wolf" && h.st && h.st.raging && C && !h.dead)
+    if (h && hasSub(h, "wolf") && h.st && h.st.raging && C && !h.dead)
       L.push({
         k: "wolftotem",
         tag: "TOTEM",
@@ -59238,7 +59511,7 @@ const totemMarked = m =>
   const base = effectsOf;
   effectsOf = function (h) {
     const E = base(h);
-    if (h && h.sub === "wolf" && h.st && h.st.raging && C)
+    if (h && hasSub(h, "wolf") && h.st && h.st.raging && C)
       E.push({
         icon: "paw",
         label: "WOLF TOTEM",
@@ -59260,7 +59533,7 @@ function wolfCheck() {
   wolfCheckBusy = true;
   try {
     for (const h of G.party.slice())
-      if (h.sub === "beastmaster" && h.id === "ranger" && !h.dead && !h.wolfLost && !wolfOf(h)) summonBeast(h);
+      if (hasSub(h, "beastmaster") && isCls(h, "ranger") && !h.dead && !h.wolfLost && !wolfOf(h)) summonBeast(h);
     const uids = new Set(G.party.filter(h => !isWolf(h)).map(h => h.uid).filter(Boolean));
     const gone = G.party.filter(w => isWolf(w) && w.ownerUid && !uids.has(w.ownerUid));
     if (gone.length) {
@@ -59565,14 +59838,14 @@ if (!PREP_CLASSES.includes("artificer")) PREP_CLASSES.push("artificer");
 if (typeof MAIN_ABILS !== "undefined") MAIN_ABILS.artificer = [["int", "spells, infusions and gadgets"], ["con", "HP and keeping concentration"]];
 const ARTI_NAMES = ["Tinker", "Cog", "Gizmo", "Brass", "Sprocket", "Rivet", "Wren", "Pell", "Juniper", "Quill"];
 const nmA = h => (h.nick ? h.nick : "The " + h.name);
-const isArti = h => !!(h && h.side === "h" && h.id === "artificer" && !h.dead);
+const isArti = h => !!(h && h.side === "h" && isCls(h, "artificer") && !h.dead);
 const artis = () => (G ? G.party.filter(h => isArti(h) && !h.down) : []);
 
 // ---------- preparing spells: half the level (rounded up) + Intelligence ----------
 {
   const base = prepCount;
   prepCount = function (h) {
-    if (h && h.id === "artificer") return Math.max(1, Math.ceil(G.level / 2) + abm(h, "int"));
+    if (h && h.id === "artificer" && !mcOn(h)) return Math.max(1, Math.ceil(G.level / 2) + abm(h, "int"));
     return base(h);
   };
 }
@@ -59697,7 +59970,7 @@ const ARTI_CANTRIPS = ["firebolt", "guidance"];
 {
   const base = ownCantrip;
   ownCantrip = function (h, k) {
-    if (h && h.id === "artificer" && ARTI_CANTRIPS.includes(k)) return true;
+    if (h && isCls(h, "artificer") && ARTI_CANTRIPS.includes(k)) return true;
     return base(h, k);
   };
 }
@@ -59734,7 +60007,10 @@ const INFUSIONS = {
   focus: { name: "Enhanced Arcane Focus", desc: "+1 to spell attack rolls", ok: h => !!casterOf(h) || (typeof miList === "function" && miList(h).length) },
   goggles: { name: "Goggles of Night", desc: "Darkvision", ok: h => !heroDV(h) }
 };
-const infusionCap = () => (G.level >= 10 ? 4 : G.level >= 6 ? 3 : G.level >= 2 ? 2 : 0);
+const infusionCap = h => {
+  const L = h ? clsLvl(h, "artificer") : G.level;
+  return L >= 10 ? 4 : L >= 6 ? 3 : L >= 2 ? 2 : 0;
+};
 // which infusions a hero is carrying right now (from any artificer in the party)
 function infusionsOn(h) {
   if (!G || !h || h.side !== "h") return [];
@@ -59790,7 +60066,7 @@ const infused = (h, k) => infusionsOn(h).includes(k);
   };
 }
 async function chooseInfusions(a) {
-  const cap = infusionCap();
+  const cap = infusionCap(a);
   if (!cap) return;
   const live = (a.infusions || []).filter(f => G.party.some(h => heroUid(h) === f.to && !h.dead));
   const desc = f => {
@@ -59952,8 +60228,9 @@ if (typeof TASK_TAG !== "undefined") TASK_TAG.tinker = "+1INV";
 // ---------- Flash of Genius (level 7): when someone nearby just misses a save, add the artificer's Intelligence ----------
 const flashMax = h => Math.max(1, abm(h, "int"));
 function flashFor(u, need) {
-  if (!G || !u || u.side !== "h" || G.level < 7) return null;
+  if (!G || !u || u.side !== "h") return null;
   for (const a of artis()) {
+    if (clsLvl(a, "artificer") < 7) continue;
     if ((a.flashUsed || 0) >= flashMax(a)) continue;
     if (C && (a.reaction === false || (a !== u && cheb(a, u) > 6))) continue;
     if (abm(a, "int") >= need && need > 0) return a;
@@ -59992,14 +60269,14 @@ function artificerHTML(h) {
   if (!isArti(h)) return "";
   const lines = [];
   lines.push(`<b>Tinker's Magic</b> ${tinkerMax(h) - (h.tinkered || 0)}/${tinkerMax(h)} left`);
-  if (infusionCap()) {
+  if (infusionCap(h)) {
     const inf = (h.infusions || []).map(f => {
       const t = G.party.find(x => heroUid(x) === f.to);
       return `${INFUSIONS[f.k].name} → ${esc(t ? t.nick || t.name : "?")}`;
     });
-    lines.push(`<b>Infusions</b> (${(h.infusions || []).length}/${infusionCap()}): ${inf.length ? inf.join(", ") : "none yet: chosen at the next long rest"}`);
+    lines.push(`<b>Infusions</b> (${(h.infusions || []).length}/${infusionCap(h)}): ${inf.length ? inf.join(", ") : "none yet: chosen at the next long rest"}`);
   }
-  if (G.level >= 7) lines.push(`<b>Flash of Genius</b> ${flashMax(h) - (h.flashUsed || 0)}/${flashMax(h)} left: an ally within 6 squares who just misses a save by ${abm(h, "int")} or less passes it`);
+  if (clsLvl(h, "artificer") >= 7) lines.push(`<b>Flash of Genius</b> ${flashMax(h) - (h.flashUsed || 0)}/${flashMax(h)} left: an ally within 6 squares who just misses a save by ${abm(h, "int")} or less passes it`);
   return `<div class="fxlist"><b>Artificer</b><div class="good">${lines.join("<br>")}</div></div>`;
 }
 if (typeof mainAbilsHTML === "function") {
@@ -60050,7 +60327,7 @@ if (typeof SUB_ABILS !== "undefined")
     artillerist: [["int", "the cannon"]],
     alchemist: [["int", "elixirs and healing"]]
   });
-const isSub = (h, s, L) => isArti(h) && h.sub === s && G.level >= (L || 3) && !h.wild;
+const isSub = (h, s, L) => isArti(h) && hasSub(h, s) && clsLvl(h, "artificer") >= (L || 3) && !h.wild;
 Object.assign(RES, {
   dfield: { name: "Defensive Field", rest: "lr", max: () => prof() },
   cannon: { name: "Eldritch Cannon", rest: "lr", max: () => 1 }
@@ -60087,7 +60364,7 @@ Object.assign(FEATS, {
 {
   const base = proficientWith;
   proficientWith = function (h, key) {
-    if (h && h.id === "artificer" && h.sub === "battlesmith" && G && G.level >= 3) return true;
+    if (h && hasSub(h, "battlesmith") && G && clsLvl(h, "artificer") >= 3) return true;
     return base(h, key);
   };
 }
@@ -60117,7 +60394,7 @@ const ARMOR_W = {
   const base = armourProfs;
   armourProfs = function (h) {
     const p = base(h);
-    if (h && h.id === "artificer" && h.sub === "armorer" && !p.includes("heavy")) p.push("heavy");
+    if (h && isCls(h, "artificer") && hasSub(h, "armorer") && !p.includes("heavy")) p.push("heavy");
     return p;
   };
 }
@@ -60245,7 +60522,7 @@ FEAT_RUN.defensivefield = async u => {
   busy = true;
   C.bonus = false;
   u.res.dfield--;
-  const n = G.level;
+  const n = clsLvl(u, "artificer");
   u.thp = Math.max(u.thp || 0, n);
   float(u, `+${n} TEMP HP`, "#a8c8ff");
   await say(`${nmA(u)}'s armour hums and a shimmering field settles over them: ${n} temporary HP.`, 850);
@@ -60254,7 +60531,10 @@ FEAT_RUN.defensivefield = async u => {
 
 // ---------- Alchemist: Experimental Elixirs ----------
 const ELIXIRS = ["potion", "brew_def", "brew_heroism", "brew_dex", "brew_str", "brew_eye"].filter(k => ITEMS[k]);
-const elixirN = () => (G.level >= 9 ? 3 : G.level >= 5 ? 2 : 1);
+const elixirN = h => {
+  const L = h ? clsLvl(h, "artificer") : G.level;
+  return L >= 9 ? 3 : L >= 5 ? 2 : 1;
+};
 function brewElixir(h, k) {
   addItem(k);
   log(`${esc(nmA(h))} brews an experimental elixir: ${esc(ITEMS[k].name)}.`, "gold");
@@ -60329,7 +60609,7 @@ FEAT_RUN.eldritchcannon = async u => {
   const k = kinds[c];
   const m = placeAlly(
     u,
-    { name: `Eldritch Cannon (${CANNONS[k].name})`, hp: 5 * G.level, ac: 18, hit: prof() + abm(u, "int"), dmg: "2d8", range: 24, speed: 0, xp: 0, from: 1, sprite: "eldcannon" },
+    { name: `Eldritch Cannon (${CANNONS[k].name})`, hp: 5 * clsLvl(u, "artificer"), ac: 18, hit: prof() + abm(u, "int"), dmg: "2d8", range: 24, speed: 0, xp: 0, from: 1, sprite: "eldcannon" },
     { cannonOf: heroUid(u), cannonKind: k }
   );
   fx.push({ type: "poof", x: m.x, y: m.y, t: now() });
@@ -60337,7 +60617,7 @@ FEAT_RUN.eldritchcannon = async u => {
   await say(`With a clank and a whirr, ${nmA(u)} sets down an Eldritch Cannon: a ${CANNONS[k].name}. It fires on its own turn.`, 1000);
   afterAction();
 };
-const cannonDice = owner => (G.level >= 9 ? "3d8" : "2d8"); // (Explosive Cannon at level 9)
+const cannonDice = owner => (clsLvl(owner, "artificer") >= 9 ? "3d8" : "2d8"); // (Explosive Cannon at level 9)
 async function cannonTurn(m) {
   const owner = G.party.find(h => heroUid(h) === m.cannonOf);
   if (!owner || owner.dead) {
@@ -60403,7 +60683,7 @@ async function cannonTurn(m) {
 }
 
 // ---------- Battle Smith: the Steel Defender ----------
-const sdMax = h => 2 + abm(h, "int") + 5 * G.level;
+const sdMax = h => 2 + abm(h, "int") + 5 * clsLvl(h, "artificer");
 function defenderOf(h) {
   return C ? C.units.find(m => m.defenderOf === heroUid(h) && m.hp > 0) : null;
 }
@@ -60573,7 +60853,7 @@ async function artiAfterRest(h) {
   }
   if (isSub(h, "alchemist")) {
     const got = [];
-    for (let i = 0; i < elixirN(); i++) {
+    for (let i = 0; i < elixirN(h); i++) {
       const k = pick(ELIXIRS);
       addItem(k);
       got.push(ITEMS[k].name);
@@ -60594,10 +60874,10 @@ async function artiAfterRest(h) {
   const base = applySub;
   applySub = function (h, fresh) {
     const r = base(h, fresh);
-    if (h && h.id === "artificer") {
-      if (h.sub === "armorer" && !h.armorModel) h.armorModel = "guardian";
-      if (h.sub === "battlesmith" && h.sdHp === undefined) h.sdHp = sdMax(h);
-      if (h.sub === "alchemist" && fresh && G && !G.demo) {
+    if (h && isCls(h, "artificer")) {
+      if (hasSub(h, "armorer") && !h.armorModel) h.armorModel = "guardian";
+      if (hasSub(h, "battlesmith") && h.sdHp === undefined) h.sdHp = sdMax(h);
+      if (hasSub(h, "alchemist") && fresh && G && !G.demo) {
         const k = pick(ELIXIRS);
         addItem(k);
         log(`${esc(nmA(h))} brews a first experimental elixir: ${esc(ITEMS[k].name)}.`, "gold");
@@ -60640,6 +60920,400 @@ MON2.eldcannon = () => {
   px2(P, 8, 5, "#ffb040");
   return render2(P);
 };
+
+// ================= multiclassing (2024 rules) =================
+// Each time the party levels up, a hero chooses which of their classes takes the level, or (from level 2) starts a new
+// one, up to 3 classes. A new class needs 13 in the main ability of EVERY class the hero would have. Each class's
+// features, spells and subclass work from the hero's level in that class (see core/class-levels.js); the proficiency
+// bonus and cantrip damage go by total level. Taking a new class gives only some of its proficiencies, and no new saving
+// throws. Extra Attack and Unarmoured Defence don't stack.
+const MC_MAX = 3;
+const MC_PREREQ = {
+  barbarian: [["str"]],
+  cleric: [["wis"]],
+  druid: [["wis"]],
+  fighter: [["str", "dex"]], // (either)
+  monk: [["dex"], ["wis"]],
+  paladin: [["str"], ["cha"]],
+  ranger: [["dex"], ["wis"]],
+  rogue: [["dex"]],
+  wizard: [["int"]],
+  artificer: [["int"]]
+};
+// what you learn from a class you take up later (2024 Player's Handbook; artificer from its own rules)
+const MC_PROF = {
+  barbarian: { weapons: true, shields: true },
+  cleric: { armour: ["light", "medium"], shields: true },
+  druid: { armour: ["light"], shields: true },
+  fighter: { armour: ["light", "medium"], shields: true, weapons: true },
+  monk: {},
+  paladin: { armour: ["light", "medium"], shields: true, weapons: true },
+  ranger: { armour: ["light", "medium"], shields: true, weapons: true, skill: true },
+  rogue: { armour: ["light"], skill: true, tools: true },
+  wizard: {},
+  artificer: { armour: ["light", "medium"], shields: true, tools: true }
+};
+const className = c => (S.classes.find(d => d.id === c) || { name: c }).name;
+// "13 STR or DEX" style wording, and whether a hero has it
+function prereqText(c) {
+  return (MC_PREREQ[c] || []).map(g => "13 " + g.map(a => a.toUpperCase()).join(" or ")).join(" and ");
+}
+function meetsPrereq(h, c) {
+  return (MC_PREREQ[c] || []).every(g => g.some(a => score(h, a) >= 13));
+}
+// can this hero start a new class? (and if not, why)
+function mcBlock(h, c) {
+  if (classesOf(h).includes(c)) return "you already have it";
+  if (classesOf(h).length >= MC_MAX) return `up to ${MC_MAX} classes`;
+  if (G.level < 2) return "from level 2";
+  if (!meetsPrereq(h, c)) return `needs ${prereqText(c)}`;
+  const own = classesOf(h).find(k => !meetsPrereq(h, k));
+  if (own) return `your ${className(own)} side needs ${prereqText(own)} first`;
+  return null;
+}
+const mcClassList = () => S.classes.map(d => d.id).filter(c => MC_PREREQ[c] && CINFO[c]);
+// the hero's classes in words: "Fighter 3 (Champion) / Wizard 2"
+// (atN: the classes as they stood at that character level, while later levels are still to be handed out)
+function lvlAt(h, c, N) {
+  return c === h.id ? Math.max(1, N - mcSum(h)) : (h.mc && h.mc[c]) || 0;
+}
+function classLine(h, short, atN) {
+  return classesOf(h)
+    .map(c => {
+      const s = subFor(h, c);
+      const S2 = s ? (SUBS[c] || []).find(x => x.id === s) : null;
+      return `${esc(className(c))} ${atN ? lvlAt(h, c, atN) : clsLvl(h, c)}${S2 && !short ? " (" + esc(S2.name) + ")" : ""}`;
+    })
+    .join(" / ");
+}
+
+// ---------- new heroes have used every level they have ----------
+{
+  const base = mkHero;
+  mkHero = function (...a) {
+    const h = base(...a);
+    if (h && G) h.lvlSeen = G.level;
+    return h;
+  };
+}
+// a level the hero hasn't put into a class yet, and a choice to make about it
+function mcPending(h) {
+  if (!G || !h || h.side !== "h" || h.dead || h.id === "beast" || G.demo) return false;
+  if (h.lvlSeen === undefined) h.lvlSeen = G.level; // (heroes from before multiclassing existed)
+  if (h.lvlSeen >= G.level) return false;
+  // nothing to choose: one class, and no new class possible
+  if (classesOf(h).length < 2 && !mcClassList().some(c => !mcBlock(h, c))) {
+    h.lvlSeen = G.level;
+    return false;
+  }
+  return true;
+}
+// what a class gives at a given level of it (shown on the choice)
+function lvlPerks(h, c, L) {
+  const out = [];
+  if (L === 1) {
+    const F = ((CINFO[c] && CINFO[c].feats) || []).map(f => FEATS[f] && FEATS[f].name).filter(Boolean);
+    if (F.length) out.push(F.join(", "));
+    const P = MC_PROF[c] || {};
+    const prof = [];
+    if (P.armour) prof.push(P.armour.join(" and ") + " armour");
+    if (P.shields) prof.push("shields");
+    if (P.weapons) prof.push("martial weapons");
+    if (P.skill) prof.push("a skill");
+    if (P.tools) prof.push("thieves' tools");
+    if (prof.length) out.push("training: " + prof.join(", "));
+    if (c === "rogue") out.push("Sneak Attack 1d6");
+    if (c === "monk" || c === "barbarian")
+      out.push(
+        h.id === "monk" || h.id === "barbarian" || classesOf(h).some(k => k !== c && (k === "monk" || k === "barbarian"))
+          ? "(no second Unarmoured Defence: it doesn't stack)"
+          : "Unarmoured Defence"
+      );
+  }
+  if (L === 3 && SUBS[c]) out.push("choose a " + className(c) + " path");
+  if (L === 4 || L === 8 || (c === "fighter" && L === 6)) out.push("ability boost or feat");
+  if (L === 5 && CINFO[c] && CINFO[c].extra)
+    out.push(attacksPer(Object.assign({}, h, { wild: null })) >= 2 ? "(Extra Attack: you have it already, it doesn't stack)" : "Extra Attack");
+  if (c === "rogue" && L > 1 && L % 2 === 1) out.push(`Sneak Attack ${Math.ceil(L / 2)}d6`);
+  const t = slotTable(casterTypeIn(h, c));
+  if (t) {
+    const before = L > 1 ? (t[Math.min(L - 1, t.length) - 1] || []).length : 0,
+      after = (t[Math.min(L, t.length) - 1] || []).length;
+    if (after > before) out.push(`${["", "1st", "2nd", "3rd", "4th", "5th"][after] || after + "th"}-level ${className(c).toLowerCase()} spells`);
+  }
+  return out.join(" · ") || "more hit points";
+}
+// a level goes into class c (the first class already has it, until another class takes it)
+async function takeClassLevel(h, c) {
+  if (c === h.id) return;
+  const before = { slots: slotMax(h), res: Object.fromEntries(featRes(h).map(k => [k, resMax(h, k)])) };
+  const isNew = !classesOf(h).includes(c);
+  h.mc = h.mc || {};
+  h.mc[c] = (h.mc[c] || 0) + 1;
+  if (isNew && MC_PROF[c] && MC_PROF[c].skill) {
+    const have = h.info.skills;
+    const opts = ((CINFO[c] && CINFO[c].skills) || []).filter(s => !have.includes(s) && SKN[s]);
+    if (opts.length) {
+      const k = await choose(`${h.nick || h.name} learns a ${className(c)}'s skill. Which one?`, opts.map(s => ({ t: SKN[s].toUpperCase() })));
+      $("tBox").hidden = true;
+      (h.mcSkills = h.mcSkills || []).push(opts[Math.max(0, Math.min(opts.length - 1, k))]);
+    }
+  }
+  if (h.infoBase) h.infoBase = heroInfo(h);
+  else h.info = heroInfo(h);
+  applyLevel(h, false);
+  h.hp = Math.min(h.hp, h.maxHp);
+  const nm = slotMax(h);
+  h.slots = nm.map((v, j) => Math.min(v, ((h.slots || [])[j] || 0) + Math.max(0, v - (before.slots[j] || 0))));
+  for (const k of featRes(h)) {
+    const mx = resMax(h, k);
+    if (h.res[k] === undefined) h.res[k] = mx;
+    else {
+      const g = mx - (before.res[k] || 0);
+      if (g > 0) h.res[k] += g;
+      h.res[k] = Math.min(h.res[k], mx);
+    }
+  }
+  // new spells from a class that prepares them: ready the best ones straight away, if there's room
+  if (isPrepCaster(h)) {
+    if (!h.prepared) startPrepared(h);
+    else {
+      const n = prepCount(h);
+      for (const s of prepPool(h)) if (!h.prepared.includes(s) && h.prepared.length < n) h.prepared.push(s);
+    }
+  }
+  log(
+    `${esc(h.nick || h.name)} ${isNew ? "takes up a new class: " + esc(className(c)) : "grows as a " + esc(className(c))} (${classLine(h, true)}).`,
+    "lv"
+  );
+}
+async function chooseClassLevels() {
+  if (!G) return;
+  for (const h of G.party.slice()) {
+    let backed = false;
+    while (mcPending(h)) {
+      const N = h.lvlSeen + 1;
+      const own = classesOf(h);
+      // (the first class already holds the new level, so its "next" level is the one it's at now)
+      const opts = own.map(c => {
+        const L = lvlAt(h, c, N - 1) + 1;
+        return { c, t: `${className(c).toUpperCase()} ${L}`, sub: lvlPerks(h, c, L) };
+      });
+      const canNew = own.length < MC_MAX;
+      if (canNew) {
+        const ok = mcClassList().filter(c => !mcBlock(h, c));
+        opts[backed ? "unshift" : "push"]({
+          c: "_new",
+          t: "A NEW CLASS…",
+          sub: ok.length ? `Multiclass: ${ok.length} class${ok.length === 1 ? "" : "es"} open to you` : "None open: each needs 13 in its main abilities, and so do yours",
+          dis: !ok.length
+        });
+      }
+      const k = await choose(
+        `${h.nick || h.name} (${classLine(h, true, N - 1)}) reaches level ${N}. Which class takes the level?`,
+        opts.map(o => ({ t: o.t, sub: o.sub, dis: o.dis }))
+      );
+      $("tBox").hidden = true;
+      let pick = opts[Math.max(0, Math.min(opts.length - 1, k))];
+      if (pick.dis) pick = opts[0];
+      if (pick.c === "_new") {
+        const all = mcClassList().filter(c => !own.includes(c));
+        const k2 = await choose(
+          `Which new class for ${h.nick || h.name}? It needs 13 in its main ability, and so does each class you already have.`,
+          all
+            .map(c => {
+              const why = mcBlock(h, c);
+              return { t: className(c).toUpperCase(), sub: why ? `Not open: ${why}` : `${prereqText(c)} ✓ · ${lvlPerks(h, c, 1)}`, dis: !!why };
+            })
+            .concat([{ t: "BACK" }])
+        );
+        $("tBox").hidden = true;
+        const c = all[k2];
+        if (!c || mcBlock(h, c)) {
+          backed = true; // (back to the first question)
+          continue;
+        }
+        await takeClassLevel(h, c);
+      } else await takeClassLevel(h, pick.c);
+      h.lvlSeen = N;
+      backed = false;
+      hud();
+    }
+  }
+}
+// (the party can be checked while this choice is on screen, like the other level-up choices)
+{
+  const base = chooseClassLevels;
+  chooseClassLevels = async function (...a) {
+    levelPeekN++;
+    try {
+      return await base(...a);
+    } finally {
+      levelPeekN--;
+      const b = $("chPeek");
+      if (b && !levelPeekN) b.remove();
+    }
+  };
+}
+
+// ---------- proficiencies picked up from a later class ----------
+{
+  const base = proficientWith;
+  proficientWith = function (h, key) {
+    if (base(h, key)) return true;
+    if (!h || !mcOn(h)) return false;
+    const W = WEAPONS[key];
+    return !!W && classesOf(h).some(c => c !== h.id && MC_PROF[c] && MC_PROF[c].weapons) && (W.cat === "martial" || W.cat === "simple");
+  };
+}
+{
+  const base = armourProfs;
+  armourProfs = function (h) {
+    const p = base(h);
+    if (h && mcOn(h))
+      for (const c of classesOf(h)) if (c !== h.id) for (const a of (MC_PROF[c] && MC_PROF[c].armour) || []) if (!p.includes(a)) p.push(a);
+    return p;
+  };
+}
+{
+  const base = shieldProf;
+  shieldProf = function (h, id) {
+    return base(h, id) || (!!h && mcOn(h) && classesOf(h).some(c => c !== h.id && MC_PROF[c] && MC_PROF[c].shields));
+  };
+}
+
+// ---------- Unarmoured Defence: only one (the first you got), from a later class too, and in beast form ----------
+function udKind(h) {
+  if (!h) return null;
+  if (h.id === "monk" || h.id === "barbarian") return h.id;
+  for (const c of classesOf(h)) if (c === "monk" || c === "barbarian") return c;
+  return null;
+}
+function udAC(h, kind) {
+  return 10 + abm(h, "dex") + abm(h, kind === "monk" ? "wis" : "con");
+}
+{
+  const base = acOf;
+  acOf = function (u) {
+    let ac = base(u);
+    if (!u || u.side !== "h" || u.id === "beast") return ac;
+    const k = udKind(u);
+    if (!k) return ac;
+    if (u.wild) {
+      // a beast wears no armour: use Unarmoured Defence (with the beast's DEX and CON) if it beats the beast's own
+      const ud = udAC(u, k) - (G.curseFloor === G.floor ? 1 : 0);
+      if (ud > ac) ac = ud;
+    } else if (k !== u.id && !armourOf(u) && (k === "barbarian" || !(shieldOf(u) && hasShield(u)))) {
+      // gained from a later class: works while you wear no armour (and, for a monk, carry no shield)
+      const sh = k === "barbarian" && shieldOf(u) && hasShield(u) ? SHIELDS[shieldOf(u)].ac : 0;
+      ac = Math.max(ac, udAC(u, k) + (gearFx(u).ac || 0) + sh);
+    }
+    return ac;
+  };
+}
+
+// ---------- in a fight: a later class's cantrip, and class features in beast form ----------
+const MC_CANTRIP = { wizard: ["firebolt", "int"], cleric: ["sacredflame", "wis"], druid: ["produceflame", "wis"] };
+// what an animal can still do: nothing that needs hands, a voice or a spell
+const WILD_FEATS = ["rage", "reckless", "secondwind", "actionsurge", "martialarts", "flurry", "patient", "stepwind", "cdash", "cdisengage", "chide", "frenzy"];
+{
+  const base = featButtons;
+  featButtons = function (u) {
+    if (u && u.side === "h" && u.wild && mcOn(u)) {
+      const B = base(u);
+      const w = u.wild;
+      let full = [];
+      u.wild = null;
+      try {
+        full = base(u);
+      } finally {
+        u.wild = w;
+      }
+      const names = WILD_FEATS.filter(f => FEATS[f] && featsOf(u).includes(f)).map(f => FEATS[f].name.toUpperCase());
+      for (const b of full) if (names.includes(String(b.t).replace(/^✓ /, ""))) B.unshift(b);
+      return B;
+    }
+    const B = base(u);
+    if (u && u.side === "h" && mcOn(u) && !u.wild && C)
+      for (const c of classesOf(u)) {
+        if (c === u.id || !MC_CANTRIP[c]) continue;
+        const [k, ab] = MC_CANTRIP[c];
+        const m = MI_CANTRIPS[k];
+        if (!m || B.some(b => b.t === m.name.toUpperCase())) continue;
+        B.push({
+          t: m.name.toUpperCase(),
+          sub: `${className(c)} cantrip · action · ${m.desc} · ${ab.toUpperCase()}`,
+          dis: !(hasAction() && C.attacksLeft === 0),
+          f: () => miCantripCast(u, k, { abil: ab })
+        });
+      }
+    return B;
+  };
+}
+
+// ---------- each spell and class feature uses its own class's ability ----------
+// (a cleric/wizard casts Cure Wounds with WIS and Magic Missile with INT; Turn Undead's DC is the cleric's)
+let FEAT_OWNER = null;
+function featOwner(f) {
+  if (!FEAT_OWNER) {
+    FEAT_OWNER = {};
+    for (const c in CINFO) {
+      for (const k of CINFO[c].feats || []) FEAT_OWNER[k] = FEAT_OWNER[k] || c;
+      for (const s of SUBS[c] || []) for (const k of s.feats || []) FEAT_OWNER[k] = FEAT_OWNER[k] || c;
+    }
+  }
+  return FEAT_OWNER[f] || null;
+}
+for (const k of Object.keys(SPELL_RUN)) {
+  const orig = SPELL_RUN[k];
+  SPELL_RUN[k] = function (u, ...rest) {
+    if (u && u.side === "h") {
+      if (mcOn(u) && !u.miNow) u.castAs = spellAbilFor(u, k) || null;
+      else delete u.castAs;
+    }
+    return orig(u, ...rest);
+  };
+}
+for (const k of Object.keys(FEAT_RUN)) {
+  const orig = FEAT_RUN[k];
+  FEAT_RUN[k] = function (u, ...rest) {
+    if (u && u.side === "h") {
+      const c = featOwner(k);
+      if (mcOn(u) && c && CINFO[c] && CINFO[c].castAbil) u.castAs = CINFO[c].castAbil;
+      else delete u.castAs;
+    }
+    return orig(u, ...rest);
+  };
+}
+if (typeof SKIP_KEYS !== "undefined") SKIP_KEYS.castAs = 1;
+
+// ---------- the character card: every class, and what multiclassing has given ----------
+{
+  const base = mainAbilsHTML;
+  mainAbilsHTML = function (h) {
+    let s = base(h);
+    if (!h || h.side !== "h" || !mcOn(h)) return s;
+    const extra = [];
+    const P = { armour: [], shields: false, weapons: false };
+    for (const c of classesOf(h))
+      if (c !== h.id && MC_PROF[c]) {
+        for (const a of MC_PROF[c].armour || []) if (!P.armour.includes(a)) P.armour.push(a);
+        P.shields = P.shields || !!MC_PROF[c].shields;
+        P.weapons = P.weapons || !!MC_PROF[c].weapons;
+      }
+    const tr = [];
+    if (P.armour.length) tr.push(P.armour.join(", ") + " armour");
+    if (P.shields) tr.push("shields");
+    if (P.weapons) tr.push("martial weapons");
+    if ((h.mcSkills || []).length) tr.push(h.mcSkills.map(k => SKN[k]).join(", "));
+    extra.push(`<b>Classes</b> ${classLine(h)} (character level ${G.level})`);
+    if (tr.length) extra.push(`<b>Training from later classes</b> ${tr.join(", ")}`);
+    extra.push(`Saving throws come from the first class (${esc(className(h.id))}) only. Extra Attack and Unarmoured Defence don't stack.`);
+    const sl = slotMax(h);
+    if (sl.length) extra.push(`<b>Spell slots</b> ${sl.map((n, i) => `${n}×L${i + 1}`).join(" ")} (classes' caster levels added together)`);
+    return s + `<div class="fxlist"><b>Multiclass</b><div class="good">${extra.join("<br>")}</div></div>`;
+  };
+}
 
 // ================= conditions: one place that decides =================
 // Every way of knocking someone prone, poisoning, charming, sleeping, paralysing, restraining, grappling, blinding or
@@ -60720,8 +61394,8 @@ function condImmune(u, c) {
   }
   // heroes
   if (c === "asleep" && u.race === "elf") return "elves can't be put to sleep by magic";
-  if (c === "poisoned" && u.id === "monk" && (u.level || 1) >= 10) return "a monk's purified body shrugs off poison";
-  if (c === "charmed" && u.id === "barbarian" && u.sub === "berserker" && (u.level || 1) >= 6 && u.st.raging)
+  if (c === "poisoned" && clsLvl(u, "monk") >= 10) return "a monk's purified body shrugs off poison";
+  if (c === "charmed" && hasSub(u, "berserker") && clsLvl(u, "barbarian") >= 6 && u.st.raging)
     return "their rage won't let anything sway them";
   return "";
 }
@@ -60962,7 +61636,7 @@ function renderPartyDetail() {
       lr = [];
     for (const k of featRes(h)) {
       if (!RES[k]) continue;
-      const t = `${esc(RES[k].name)} ${h.res[k] || 0}/${RES[k].max(G.level)}`;
+      const t = `${esc(RES[k].name)} ${h.res[k] || 0}/${resMax(h, k)}`;
       (RES[k].rest === "sr" ? sr : lr).push(t);
     }
     if (sr.length) lines.push(`<span class="pdk">Short rest</span>${sr.join(" · ")}`);
@@ -60982,7 +61656,7 @@ function renderPartyDetail() {
     const sub = typeof subOf === "function" && subOf(h) ? " · " + subOf(h).name : "";
     out.push(
       `<div class="pd${C && C.cur === h ? " cur" : ""}${h.down || h.dead ? " down" : ""}" data-i="${i}" title="Tap for ${esc(h.name)}'s full character sheet">` +
-        `<div class="pdh"><canvas width="16" height="${CH_H}" data-i="${i}"></canvas><div class="pdn"><b>${esc(h.nick || h.name)}</b><small>${esc((RACES[h.race || "human"] || {}).name || "")} ${esc(h.name)}${esc(sub)} · Lv ${G.level}</small></div><div class="ac" title="${acBoosted(h) ? "Boosted by an effect right now" : "Armour Class"}">AC<i>${acHtml(h)}</i></div></div>` +
+        `<div class="pdh"><canvas width="16" height="${CH_H}" data-i="${i}"></canvas><div class="pdn"><b>${esc(h.nick || h.name)}</b><small>${esc((RACES[h.race || "human"] || {}).name || "")} ${mcOn(h) ? classLine(h, true) : esc(h.name) + esc(sub)} · Lv ${G.level}</small></div><div class="ac" title="${acBoosted(h) ? "Boosted by an effect right now" : "Armour Class"}">AC<i>${acHtml(h)}</i></div></div>` +
         `<div class="hb"><i style="width:${p * 100}%;background:${p > 0.5 ? "var(--good)" : p > 0.25 ? "var(--warn)" : "var(--bad)"}"></i></div>` +
         `<div class="pdl">${st}</div>` +
         lines.map(l => `<div class="pdl">${l}</div>`).join("") +
@@ -63650,7 +64324,7 @@ function a3TileColours() {
       if (L && on) addL(L.dx / TS + 0.5, L.dy / TS + 0.5, 1.0, (G.lightR || 4) + 4.5, a3LanternCol(), 1.5, 40);
       if (on)
         for (const h of G.party)
-          if (!h.dead && !h.down && h.id === "druid" && !h.wild)
+          if (!h.dead && !h.down && isCls(h, "druid") && !h.wild)
             addL(h.dx / TS + 0.5, h.dy / TS + 0.5, 0.8, 4, [0.85, 1.15, 0.8], 0.8);
       // a torch held in someone's hand (it keeps burning when the lantern goes out)
       if (typeof holdsTorch === "function")
