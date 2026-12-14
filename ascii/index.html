@@ -2787,7 +2787,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 14 Dec 2026, 12:28 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 14 Dec 2026, 14:47 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -34358,7 +34358,8 @@ const CORPSE_WEAPONS = {
   wizard: ["quarterstaff", "dagger"],
   barbarian: ["greataxe", "maul"],
   paladin: ["longsword", "glaive"],
-  monk: ["quarterstaff", "spear"]
+  monk: ["quarterstaff", "spear"],
+  artificer: ["lightcrossbow", "mace", "handcrossbow"]
 };
 {
   const base = rollLoot;
@@ -41097,7 +41098,7 @@ async function rivalTurnStart(m) {
       }
     }
     // healers patch up a badly hurt friend (spends their turn)
-    const healer = m.cls === "cleric" || m.cls === "druid" || hasSub(m, "mercy") || m.cls === "paladin";
+    const healer = m.cls === "cleric" || m.cls === "druid" || hasSub(m, "mercy") || m.cls === "paladin" || m.cls === "artificer";
     if (healer) {
       const hurt = mAllies(m)
         .concat([m])
@@ -41327,7 +41328,8 @@ function wholenessBtn(h, inFight) {
   levelPerks = function (L) {
     let s = base(L);
     const p = [];
-    const has = (c, sub) => G && G.party.some(h => !h.dead && h.id === c && (!sub || h.sub === sub));
+    const has = (c, sub) =>
+      G && G.party.some(h => !h.dead && (mcOn(h) ? clsLvl(h, c) === L : h.id === c) && (!sub || hasSub(h, sub)));
     if (L === 6) {
       if (has("barbarian", "berserker")) p.push("berserkers can't be frightened while raging");
       if (has("monk", "openhand")) p.push("open hand monks learn Wholeness of Body");
@@ -46258,7 +46260,7 @@ function recruitJoins() {
   m.npcDef = n;
   m.race = n.race;
   m.gid = 88000 + G.floor;
-  m.heals = ["cleric", "druid", "paladin"].includes(n.def.id) ? 2 : 0;
+  m.heals = ["cleric", "druid", "paladin", "artificer"].includes(n.def.id) ? 2 : 0;
   m.inCombat = true;
   m.state = "combat";
   m.peace = false;
@@ -60162,10 +60164,9 @@ const ARTI_CRAFT = [
   { id: "antitoxin", n: 1, cost: 15, t: "ANTITOXIN" },
   { id: "acid", n: 1, cost: 12, t: "A VIAL OF ACID" },
   { id: "flashpowder", n: 1, cost: 10, t: "FLASH POWDER" },
-  { id: "holywater", n: 1, cost: 15, t: "HOLY WATER (needs a cleric's or paladin's blessing? no: alchemical)" },
+  { id: "holywater", n: 1, cost: 15, t: "HOLY WATER" },
   { id: "brew_fire", n: 1, cost: 70, t: "POTION OF FIRE IMMUNITY" }
 ].filter(c => ITEMS[c.id]);
-for (const c of ARTI_CRAFT) if (c.id === "holywater") c.t = "HOLY WATER";
 async function campCraft(a) {
   for (let i = 0; i < 3; i++) {
     const opts = ARTI_CRAFT.map(c => ({ t: `${c.t} · ${c.cost} GOLD`, sub: `${ITEMS[c.id].desc} (the trader charges ${ITEMS[c.id].price})`, dis: G.gold < c.cost }));
@@ -60920,6 +60921,172 @@ MON2.eldcannon = () => {
   px2(P, 8, 5, "#ffb040");
   return render2(P);
 };
+
+// ================= the Artificer, rounded out: everything the other classes have =================
+// Tool Expertise (artificer 6): double proficiency with thieves' tools, so only a rogue does better with locks and traps.
+// Fire Bolt out of fights (light things from afar, like a wizard). Detect Magic and Identify as rituals (both are on the
+// artificer's list). ANALYSE in fights: the artificer's answer to the fighter's Size Up. Magic Item Adept (artificer 10):
+// camp crafting at half price. The level-up message names their new features, and lost adventurers who are artificers
+// patch up the wounded like other healers.
+
+// ---------- Tool Expertise ----------
+const toolExpert = u => !!u && u.side === "h" && clsLvl(u, "artificer") >= 6;
+{
+  const base = skillBonus;
+  skillBonus = function (u, sk) {
+    let b = base(u, sk);
+    // (twice the proficiency bonus with thieves' tools, unless something already doubles it)
+    if (sk === "thieves" && toolExpert(u) && u.info.skills.includes("thieves") && !(u.info.expertise || []).includes("thieves")) b += prof();
+    return b;
+  };
+}
+
+// ---------- Fire Bolt and the rituals, out of fights ----------
+{
+  const base = wizardFire;
+  wizardFire = function (h) {
+    const r = base(h);
+    if (r.length || !h || h.wild || !isArti(h)) return r;
+    return [
+      {
+        t: "FIRE BOLT",
+        sub: "Cantrip: set fire to a door, barrel, web or oil, or relight a torch, up to 12 squares away",
+        f: () => {
+          G.aim = { kind: "firebolt", by: h };
+          closeMenu();
+          toast("Tap what to set alight (up to 12 squares).");
+        }
+      }
+    ];
+  };
+}
+{
+  const base = classActions;
+  classActions = function (h) {
+    const A = base(h);
+    if (!G || !h || h.wild || h.dead || h.down || mode !== "explore" || !isArti(h) || isCls(h, "wizard")) return A;
+    A.push({
+      t: "DETECT MAGIC (RITUAL)",
+      sub: "Takes time: shows where magic items are on this floor",
+      f: () => detectMagic(h)
+    });
+    const unk = Object.keys(G.bag).filter(id => !isKnown(id));
+    A.push({
+      t: "IDENTIFY (RITUAL)",
+      sub: unk.length ? `Takes time: identifies ${ITEMS[unk[0]].unk}` : "Nothing to identify",
+      dis: !unk.length,
+      f: () => identifyRitual(h)
+    });
+    return A;
+  };
+}
+
+// ---------- ANALYSE: what it's made of, what it shrugs off, and where it's weak ----------
+const ABIL_WORD = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" };
+function analyseText(m) {
+  const tr = m.tr || {};
+  const bits = [];
+  if ((tr.immune || []).length) bits.push(`immune to ${tr.immune.join(", ")}`);
+  if ((tr.resist || []).length) bits.push(`resists ${tr.resist.join(", ")}`);
+  if ((tr.vuln || []).length) bits.push(`weak to ${tr.vuln.join(", ")}`);
+  if (!bits.length) bits.push("no special resistances");
+  const ab = tr.abil || {};
+  const ks = Object.keys(ABIL_WORD).filter(k => typeof ab[k] === "number");
+  if (ks.length) {
+    const lo = ks.reduce((a, b) => (ab[b] < ab[a] ? b : a));
+    bits.push(`weakest save: ${ABIL_WORD[lo]}`);
+  }
+  return bits.join(" · ");
+}
+async function analyse(u, m) {
+  C.bonus = false;
+  busy = true;
+  const r = await check(u, "investigation", 12);
+  if (r.ok) {
+    m.sized = true;
+    m.analysed = true;
+    if (G.lore) G.lore[m.key] = true; // (tapping it later shows what was learned)
+    await say(`${nmA(u)} studies how the ${m.title || m.name} is put together: AC ${m.ac}, ${m.hp}/${m.maxHp} HP, ${analyseText(m)}. (${r.txt})`, 1800);
+  } else await say(`${nmA(u)} can't work out how it's put together. (${r.txt})`, 900);
+  afterAction();
+}
+{
+  const base = classCombatButtons;
+  classCombatButtons = function (u) {
+    const B = base(u);
+    if (!u || u.wild || !isArti(u) || !C) return B;
+    B.push({
+      t: "ANALYSE",
+      sub: "Bonus action · Investigation: an enemy's AC, HP, resistances and weakest save",
+      dis: !C.bonus,
+      f: () =>
+        targetMode({
+          kind: "enemy",
+          range: 12,
+          label: "Analyse which enemy?",
+          onPick: async (x, y, t) => analyse(u, t)
+        })
+    });
+    return B;
+  };
+}
+// ---------- Magic Item Adept (artificer 10): crafting costs half ----------
+{
+  const orig = ARTI_CRAFT.map(c => c.cost);
+  const base = campCraft;
+  campCraft = async function (a) {
+    const adept = clsLvl(a, "artificer") >= 10;
+    ARTI_CRAFT.forEach((c, i) => (c.cost = adept ? Math.ceil(orig[i] / 2) : orig[i]));
+    try {
+      return await base(a);
+    } finally {
+      ARTI_CRAFT.forEach((c, i) => (c.cost = orig[i]));
+    }
+  };
+}
+
+// ---------- the character card: the features that come with levels ----------
+{
+  const base = artificerHTML;
+  artificerHTML = function (h) {
+    let s = base(h);
+    if (!s) return s;
+    const L = clsLvl(h, "artificer");
+    const more = [];
+    more.push(`<b>Thieves' tools</b> trained${L >= 6 ? " twice over (Tool Expertise)" : " (Tool Expertise doubles it at artificer level 6)"}`);
+    more.push(`<b>Rituals</b> Detect Magic and Identify`);
+    if (L >= 10) more.push(`<b>Magic Item Adept</b> camp crafting costs half`);
+    return s.replace(/<\/div><\/div>$/, "<br>" + more.join("<br>") + "</div></div>");
+  };
+}
+
+// ---------- the level-up message ----------
+{
+  const base = levelPerks;
+  levelPerks = function (L) {
+    let s = base(L);
+    const has = sub =>
+      G && G.party.some(h => !h.dead && (mcOn(h) ? clsLvl(h, "artificer") === L : h.id === "artificer") && (!sub || hasSub(h, sub)));
+    const p = [];
+    if (has()) {
+      if (L === 2) p.push("artificers infuse two items at each long rest");
+      if (L === 5) {
+        if (has("battlesmith") || has("armorer")) p.push("battle smiths and armorers attack twice");
+        if (has("alchemist")) p.push("alchemists get Alchemical Savant");
+        if (has("artillerist")) p.push("artillerists get the Arcane Firearm");
+      }
+      if (L === 6) p.push("artificers get Tool Expertise and a third infusion");
+      if (L === 7) p.push("artificers get Flash of Genius");
+      if (L === 9) {
+        if (has("battlesmith")) p.push("battle smiths get Arcane Jolt");
+        if (has("artillerist")) p.push("the eldritch cannon hits harder");
+        if (has("alchemist")) p.push("alchemists brew three elixirs a night");
+      }
+      if (L === 10) p.push("artificers get Magic Item Adept: a fourth infusion, and crafting costs half");
+    }
+    return s + (p.length ? ";" + p.map(x => " " + x).join(";") : "");
+  };
+}
 
 // ================= multiclassing (2024 rules) =================
 // Each time the party levels up, a hero chooses which of their classes takes the level, or (from level 2) starts a new
