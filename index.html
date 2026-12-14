@@ -2787,7 +2787,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 13 Dec 2026, 21:51 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 14 Dec 2026, 09:13 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -6219,6 +6219,44 @@ function seededRandom(seed) {
   };
 }
 const NATIVE_RANDOM = Math.random;
+// ---- the seed tree ----
+// The run's seed sits at the top. Every floor, and every part of building a floor (the layout, doors, furniture, chests,
+// monsters, pickups, traps...), and the trader on each floor, gets its own dice made from the seed and its own name.
+// So one part rolling more or fewer dice (a different party, a recruit, a rival band) never changes the rest: the same
+// seed always gives the same floors.
+function seedHash(...parts) {
+  let h = 2166136261 >>> 0;
+  const s = parts.join("|");
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+function seedFor(...parts) {
+  return seedHash(G.seed, G.floor, G.reroll || 0, ...parts);
+}
+// switch to this part's own dice (while a floor is being built from the seed)
+function rngStream(name) {
+  if (!G || G.seed === undefined || G.demo) return;
+  Math.random = seededRandom(seedFor(name));
+}
+// run fn with this part's own dice, then put the dice back as they were
+let streamDepth = 0;
+function withStream(name, fn) {
+  if (!G || G.seed === undefined || G.demo) return fn();
+  const prev = Math.random;
+  Math.random = seededRandom(seedFor(name));
+  streamDepth++;
+  try {
+    return fn();
+  } finally {
+    streamDepth--;
+    Math.random = prev;
+  }
+}
+// (only switch dice inside a seeded part: play itself stays truly random)
+const inStream = () => streamDepth > 0;
 // ---------- building a new floor, in order ----------
 // Everything here follows the dungeon seed, so the same seed always gives the same floors.
 function genFloor() {
@@ -6234,16 +6272,21 @@ function genFloor() {
 function newFloorSteps() {
   const escortBefore = G && G.escort;
   saveFloorSnapshot(); // for the softlock floor reroll
+  rngStream("rivals-before");
   rivalsBeforeNewFloor();
   buildFloorLayout(); // the map, rooms, monsters, loot and furniture
   if (!G) return;
+  rngStream("rivals-after");
   rivalsAfterNewFloor();
+  rngStream("flight");
   try {
     planFlight(); // people who might come running out of a room
   } catch (e) {}
+  rngStream("leaders");
   try {
     promoteLeaders(); // goblin and kobold leaders
   } catch (e) {}
+  rngStream("rare");
   try {
     rareOnNewFloor(escortBefore);
   } catch (e) {
@@ -6327,6 +6370,7 @@ function genFloorInner() {
     if (lr) lr.role = "lair";
   }
   if (!last) G.stairs = { x: far.cx, y: far.cy };
+  rngStream("party");
   // party
   for (const h of G.party) {
     h.x = -9;
@@ -6340,6 +6384,7 @@ function genFloorInner() {
     G.party[i].x = p.x;
     G.party[i].y = p.y;
   }
+  rngStream("doors");
   // doors
   for (const r of rooms)
     for (const e of entrances(r))
@@ -6378,6 +6423,7 @@ function genFloorInner() {
     for (const p of shuffle(cand).slice(0, nd))
       G.objs.push({ type: "door", x: p.x, y: p.y, open: false, hall: true });
   }
+  rngStream("vault");
   // vault: a room whose every entrance can hold a door
   // ...and only a dead end: locking it must never cut the way to the ladder (or any other room)
   const deadEnd = v => {
@@ -6418,6 +6464,7 @@ function genFloorInner() {
     }
   }
   trySecretRoom();
+  rngStream("features");
   // features per room
   const hz = D.hazards / 2;
   for (const r of rooms) {
@@ -6441,6 +6488,7 @@ function genFloorInner() {
       }
     }
   }
+  rngStream("light");
   // light: torches on the wall above some rooms (start, boss and vault rooms are always lit)
   for (const r of rooms) {
     if (!(r.role === "start" || r.role === "boss" || r.role === "vault" || Math.random() < 0.45)) continue;
@@ -6448,6 +6496,7 @@ function genFloorInner() {
     for (const x of xs)
       if (isWall(x, r.y - 1) && !isWall(x, r.y)) G.torches.push({ x, y: r.y - 1, lx: x, ly: r.y });
   }
+  rngStream("events");
   // stairs room ledge etc done; events
   const normal = rooms.filter(r => !r.role);
   const place = (r, obj) => {
@@ -6475,11 +6524,13 @@ function genFloorInner() {
     });
     if (ch && !ch.mimic && Math.random() < 0.25) ch.trap = { dc: 12 + Math.floor(G.floor / 2) };
   }
+  rngStream("firewood");
   // firewood piles
   const nWood = ri(1, 2);
   for (let i = 0; i < nWood && normal.length; i++) place(pick(normal), { type: "wood" });
   const vault = rooms.find(r => r.role === "vault");
   if (vault) place(vault, { type: "chest", loot: rollLoot(true), opened: false, vault: true });
+  rngStream("recruit");
   // recruit
   if (G.party.filter(h => h.id !== "beast").length < D.party) {
     const opts = S.classes.slice(); // any class at all, duplicates included
@@ -6489,6 +6540,7 @@ function genFloorInner() {
       if (p) G.npc = { side: "n", def: pick(opts), race: pick(RACE_KEYS), x: p.x, y: p.y };
     }
   }
+  rngStream("monsters");
   // monsters in themed groups
   let left = D.monsters + D.monstersPerFloor * (G.floor - 1) + 2 * Math.max(0, G.floor - 2);
   const mrooms = rooms.filter(r => r.role !== "start" && r.role !== "boss" && r.role !== "lair");
@@ -6567,6 +6619,7 @@ function genFloorInner() {
     }
     left -= n;
   }
+  rngStream("vaultkey");
   // vault key
   if (vault) {
     const holders = G.mons.filter(m => !m.boss && !(roomOf(m.x, m.y) && roomOf(m.x, m.y).role === "vault"));
@@ -6578,6 +6631,7 @@ function genFloorInner() {
       if (p) G.items.push({ x: p.x, y: p.y, item: "key" });
     }
   }
+  rngStream("pickups");
   // floor pickups
   for (let i = 0; i < D.potions; i++) {
     const p = interiorFree(pick(rooms), false);
@@ -6591,6 +6645,7 @@ function genFloorInner() {
     const p = interiorFree(pick(rooms), false);
     if (p) G.items.push({ x: p.x, y: p.y, item: pick(["torch", "oil"]) });
   }
+  rngStream("traps");
   // traps: corridors and rooms (never the start room or next to the stairs)
   const nT = Math.round((D.traps + G.floor - 1) * 0.5);
   const tw = Object.entries(TRAPS);
@@ -6619,6 +6674,7 @@ function genFloorInner() {
     i++;
   }
   G.pal = palFor(G.floor, last);
+  rngStream("extras");
   floorExtras(last);
   for (const h of G.party) {
     h.dx = h.x * TS;
@@ -38871,20 +38927,25 @@ function ladderStock() {
     registerArmour(id);
     S0.push({ id, n: 1, price: itemValue(id), sec: "Armour" });
   };
+  if (inStream()) rngStream("trader-armour"); // (each part of the stock from its own branch of the seed)
   const profs = new Set(G.party.filter(h => !h.dead && h.id !== "beast").flatMap(h => armourProfs(h)));
   if (profs.has("light")) A("a_studded");
   if (profs.has("heavy")) A("a_plate");
   if (profs.has("medium")) A("a_" + pick(Object.keys(ARMOURS).filter(k => ARMOURS[k].type === "medium")));
+  if (inStream()) rngStream("trader-magic-armour"); // (each part of the stock from its own branch of the seed)
   for (let i = 0, n = ri(0, 2); i < n; i++) {
     const k = pick(Object.keys(ARMOURS));
     const id = `a_${k}_p${Math.random() < 0.8 ? 1 : 2}`;
     registerArmour(id);
     S0.push({ id, n: 1, price: itemValue(id), sec: "Magic armour" });
   }
+  if (inStream()) rngStream("trader-brews"); // (each part of the stock from its own branch of the seed)
   for (const id of shuffle(BREWS.slice()).slice(0, ri(1, 5)))
     S0.push({ id, n: 1, price: ITEMS[id].price, sec: "Alchemy" });
+  if (inStream()) rngStream("trader-scrolls"); // (each part of the stock from its own branch of the seed)
   for (const id of shuffle(Object.values(LEARN_SCROLLS)).slice(0, ri(0, 3)))
     S0.push({ id, n: 1, price: ITEMS[id].price, sec: "Scrolls" });
+  if (inStream()) rngStream("trader-almanac"); // (each part of the stock from its own branch of the seed)
   const al = ALMANACS.filter(id => !(G.lore && G.lore[ALMANAC_LORE[id]]) && !G.bag[id]);
   if (al.length && Math.random() < 0.5) {
     const id = pick(al);
@@ -59550,6 +59611,64 @@ function condText(text, dropLogged) {
   hud = function (...a) {
     clearImmuneConditions();
     return base(...a);
+  };
+}
+
+// ================= the seed tree: the parts added around floor building =================
+// Floor building itself splits its dice by part (see seedFor / rngStream in map-generation.js). This covers what other
+// parts of the game add once a floor is built (peaceful groups, mushrooms and acid, rivals' rooms, the final floor's
+// survivors and great doors...), and the trader's goods and hires on each floor: each from its own branch of the seed.
+// (Fights, and dice rolled while you play, stay truly random.)
+// while a floor is being built, each step that might roll a different number of dice depending on how the run has gone
+// (rivals you've met, your party, books already found...) rolls from its own branch, so the steps after it don't shift
+let buildingFloor = false,
+  stepCalls = {};
+function isolateStep(name, f) {
+  return function (...a) {
+    if (!buildingFloor || !G || G.seed === undefined || G.demo) return f.apply(this, a);
+    const n = (stepCalls[name] = (stepCalls[name] || 0) + 1);
+    return withStream(name + "#" + n, () => f.apply(this, a));
+  };
+}
+{
+  const base = genFloor;
+  genFloor = function (...a) {
+    if (!G || G.seed === undefined || G.demo) return base(...a);
+    buildingFloor = true;
+    stepCalls = {};
+    try {
+      return withStream("after-building", () => base(...a));
+    } finally {
+      buildingFloor = false;
+    }
+  };
+}
+themeRooms = isolateStep("themes", themeRooms);
+placeDressingBasics = isolateStep("dressing", placeDressingBasics);
+spawnRivals = isolateStep("rivals", spawnRivals);
+spawnSkirmish = isolateStep("skirmish", spawnSkirmish);
+carveHidden = isolateStep("hidden", carveHidden);
+placeOrcCamp = isolateStep("orccamp", placeOrcCamp);
+addPets = isolateStep("pets", addPets);
+furnishLairs = isolateStep("lairs", furnishLairs);
+placeDressing = isolateStep("dressing-all", placeDressing);
+floorExtras = isolateStep("extras-all", floorExtras);
+trySecretRoom = isolateStep("secretroom", trySecretRoom);
+planFlight = isolateStep("flight-plan", planFlight);
+promoteLeaders = isolateStep("leaders-plan", promoteLeaders);
+rareOnNewFloor = isolateStep("rare-events", rareOnNewFloor);
+rivalsBeforeNewFloor = isolateStep("rivals-in", rivalsBeforeNewFloor);
+rivalsAfterNewFloor = isolateStep("rivals-out", rivalsAfterNewFloor);
+{
+  const base = ladderStock;
+  ladderStock = function (...a) {
+    return withStream("trader-goods", () => base(...a));
+  };
+}
+{
+  const base = hireStock;
+  hireStock = function (...a) {
+    return withStream("trader-hires", () => base(...a));
   };
 }
 
