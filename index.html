@@ -2703,6 +2703,75 @@ button.mklead:focus-visible {
   color: #ffd34a;
 }
 
+/* ---------- a choice button presses in when tapped ---------- */
+.cb {
+  transition: transform 0.07s ease-out, filter 0.07s ease-out, box-shadow 0.07s ease-out;
+}
+.cb.pressed {
+  transform: translateY(2px) scale(0.98);
+  filter: brightness(0.8);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.3);
+}
+/* ---------- the level-up screen: the hero on a glowing background ---------- */
+#lvlOv {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding-top: 4cqw;
+  background: radial-gradient(circle at 50% 42%, #fff6c8 0%, #ffd060 16%, #c07a20 34%, #3a2410 62%, #120c08 100%);
+  animation: lvlGlow 1.6s ease-in-out infinite alternate;
+  z-index: 1;
+  pointer-events: auto; /* (taps here move a message on, and never walk the party) */
+}
+#lvlOv[hidden] {
+  display: none;
+}
+@keyframes lvlGlow {
+  from {
+    background-size: 100% 100%;
+    filter: brightness(0.92);
+  }
+  to {
+    background-size: 112% 112%;
+    filter: brightness(1.08);
+  }
+}
+#lvlOv .lvlName {
+  font-family: var(--pixel, inherit);
+  font-size: 5.5cqw;
+  color: #fff;
+  text-shadow: 0 0 6px #000, 2px 2px 0 #000;
+  letter-spacing: 0.05em;
+}
+#lvlOv .lvlHero {
+  width: 18cqw;
+  height: auto;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  filter: drop-shadow(0 0 6px #fff3a0);
+  margin: 1cqw 0;
+}
+#lvlOv .lvlTitle {
+  font-family: var(--pixel, inherit);
+  font-size: 5cqw;
+  color: #ffe9a0;
+  text-shadow: 2px 2px 0 #000;
+}
+#lvlOv .lvlGain {
+  font-size: 3.4cqw;
+  color: #fff;
+  text-shadow: 1px 1px 0 #000;
+  margin-top: 0.6cqw;
+  text-align: center;
+  padding: 0 4cqw;
+}
+.tbox {
+  z-index: 2;
+}
+
 </style>
 
 <div class="app" id="app">
@@ -2787,7 +2856,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 24 Dec 2026, 12:23 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 24 Dec 2026, 14:49 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -2809,5 +2878,5 @@ button.mklead:focus-visible {
   </div>
 </div>
 
-<script src="game.ccffe071fd.js"></script>
+<script src="game.c24e2d934a.js"></script>
 <script>if("serviceWorker" in navigator&&(location.protocol==="https:"||location.hostname==="localhost"))navigator.serviceWorker.register("sw.js").then(function(r){r.update();}).catch(function(){});</script>
