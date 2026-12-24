@@ -1,6 +1,6 @@
 // Offline support for the installed game. The version below changes every build, so phones pick up new versions.
-const PREFIX="lc-ascii-",CACHE=PREFIX+"62505c864a";
-const FILES=["./","index.html","manifest.json","../icon-192.png","../icon-512.png","../icon-180.png","../game.785fc6c00f.js","ascii.791926f290.js"];
+const PREFIX="lc-ascii-",CACHE=PREFIX+"ab976c00dc";
+const FILES=["./","index.html","manifest.json","../icon-192.png","../icon-512.png","../icon-180.png","../game.4ead4344eb.js","ascii.791926f290.js"];
 self.addEventListener("install",e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES)).then(()=>self.skipWaiting()));});
 self.addEventListener("activate",e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE&&(k.startsWith(PREFIX)||k.startsWith("lantern-"))).map(k=>caches.delete(k)))).then(()=>self.clients.claim()));});
 self.addEventListener("fetch",e=>{const r=e.request;if(r.method!=="GET")return;
