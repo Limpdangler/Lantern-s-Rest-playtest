@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<meta name="theme-color" content="#1e182c">
+<meta name="theme-color" content="#1c120b">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -13,7 +13,7 @@
 <title>Lantern Crawl · 3D ASCII test</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Nunito:wght@500;700;800&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jacquard+12&family=Pixelify+Sans:wght@400;500;600;700&display=swap">
 <style>html,body{margin:0;background:#000}
 
 html {
@@ -87,7 +87,7 @@ body {
 }
 .top h1 {
   font-family: var(--pixel);
-  font-size: 11px;
+  font-size: 17px;
   letter-spacing: 0.06em;
   margin: 0;
 }
@@ -97,11 +97,11 @@ body {
 }
 .chip {
   font-family: var(--pixel);
-  font-size: 8px;
+  font-size: 12.5px;
   letter-spacing: 0.05em;
   background: var(--shell-dark);
   color: var(--cream);
-  border: 2px solid #143032;
+  border: 2px solid var(--edge);
   border-radius: 999px;
   padding: 7px 10px;
   cursor: pointer;
@@ -206,7 +206,7 @@ canvas#screen {
   gap: 5px;
 }
 .pc {
-  background: #163436;
+  background: var(--well);
   border-radius: 6px;
   padding: 4px 5px;
   display: grid;
@@ -281,7 +281,7 @@ canvas#screen {
 }
 .pc .hb {
   height: 5px;
-  background: #0e2425;
+  background: var(--track);
   border-radius: 2px;
   overflow: hidden;
 }
@@ -299,13 +299,13 @@ canvas#screen {
   font-variant-numeric: tabular-nums;
 }
 .pc.empty {
-  border: 2px dashed #2a4a4c;
+  border: 2px dashed var(--line);
   background: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 12px;
-  color: #5d8584;
+  color: var(--muted);
   min-height: 38px;
 }
 .hud {
@@ -323,7 +323,7 @@ canvas#screen {
   flex: 1 1 auto;
   min-height: 40px;
   overflow-y: auto;
-  background: #163436;
+  background: var(--well);
   border-radius: 6px;
   padding: 5px 8px;
   font-size: 14px;
@@ -357,11 +357,11 @@ canvas#screen {
   color: var(--cream);
 }
 .log .note {
-  color: #cfd8d6;
+  color: var(--note);
   font-style: italic;
 }
 .log .ask {
-  color: #bcd4ff;
+  color: var(--ask);
 }
 .log .pick {
   color: var(--gold);
@@ -386,7 +386,7 @@ canvas#screen {
   border: none;
   color: #5c6170;
   font-family: var(--pixel);
-  font-size: 12px;
+  font-size: 18.5px;
   cursor: pointer;
   touch-action: none;
   padding: 0;
@@ -439,7 +439,7 @@ canvas#screen {
   box-shadow: 0 4px 0 var(--btn-dark);
   color: #ffd9df;
   font-family: var(--pixel);
-  font-size: 14px;
+  font-size: 21.5px;
   cursor: pointer;
   touch-action: none;
 }
@@ -449,7 +449,7 @@ canvas#screen {
 }
 .abw span {
   font-family: var(--pixel);
-  font-size: 7px;
+  font-size: 11px;
   text-align: center;
   line-height: 1.4;
 }
@@ -558,14 +558,14 @@ canvas#screen {
 }
 .ov h2 {
   font-family: var(--pixel);
-  font-size: 13px;
+  font-size: 20px;
   line-height: 1.5;
   margin: 4px 0 10px;
   text-wrap: balance;
 }
 .ov h3 {
   font-family: var(--pixel);
-  font-size: 9px;
+  font-size: 14px;
   letter-spacing: 0.08em;
   margin: 18px 0 6px;
   color: var(--gold);
@@ -599,7 +599,7 @@ canvas#screen {
 }
 .card .nm {
   font-family: var(--pixel);
-  font-size: 10px;
+  font-size: 15.5px;
 }
 .card .st {
   font-size: 15px;
@@ -615,7 +615,7 @@ canvas#screen {
 }
 .big {
   font-family: var(--pixel);
-  font-size: 9px;
+  font-size: 14px;
   background: var(--btn);
   color: #fff1f3;
   border: none;
@@ -627,7 +627,7 @@ canvas#screen {
 }
 .big.alt {
   background: var(--shell);
-  box-shadow: 0 3px 0 #143032;
+  box-shadow: 0 3px 0 var(--edge);
 }
 .row {
   display: flex;
@@ -648,7 +648,7 @@ table {
 }
 th {
   font-family: var(--pixel);
-  font-size: 7px;
+  font-size: 11px;
   text-align: left;
   padding: 6px 4px;
   color: var(--muted);
@@ -662,9 +662,9 @@ td input,
 .grid input {
   font-family: var(--body);
   font-size: 16px;
-  background: #163436;
+  background: var(--well);
   color: var(--cream);
-  border: 1px solid #143032;
+  border: 1px solid var(--edge);
   border-radius: 4px;
   padding: 4px 6px;
   width: 100%;
@@ -703,7 +703,7 @@ input.err {
 }
 .tag {
   font-family: var(--pixel);
-  font-size: 6px;
+  font-size: 9.5px;
   background: var(--btn);
   color: #fff;
   padding: 2px 4px;
@@ -773,10 +773,10 @@ input.err {
 }
 .tab {
   font-family: var(--pixel);
-  font-size: 8px;
+  font-size: 12.5px;
   background: var(--shell);
   color: var(--cream);
-  border: 2px solid #143032;
+  border: 2px solid var(--edge);
   border-radius: 6px;
   padding: 8px 10px;
   cursor: pointer;
@@ -826,7 +826,7 @@ input.err {
   text-align: center;
 }
 .abl div {
-  background: #163436;
+  background: var(--well);
   border-radius: 5px;
   padding: 3px 0;
   display: flex;
@@ -835,7 +835,7 @@ input.err {
 }
 .abl b {
   font-family: var(--pixel);
-  font-size: 7px;
+  font-size: 11px;
   color: var(--muted);
   font-weight: normal;
 }
@@ -854,8 +854,8 @@ input.err {
   gap: 4px;
 }
 .gslot {
-  background: #163436;
-  border: 1px dashed #3a6a6c;
+  background: var(--well);
+  border: 1px dashed var(--line2);
   border-radius: 6px;
   color: var(--cream);
   text-align: left;
@@ -1001,7 +1001,7 @@ input.err {
 }
 .tgl .chip {
   flex: 1;
-  font-size: 10px;
+  font-size: 15.5px;
   padding: 7px 3px;
   min-width: 0;
   white-space: nowrap;
@@ -1119,7 +1119,7 @@ input.err {
 .htab {
   flex: 1;
   font-family: var(--pixel);
-  font-size: 8px;
+  font-size: 12.5px;
   padding: 6px 2px;
   border-radius: 5px;
   border: 2px solid #c8ccd4;
@@ -1134,7 +1134,7 @@ input.err {
 .hotend {
   flex: 1.3;
   font-family: var(--pixel);
-  font-size: 9px;
+  font-size: 14px;
   border-radius: 5px;
   border: 2px solid #c05050;
   background: #e86a5a;
@@ -1273,8 +1273,8 @@ input.err {
   gap: 4px;
   padding: 3px 7px 3px 4px;
   border-radius: 12px;
-  border: 1px solid #2a4a4c;
-  background: #163436;
+  border: 1px solid var(--line);
+  background: var(--well);
   color: var(--cream);
   font-family: var(--body);
   font-size: 12px;
@@ -1347,7 +1347,7 @@ input.err {
 }
 .fullsheet summary {
   font-family: var(--pixel);
-  font-size: 9px;
+  font-size: 14px;
   padding: 10px 0;
   cursor: pointer;
   color: var(--gold);
@@ -1359,7 +1359,7 @@ input.err {
   gap: 6px;
   margin: 10px 0 4px;
   padding-top: 10px;
-  border-top: 1px solid #2a4a4c;
+  border-top: 1px solid var(--line);
   font-size: 13px;
   color: var(--muted);
 }
@@ -1396,7 +1396,7 @@ input.err {
 .maptitle {
   flex: 1;
   font-family: var(--pixel);
-  font-size: 10px;
+  font-size: 15.5px;
   color: var(--gold);
   align-self: center;
 }
@@ -1405,7 +1405,7 @@ input.err {
   max-width: 100%;
   margin: 8px auto;
   image-rendering: pixelated;
-  border: 2px solid #2a4a4c;
+  border: 2px solid var(--line);
   border-radius: 4px;
 }
 
@@ -1438,7 +1438,7 @@ input.err {
   align-items: center;
   gap: 3px;
   background: var(--shell-dark);
-  border: 2px solid #143032;
+  border: 2px solid var(--edge);
   border-radius: 10px;
   padding: 8px 2px 6px;
   color: var(--cream);
@@ -1451,7 +1451,7 @@ input.err {
 }
 .railbtn span {
   font-family: var(--pixel);
-  font-size: 7px;
+  font-size: 11px;
   letter-spacing: 0.04em;
 }
 .railbtn:hover {
@@ -1516,7 +1516,7 @@ input.err {
   position: absolute;
   bottom: 1px;
   right: 3px;
-  font-size: 9px;
+  font-size: 14px;
   color: #9aa0aa;
   font-family: var(--pixel);
 }
@@ -1528,7 +1528,7 @@ input.err {
   padding-right: max(22px, calc(50% - 380px));
 }
 .app.wide .chip {
-  font-size: 9px;
+  font-size: 14px;
 }
 .app.wide .hud {
   font-size: 16px;
@@ -1570,7 +1570,7 @@ input.err {
 .gslot .slotname {
   display: inline-block;
   font-family: var(--pixel);
-  font-size: 7px;
+  font-size: 11px;
   color: var(--gold);
   margin-right: 6px;
   vertical-align: middle;
@@ -1584,11 +1584,11 @@ input.err {
 }
 .gearlist .gslot {
   border-style: solid;
-  border-color: #3a6a6c;
+  border-color: var(--line2);
 }
 .gearlist .gslot.pend {
   border-style: dashed;
-  border-color: #6a8a8c;
+  border-color: var(--line2);
 }
 
 .app.wide #colL {
@@ -1626,11 +1626,11 @@ body {
   top: 2.5%;
   right: 2%;
   font-family: var(--pixel);
-  font-size: 2.6cqw;
+  font-size: 4cqw;
   padding: 0.6em 0.8em;
   border-radius: 999px;
-  border: 2px solid #143032;
-  background: rgba(10, 24, 26, 0.75);
+  border: 2px solid var(--edge);
+  background: var(--glass);
   color: var(--cream);
   cursor: pointer;
   z-index: 2;
@@ -1641,7 +1641,7 @@ body {
   border-color: #7a5a10;
 }
 .app.wide .lookbtn {
-  font-size: min(2.6cqw, 12px);
+  font-size: min(4.0cqw, 19px);
 }
 
 /* ---------- phone layouts ---------- */
@@ -1656,7 +1656,7 @@ body {
   max-height: 46%;
   min-height: 0;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
-  border: 2px solid #2a4a4c;
+  border: 2px solid var(--line);
 }
 .app.port:not(.showlog) #log,
 .app.land:not(.showlog) #log {
@@ -1667,7 +1667,7 @@ body {
 }
 .railbtn.on {
   border-color: var(--gold);
-  background: #2a4a4c;
+  background: var(--line);
 }
 /* portrait phone: icons in a row under the toggles */
 .app.port #rail {
@@ -1687,7 +1687,7 @@ body {
   height: 22px;
 }
 .app.port .railbtn span {
-  font-size: 6px;
+  font-size: 9.5px;
 }
 /* landscape phone: game in the middle, party and stats left, icons right, D-pad and A/B in the bottom corners */
 .app.land {
@@ -1703,7 +1703,7 @@ body {
   grid-column: 1/-1;
 }
 .app.land .top h1 {
-  font-size: 9px;
+  font-size: 14px;
 }
 #colA {
   grid-column: 1;
@@ -1757,7 +1757,7 @@ body {
   height: 20px;
 }
 .app.land .railbtn span {
-  font-size: 6px;
+  font-size: 9.5px;
 }
 .app.land #tglRow {
   grid-column: 2;
@@ -1767,7 +1767,7 @@ body {
   z-index: 2;
 }
 .app.land #tglRow .chip {
-  font-size: 8px;
+  font-size: 12.5px;
   padding: 6px 4px;
 }
 .app.land #controls {
@@ -1872,7 +1872,7 @@ body {
   padding-bottom: 5px;
 }
 .app.port .hotend {
-  font-size: 8px;
+  font-size: 12.5px;
 }
 .app.port .hotgrid {
   flex: 1;
@@ -1907,7 +1907,7 @@ body {
 .app.port .round {
   width: 66px;
   height: 66px;
-  font-size: 16px;
+  font-size: 25px;
 }
 /* phones: no title bar (refresh the page for a new run or settings); the screen takes the space */
 .app.port > .top,
@@ -1928,8 +1928,8 @@ body {
   display: flex;
   align-items: center;
   gap: 7px;
-  background: #163436;
-  border: 1px solid #3a6a6c;
+  background: var(--well);
+  border: 1px solid var(--line2);
   border-radius: 6px;
   color: var(--cream);
   text-align: left;
@@ -1987,7 +1987,7 @@ button.gtile {
 .gtile .slotname {
   display: block;
   font-family: var(--pixel);
-  font-size: 7px;
+  font-size: 11px;
   color: var(--gold);
   margin: 0 0 2px;
 }
@@ -2018,8 +2018,8 @@ button.gtile {
   gap: 2px;
   min-width: 74px;
   padding: 6px 6px 5px;
-  background: #163436;
-  border: 2px solid #3a6a6c;
+  background: var(--well);
+  border: 2px solid var(--line2);
   border-radius: 8px;
   color: var(--cream);
   font-family: var(--body);
@@ -2163,7 +2163,7 @@ button.gtile {
 #screenWrap > .fxrow .chip {
   font-size: inherit;
   padding: 0.3em 0.6em;
-  background: rgba(10, 24, 26, 0.75);
+  background: var(--glass);
 }
 /* press-and-hold spell info */
 #spellTip {
@@ -2189,7 +2189,7 @@ button.gtile {
 #spellTip b {
   display: block;
   font-family: var(--pixel);
-  font-size: 11px;
+  font-size: 17px;
   margin-bottom: 4px;
 }
 #spellTip small {
@@ -2253,7 +2253,7 @@ button.gtile {
   white-space: nowrap;
   font-size: clamp(13px, 1.15vw, 16px);
   background: var(--shell-dark);
-  border: 2px solid #143032;
+  border: 2px solid var(--edge);
   border-radius: 10px;
   padding: 6px 16px;
   margin-left: 20px;
@@ -2287,7 +2287,7 @@ button.gtile {
 }
 .pd {
   background: var(--shell-dark);
-  border: 2px solid #143032;
+  border: 2px solid var(--edge);
   border-radius: 10px;
   padding: 6px 8px 7px;
   color: var(--cream);
@@ -2337,8 +2337,8 @@ button.gtile {
 .pd .ac {
   flex: none;
   font-family: var(--pixel);
-  font-size: 10px;
-  background: #143032;
+  font-size: 15.5px;
+  background: var(--edge);
   border-radius: 6px;
   padding: 4px 5px 3px;
   text-align: center;
@@ -2472,7 +2472,7 @@ button.gtile {
 .item.bagcard .acts .chip {
   width: 100%;
   white-space: normal;
-  font-size: 11px;
+  font-size: 17px;
   padding: 5px 6px;
 }
 .idnote {
@@ -2669,7 +2669,7 @@ button.mklead:focus-visible {
 .brk .brkh {
   display: list-item;
   font-family: var(--pixel);
-  font-size: 9px;
+  font-size: 14px;
   margin-bottom: 3px;
   opacity: 0.85;
 }
@@ -2685,7 +2685,7 @@ button.mklead:focus-visible {
 }
 .cguide summary {
   font-family: var(--pixel);
-  font-size: 10px;
+  font-size: 15.5px;
   cursor: pointer;
 }
 .cguide p {
@@ -2772,11 +2772,1258 @@ button.mklead:focus-visible {
   z-index: 2;
 }
 
+/* ======================================================================================================
+   LANTERN & PARCHMENT: the game's look (phone first).
+   Dark leather behind everything; parchment for anything you read; brass and wax-seal red for what you
+   press. Written after style.css, so these rules win over the older look.
+   ====================================================================================================== */
+:root {
+  --leather0: #140c06;
+  --leather1: #1c120b;
+  --leather2: #2a1c12;
+  --leather3: #3a2618;
+  --leather4: #5a3a22;
+  --parch: #ecd9a8;
+  --parch-hi: #f8ecc8;
+  --parch-lo: #e2c994;
+  --ink: #3a2414;
+  --ink-soft: #74502e;
+  --ink-line: #c8a060;
+  --ink-edge: #2a180c;
+  --brass: #d8a838;
+  --seal: #a82828;
+  --seal-dk: #5a1010;
+  --ribbon: #b83a1e;
+
+  --shell: var(--leather3);
+  --shell-dark: var(--leather1);
+  --bezel: var(--leather0);
+  --cream: #f4e4c0;
+  --muted: #c8a878;
+  --btn: var(--seal);
+  --btn-dark: var(--seal-dk);
+  --pad: #2a1c14;
+  --good: #8ed060;
+  --warn: #f0c050;
+  --bad: #ff7a5a;
+  --gold: #f0c050;
+  --magic: #b0bcff;
+  --box: var(--parch);
+  --box-ink: var(--ink);
+  --box-edge: var(--ink-edge);
+  --box-edge2: var(--ink-line);
+  --well: var(--leather2);
+  --edge: var(--leather0);
+  --line: #4a3220;
+  --line2: #6a4a2c;
+  --track: var(--leather0);
+  --glass: rgba(20, 12, 6, 0.8);
+  --note: #e0cca0;
+  --ask: #f0d890;
+  --pixel: "Pixelify Sans", ui-monospace, monospace;
+  --body: "Pixelify Sans", ui-rounded, system-ui, sans-serif;
+  --title: "Jacquard 12", "Pixelify Sans", serif;
+  /* the parchment frame: dark edge, gold rule, brass studs in the corners */
+  --frame-studs: linear-gradient(var(--brass), var(--brass)) left 5px top 5px / 5px 5px no-repeat,
+    linear-gradient(var(--brass), var(--brass)) right 5px top 5px / 5px 5px no-repeat,
+    linear-gradient(var(--brass), var(--brass)) left 5px bottom 5px / 5px 5px no-repeat,
+    linear-gradient(var(--brass), var(--brass)) right 5px bottom 5px / 5px 5px no-repeat;
+}
+html,
+body {
+  background: var(--leather1);
+}
+body {
+  font-size: 17px;
+  font-family: var(--body);
+}
+.app {
+  background: var(--leather1);
+}
+
+/* ---------- anything written on parchment: ink colours inside ---------- */
+.parch,
+.item,
+.card,
+.sheet,
+.chk,
+.tw,
+.log,
+.tbox,
+.cpanel,
+.swapbox,
+.lsconfirm,
+.vpage {
+  --cream: var(--ink);
+  --muted: var(--ink-soft);
+  --gold: #8a4a10;
+  --good: #2e7a2a;
+  --warn: #9a6a10;
+  --bad: #b02818;
+  --magic: #3a4aa8;
+  --well: #f6eacb;
+  --edge: var(--ink-edge);
+  --line: var(--ink-line);
+  --line2: #a8804a;
+  --track: #cdb487;
+  --note: #5a4030;
+  --ask: #2e4a9a;
+  --shell: #f6eacb;
+  color: var(--ink);
+}
+.parch,
+.card,
+.sheet,
+.cpanel,
+.vpage {
+  background: var(--frame-studs), var(--parch);
+  border: 3px solid var(--ink-edge);
+  box-shadow: inset 0 0 0 2px var(--ink-line), inset 0 0 0 4px #e6d09c;
+  border-radius: 4px;
+}
+.item,
+.chk,
+.tw,
+.swapbox,
+.lsconfirm {
+  background: var(--parch);
+  border: 2px solid var(--ink-edge);
+  box-shadow: inset 0 0 0 2px var(--ink-line);
+  border-radius: 4px;
+}
+
+/* ---------- buttons ---------- */
+.big {
+  font-family: var(--body);
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: 0.03em;
+  min-height: 46px;
+  background: var(--seal);
+  color: #fbecd0;
+  border: 3px solid var(--ink-edge);
+  border-radius: 4px;
+  box-shadow: inset 0 -3px 0 var(--seal-dk), inset 0 2px 0 #c84a3a;
+  text-shadow: 1px 1px 0 var(--seal-dk);
+}
+.big.alt {
+  background: var(--parch-hi);
+  color: var(--ink);
+  box-shadow: inset 0 -3px 0 var(--ink-line);
+  text-shadow: none;
+}
+.big:active {
+  transform: translateY(1px);
+  filter: brightness(0.92);
+}
+.big:disabled {
+  opacity: 0.45;
+}
+#menuBody .big small,
+.big small {
+  font-family: var(--body);
+  font-weight: 400;
+  font-size: 13px;
+  letter-spacing: 0;
+  opacity: 0.9;
+}
+.chip {
+  font-family: var(--body);
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  min-height: 36px;
+  background: var(--leather3);
+  color: #f4e4c0;
+  border: 2px solid var(--leather0);
+  border-radius: 4px;
+  box-shadow: inset 0 -2px 0 var(--leather0), inset 0 0 0 1px #6a4422;
+  padding: 6px 10px;
+}
+.parch .chip,
+.item .chip,
+.card .chip,
+.sheet .chip,
+.cpanel .chip,
+.vpage .chip {
+  background: var(--parch-hi);
+  color: var(--ink);
+  border-color: #6a4422;
+  box-shadow: inset 0 -2px 0 var(--ink-line);
+}
+.chip:active {
+  filter: brightness(0.9);
+}
+.chip.warnchip {
+  border-color: #b06a10;
+}
+button:focus-visible {
+  outline: 3px solid var(--brass);
+  outline-offset: 2px;
+}
+
+/* ---------- overlays: headings and text on dark leather ---------- */
+.ov {
+  background: radial-gradient(ellipse at 50% 0%, #2e1d10 0%, var(--leather1) 60%), var(--leather1);
+  padding-top: max(14px, env(safe-area-inset-top, 0px));
+  padding-bottom: max(18px, env(safe-area-inset-bottom, 0px));
+  padding-left: max(14px, env(safe-area-inset-left, 0px));
+  padding-right: max(14px, env(safe-area-inset-right, 0px));
+}
+.ov h2 {
+  font-family: var(--title);
+  font-weight: 400;
+  font-size: 40px;
+  line-height: 0.95;
+  color: #f0c050;
+  text-shadow: 0 3px 0 #6a2a0c, 2px 0 0 var(--leather0), -2px 0 0 var(--leather0), 0 -2px 0 var(--leather0), 0 5px 0 var(--leather0);
+  margin: 6px 0 12px;
+}
+.ov h3 {
+  font-family: var(--body);
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: 0.14em;
+  color: #e8a848;
+  margin: 18px 0 8px;
+}
+.parch h3,
+.sheet h3,
+.card h3,
+.vpage h3 {
+  color: #8a3a14;
+}
+.ov p {
+  line-height: 1.32;
+}
+.help {
+  font-size: 15px;
+  line-height: 1.32;
+}
+.sm {
+  font-size: 14px;
+}
+.msg {
+  color: #ffb08a;
+}
+.parch .msg,
+.vpage .msg {
+  color: #a82818;
+}
+.tag {
+  font-family: var(--body);
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  background: var(--seal);
+  color: #fbecd0;
+  border-radius: 2px;
+  padding: 1px 5px;
+  vertical-align: 1px;
+}
+td input,
+.grid input,
+.seedrow input,
+input[type="text"],
+input:not([type]) {
+  font-family: var(--body);
+  background: var(--parch-hi);
+  color: var(--ink);
+  border: 2px solid var(--ink-edge);
+  border-radius: 3px;
+  box-shadow: inset 0 2px 0 var(--ink-line);
+}
+.grid label {
+  color: var(--muted);
+}
+th {
+  font-family: var(--body);
+  font-weight: 700;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+.chk input {
+  accent-color: var(--seal);
+}
+
+/* ---------- the game screen in its wooden frame ---------- */
+.bezel,
+.app.port .bezel {
+  background: var(--frame-studs), #2a180c;
+  border: 3px solid var(--leather0);
+  box-shadow: inset 0 0 0 2px #6a4422;
+  border-radius: 6px;
+  padding: 7px;
+}
+canvas#screen {
+  border: 2px solid var(--leather0);
+  box-sizing: border-box;
+}
+.tbox {
+  background: var(--frame-studs), var(--parch);
+  color: var(--ink);
+  border: 3px solid var(--ink-edge);
+  box-shadow: inset 0 0 0 2px var(--ink-line);
+  border-radius: 3px;
+  padding: 1.6cqw 3.6cqw;
+  font-family: var(--body);
+}
+.tbox i {
+  color: var(--seal);
+}
+.lookbtn {
+  font-family: var(--body);
+  font-weight: 700;
+  font-size: 3.2cqw;
+  background: var(--glass);
+  border: 2px solid #8a6430;
+  color: #f4e4c0;
+  border-radius: 4px;
+}
+.lookbtn.on {
+  background: var(--brass);
+  color: var(--ink);
+  border-color: var(--leather0);
+}
+#screenWrap > .fxrow .chip {
+  min-height: 0;
+  background: var(--glass);
+  border-color: #8a6430;
+}
+
+/* ---------- party, info bar, toggles and icons under the screen ---------- */
+.pc {
+  background: var(--leather3);
+  border: 2px solid var(--leather0);
+  box-shadow: inset 0 0 0 1px #6a4422;
+  border-radius: 4px;
+}
+.pc.cur {
+  border-color: var(--brass);
+  box-shadow: inset 0 0 0 1px var(--brass);
+}
+.pc .hb {
+  border: 1px solid #6a4422;
+  border-radius: 0;
+}
+.pc.empty {
+  border: 2px dashed #4a3220;
+  background: transparent;
+  box-shadow: none;
+  color: #8a6a48;
+}
+.hud {
+  color: #e8d4a8;
+}
+.hud b {
+  color: #f0c050;
+}
+.tgl .chip {
+  min-height: 40px;
+  font-size: 13px;
+}
+.tgl .chip.on {
+  background: var(--brass);
+  color: var(--ink);
+  box-shadow: inset 0 -2px 0 #8a6420;
+}
+.railbtn {
+  background: var(--leather3);
+  border: 2px solid var(--leather0);
+  box-shadow: inset 0 -2px 0 var(--leather0), inset 0 0 0 1px #6a4422;
+  border-radius: 4px;
+  color: #f4e4c0;
+}
+.app.port .railbtn {
+  border-radius: 4px;
+}
+.railbtn span {
+  font-family: var(--body);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.railbtn.on {
+  background: #5a3a22;
+  border-color: var(--brass);
+}
+.fxchip {
+  font-family: var(--body);
+  background: var(--leather3);
+  border: 1px solid #6a4422;
+  color: #f4e4c0;
+  border-radius: 4px;
+}
+.fxchip.act {
+  border-color: var(--brass);
+  box-shadow: inset 0 0 0 1px var(--brass);
+}
+.log {
+  background: var(--parch);
+  border: 3px solid var(--ink-edge);
+  box-shadow: inset 0 0 0 2px var(--ink-line);
+  border-radius: 4px;
+  font-family: var(--body);
+}
+.app.port #log,
+.app.land #log {
+  border: 3px solid var(--ink-edge);
+  box-shadow: inset 0 0 0 2px var(--ink-line), 0 8px 28px rgba(0, 0, 0, 0.6);
+}
+.log .say {
+  color: var(--ink);
+}
+
+/* ---------- D-pad (dark iron) and the A / B buttons (wax seals) ---------- */
+.dp {
+  background: #2e2018;
+  color: #8a6a48;
+  font-family: var(--body);
+}
+.dp:active,
+.dp.on {
+  background: #4a3424;
+  color: #f4e4c0;
+}
+.dpad {
+  filter: drop-shadow(0 3px 0 var(--leather0));
+}
+.round {
+  font-family: var(--title);
+  font-size: 34px;
+  line-height: 1;
+  background: radial-gradient(circle at 38% 32%, #c8463a 0%, var(--seal) 45%, #7a1a14 100%);
+  color: #f8d8b8;
+  border: 3px solid var(--leather0);
+  box-shadow: 0 4px 0 var(--leather0), inset 0 0 0 3px #b8862e;
+  text-shadow: 0 2px 0 var(--seal-dk);
+}
+.app.port .round {
+  font-size: 36px;
+}
+.round:active {
+  box-shadow: 0 1px 0 var(--leather0), inset 0 0 0 3px #b8862e;
+}
+.abw span {
+  font-family: var(--body);
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: #c8a878;
+}
+
+/* ---------- the fight panel: buttons on parchment ---------- */
+.cpanel {
+  padding: 7px 9px 9px;
+}
+.cb,
+.hot {
+  font-family: var(--body);
+  background: var(--parch-hi);
+  border: 2px solid var(--ink-line);
+  border-radius: 4px;
+  color: var(--ink);
+  box-shadow: inset 0 -2px 0 #dcc28c;
+}
+.cb small {
+  color: var(--ink-soft);
+}
+.cb.sel,
+.hot.sel {
+  border-color: var(--ribbon);
+  background: #fbe2b4;
+  box-shadow: inset 0 0 0 1px var(--ribbon);
+}
+.cb.end {
+  background: #f2cdb4;
+  border-color: #b8603a;
+}
+@keyframes pulse {
+  50% {
+    background: #f0b090;
+  }
+}
+.cb.back {
+  background: #efe2c2;
+}
+.cb:not(:disabled):active,
+.hot:not(.off):active {
+  background: #f0dcb0;
+}
+.htab {
+  font-family: var(--body);
+  font-weight: 700;
+  font-size: 13px;
+  background: var(--parch-hi);
+  border: 2px solid var(--ink-line);
+  border-radius: 3px;
+  color: var(--ink);
+}
+.htab.on {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #f8ecc8;
+}
+.hotend {
+  font-family: var(--body);
+  font-weight: 700;
+  font-size: 14px;
+  background: var(--seal);
+  border: 2px solid var(--seal-dk);
+  border-radius: 3px;
+  color: #fbecd0;
+}
+.hotend.cancel {
+  background: var(--parch-hi);
+  color: var(--ink);
+  border-color: var(--ink-line);
+}
+.cpanel .fxchip {
+  background: var(--parch-hi);
+  color: var(--ink);
+  border-color: var(--ink-line);
+}
+.cpanel .fxchip.act {
+  border-color: var(--ribbon);
+  background: #fbe2b4;
+}
+.cstat em,
+.hotnone {
+  color: var(--ink-soft);
+}
+.strip canvas {
+  border-radius: 3px;
+}
+
+/* ---------- character sheets and items ---------- */
+.abl div {
+  background: var(--parch-hi);
+  border: 2px solid #8a6436;
+  border-radius: 2px;
+}
+.abl b {
+  font-family: var(--body);
+  font-weight: 700;
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+.abl i {
+  color: #8a3a14;
+}
+.sheet > canvas,
+.card canvas {
+  background: #d8bc88;
+  border: 2px solid #8a6436;
+  border-radius: 2px;
+}
+.gslot,
+.gtile,
+.pbtn {
+  background: var(--parch-hi);
+  border-color: var(--ink-line);
+  color: var(--ink);
+  font-family: var(--body);
+}
+.gslot .slotname,
+.gtile .slotname {
+  font-family: var(--body);
+  font-weight: 700;
+  font-size: 11px;
+  color: #8a3a14;
+}
+.fullsheet summary,
+.brk summary,
+.cguide summary {
+  font-family: var(--body);
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: 0.06em;
+  color: #e8a848;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+}
+.sheet .fullsheet summary,
+.vpage summary {
+  color: #8a3a14;
+}
+.item .have {
+  background: rgba(58, 36, 20, 0.12);
+  color: #8a4a10;
+}
+.idnote.ok {
+  color: #2e6a20;
+}
+.idnote.bad {
+  color: #a82818;
+}
+.mapcv {
+  border: 3px solid var(--ink-edge);
+  box-shadow: 0 0 0 2px #6a4422;
+}
+.maptitle {
+  font-family: var(--title);
+  font-weight: 400;
+  font-size: 30px;
+  color: #f0c050;
+}
+.abadge {
+  font-family: var(--title);
+  font-size: 0.9em;
+  background: var(--seal);
+}
+#spellTip b {
+  font-family: var(--body);
+  font-weight: 700;
+}
+
+/* ---------- the level-up screen keeps its glow, in the new lettering ---------- */
+#lvlOv .lvlName,
+#lvlOv .lvlTitle {
+  font-family: var(--title);
+  font-weight: 400;
+  font-size: 9cqw;
+  line-height: 1;
+}
+#lvlOv .lvlGain {
+  font-family: var(--body);
+  font-size: 4cqw;
+}
+
+/* ======================= title screen ======================= */
+.ov.title {
+  display: flex;
+  flex-direction: column;
+  padding-top: 0;
+  overflow-x: hidden;
+}
+.tscene {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 100%;
+  min-height: 560px;
+  overflow: hidden;
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+.ov.title.vill .tscene {
+  opacity: 0.22;
+}
+#titleArch {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  transform: translateX(-50%);
+  width: max(100%, 380px);
+  max-width: 520px;
+  height: auto;
+  image-rendering: pixelated;
+}
+#titleLantern {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: 45px;
+  height: 165px;
+  transform: translateX(-50%);
+  image-rendering: pixelated;
+}
+.tglow {
+  position: absolute;
+  left: 50%;
+  top: 140px;
+  width: 220px;
+  height: 220px;
+  margin: -110px 0 0 -110px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 210, 110, 0.34) 0%, rgba(240, 170, 60, 0.16) 30%, rgba(240, 170, 60, 0.06) 55%, transparent 70%);
+  animation: flicker 3.2s steps(6) infinite;
+}
+@keyframes flicker {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  30% {
+    opacity: 0.86;
+    transform: scale(0.97);
+  }
+  55% {
+    opacity: 0.95;
+    transform: scale(1.02);
+  }
+  80% {
+    opacity: 0.82;
+    transform: scale(0.98);
+  }
+}
+.tmain {
+  position: relative;
+  margin-top: auto;
+  padding-top: 190px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.ttl {
+  margin: 0;
+  font-family: var(--title);
+  font-weight: 400;
+  font-size: clamp(58px, 19vw, 84px);
+  line-height: 0.9;
+  text-align: center;
+  color: #f0c050;
+  text-shadow: 0 4px 0 #6a2a0c, 3px 0 0 var(--leather0), -3px 0 0 var(--leather0), 0 -3px 0 var(--leather0), 0 7px 0 var(--leather0), 0 0 24px rgba(240, 170, 60, 0.35);
+}
+.tsub {
+  margin: 0 0 6px !important;
+  font-size: 13px;
+  letter-spacing: 0.2em;
+  color: #c89a60;
+  text-align: center;
+}
+.tmsg {
+  margin: 0 !important;
+  padding: 8px 12px;
+  max-width: 100% !important;
+  background: rgba(20, 12, 6, 0.85);
+  border: 2px solid #8a6430;
+  border-radius: 4px;
+  color: #f4e4c0;
+  font-size: 15px;
+  text-align: center;
+}
+.tmenu {
+  align-self: stretch;
+  margin: 0 8px;
+  padding: 12px 0;
+  display: flex;
+  flex-direction: column;
+}
+.mi {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 52px;
+  padding: 6px 22px 6px 46px;
+  background: none;
+  border: 0;
+  font-family: var(--body);
+  font-weight: 600;
+  font-size: 20px;
+  letter-spacing: 0.04em;
+  line-height: 1.1;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.mi small {
+  font-weight: 400;
+  font-size: 13px;
+  letter-spacing: 0;
+  color: var(--ink-soft);
+  margin-top: 2px;
+}
+.mi + .mi:not([hidden]) {
+  border-top: 2px dotted #c8a060;
+}
+.mi[hidden] + .mi {
+  border-top: 0;
+}
+/* the cursor: a red diamond beside the suggested option, and beside whatever a finger is on */
+.mi::before {
+  content: "";
+  position: absolute;
+  left: 20px;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  margin-top: -6px;
+  background: var(--ribbon);
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  opacity: 0;
+}
+.mi.prime::before,
+.mi:active::before,
+.mi:focus-visible::before {
+  opacity: 1;
+}
+.mi.prime {
+  font-weight: 700;
+}
+.mi:active {
+  background: rgba(168, 40, 40, 0.1);
+}
+.tfoot {
+  display: flex;
+  justify-content: center;
+  gap: 22px;
+  margin: 6px 0 4px;
+  font-size: 15px;
+  color: #c89a60;
+}
+.tfoot b {
+  color: #f0c050;
+}
+/* the village page */
+.village {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.vhead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 4px 0 8px;
+}
+.vhead h2 {
+  margin: 0 !important;
+  font-size: 36px !important;
+}
+.vhead .chip {
+  flex: none;
+  min-height: 44px;
+}
+.vpage {
+  padding: 14px 14px 6px;
+}
+.vpage .item {
+  background: var(--parch-hi);
+  margin-bottom: 8px;
+}
+.vpage .vcoins {
+  color: var(--ink);
+}
+.vpage h3 {
+  margin-top: 12px;
+}
+.seedbox summary,
+.howto summary {
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+.seedbox summary {
+  color: #8a3a14;
+}
+.seedbox .seedrow {
+  font-size: 14px;
+  opacity: 1;
+  color: var(--ink);
+}
+.seedbox .seedrow input {
+  display: block;
+  margin-top: 6px;
+  width: 9em;
+  min-height: 40px;
+  font-size: 18px;
+}
+.howto {
+  margin: 0 0 12px;
+  padding: 2px 12px 4px;
+  border: 2px solid #4a3220;
+  border-radius: 4px;
+  background: rgba(58, 38, 24, 0.5);
+}
+.howto summary {
+  color: #e8a848;
+}
+.howto p {
+  color: #e8d4a8;
+}
+#ovClass .card .nm {
+  font-family: var(--title);
+  font-weight: 400;
+  font-size: 30px;
+  line-height: 0.9;
+  color: var(--ink);
+}
+#ovClass .card .st {
+  font-size: 15px;
+  color: var(--ink-soft);
+}
+#ovClass .card .big {
+  margin-top: 6px;
+}
+
+/* ======================= the menu: ribbons at the top, SAVE / CLOSE in reach at the bottom ======================= */
+.ov.menu {
+  display: flex;
+  flex-direction: column;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.ribbons {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding: 0 4px;
+  margin: 0 0 12px;
+  flex: none;
+}
+.rib {
+  min-height: 52px;
+  padding: 10px 0 16px;
+  border: 0;
+  font-family: var(--body);
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  color: #f4e4c0;
+  background: #6a3a1e;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%);
+  cursor: pointer;
+  box-shadow: inset 0 3px 0 #8a5030;
+  transition: min-height 0.1s;
+}
+.rib.on {
+  background: var(--ribbon);
+  min-height: 62px;
+  font-weight: 700;
+  box-shadow: inset 0 3px 0 #d85a3a;
+}
+.rib[hidden] {
+  display: none;
+}
+#menuBody {
+  flex: 1 0 auto;
+  padding-bottom: 12px;
+}
+.mbar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  gap: 10px;
+  margin: 0 -14px;
+  padding: 10px 14px max(12px, env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(transparent, var(--leather1) 22%);
+  z-index: 3;
+  flex: none;
+}
+.mbar .chip {
+  flex: 1;
+  min-height: 48px;
+  font-size: 15px;
+  margin: 0 !important;
+}
+.mbar .mclose {
+  flex: 1.4;
+  background: var(--parch-hi);
+  color: var(--ink);
+  border-color: var(--ink-edge);
+  box-shadow: inset 0 -3px 0 var(--ink-line);
+}
+.mbar .chip[hidden] {
+  display: none;
+}
+/* the shop and map headers */
+.tabs {
+  gap: 8px;
+}
+.tabs h2 {
+  font-size: 30px !important;
+}
+.tab {
+  font-family: var(--body);
+  font-weight: 600;
+  font-size: 13px;
+  background: var(--leather3);
+  color: #f4e4c0;
+  border: 2px solid var(--leather0);
+  border-radius: 4px;
+  min-height: 36px;
+}
+
+/* party portraits: framed, with an HP bar each */
+.prow {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  overflow: visible;
+  padding: 0 0 10px;
+}
+.pbtn {
+  min-width: 0;
+  padding: 8px 4px 6px;
+  background: var(--leather3);
+  border: 3px solid var(--leather0);
+  box-shadow: inset 0 0 0 1px #6a4422;
+  border-radius: 4px;
+  color: #f4e4c0;
+  gap: 3px;
+}
+.pbtn b {
+  font-size: 14px;
+  max-width: 100%;
+}
+.pbtn small {
+  color: #c8a878;
+  font-size: 11px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pbtn.on {
+  background: #5a3a22;
+  border-color: var(--brass);
+  box-shadow: inset 0 0 0 1px var(--brass);
+}
+.cardnav {
+  margin: 4px 0 10px;
+}
+.cardnav .chip {
+  min-height: 44px;
+  min-width: 44px;
+}
+.cardwho b {
+  font-family: var(--title);
+  font-weight: 400;
+  font-size: 30px;
+  line-height: 0.9;
+  color: #f0c050;
+}
+
+/* the bag: purse and load, then a leather satchel of slots, then the chosen item's card */
+.purse {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 0 4px 10px;
+  font-size: 16px;
+  color: #e8d4a8;
+}
+.purse b {
+  color: #f0c050;
+}
+.purse .coin {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #f0c050;
+  box-shadow: inset -3px -3px 0 #b08020;
+}
+.purse .load {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.purse .pips {
+  display: inline-flex;
+  gap: 2px;
+}
+.purse .pips i {
+  width: 6px;
+  height: 12px;
+  background: #2a1c12;
+  border: 1px solid var(--leather0);
+}
+.purse .pips i.on {
+  background: #d8a838;
+}
+.purse .pips i.over {
+  background: #e05a3a;
+}
+.purse small {
+  color: #c8a878;
+  font-size: 13px;
+}
+.purse .overload {
+  flex: 1 1 100%;
+  margin: 0;
+  color: #ffb08a;
+  font-size: 14px;
+}
+.satchel {
+  padding: 12px;
+  margin-bottom: 12px;
+  border: 4px solid var(--leather0);
+  border-radius: 8px;
+  background: #5a3a22;
+  box-shadow: inset 0 0 0 3px #7a5030;
+}
+.slots {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 7px;
+}
+.bslot {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 3px solid var(--leather0);
+  border-radius: 4px;
+  background: #2e1e12;
+  box-shadow: inset 0 3px 0 var(--leather1);
+  cursor: pointer;
+}
+.bslot canvas {
+  width: 62%;
+  height: 62%;
+  image-rendering: pixelated;
+}
+.bslot .n {
+  position: absolute;
+  right: 3px;
+  bottom: 1px;
+  font-size: 13px;
+  color: #f4e4c0;
+  text-shadow: 1px 1px 0 var(--leather0), -1px -1px 0 var(--leather0), 1px -1px 0 var(--leather0), -1px 1px 0 var(--leather0);
+}
+.bslot.unk::after {
+  content: "?";
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #e8b848;
+}
+.bslot.on {
+  border-color: var(--brass);
+  background: #4a3020;
+  box-shadow: inset 0 0 0 2px #f0c050;
+}
+.baggrid.one {
+  display: block;
+}
+.baggrid.one .item.bagcard {
+  background: var(--frame-studs), var(--parch);
+  border: 3px solid var(--ink-edge);
+  box-shadow: inset 0 0 0 2px var(--ink-line);
+  padding: 14px 16px;
+  gap: 10px;
+}
+.baggrid.one .item.bagcard > canvas {
+  width: 40px;
+  height: 40px;
+}
+.baggrid.one .item.bagcard > div:not(.acts):not(.idnote) {
+  font-size: 16px;
+  line-height: 1.35;
+}
+.baggrid.one .item.bagcard > div:not(.acts):not(.idnote) > b:first-child {
+  font-family: var(--title);
+  font-weight: 400;
+  font-size: 30px;
+  line-height: 1;
+}
+.baggrid.one .item.bagcard .wt {
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+.baggrid.one .item.bagcard .sm {
+  font-size: 15px;
+  line-height: 1.35;
+}
+.baggrid.one .item.bagcard .acts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 8px;
+}
+.baggrid.one .item.bagcard .acts .chip {
+  min-height: 46px;
+  font-size: 15px;
+  font-weight: 700;
+  border: 3px solid var(--ink-edge);
+}
+.bagnote {
+  margin-top: 14px;
+  font-size: 13px;
+}
+#bagMainMenu {
+  min-height: 44px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tglow {
+    animation: none;
+  }
+}
+.baggrid.one .item.bagcard {
+  height: auto;
+}
+.psheet {
+  padding: 12px 14px 6px;
+  margin-bottom: 14px;
+}
+.psheet .cardwho b {
+  color: var(--ink);
+}
+.psheet .cardnav {
+  margin-top: 0;
+}
+#ovClass .card .nm .dv {
+  font-family: var(--body);
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+.round,
+.app.port .round {
+  font-family: var(--body);
+  font-weight: 700;
+  font-size: 24px;
+}
+.bslot.empty {
+  cursor: default;
+  opacity: 0.55;
+}
+.parch summary {
+  color: #8a3a14;
+}
+.maptitle {
+  font-family: var(--body);
+  font-weight: 700;
+  font-size: 17px;
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+}
+#lvlOv .lvlTitle {
+  font-family: var(--body);
+  font-weight: 700;
+  font-size: 6.5cqw;
+  letter-spacing: 0.08em;
+}
+.item .own {
+  color: var(--ink-soft);
+}
+/* short phones: a smaller title so the whole menu fits without scrolling */
+@media (max-height: 720px) {
+  .tmain {
+    padding-top: 150px;
+    gap: 6px;
+  }
+  .ttl {
+    font-size: clamp(50px, 15vw, 64px);
+  }
+  .mi {
+    min-height: 46px;
+    font-size: 18px;
+  }
+  .tmenu {
+    padding: 6px 0;
+  }
+}
+
 </style>
 
 <div class="app" id="app">
   <div class="top">
-    <h1>LANTERN CRAWL</h1>
+    <h1>LANTERN'S REST</h1>
     <div class="btns">
       <button class="chip" id="btnNew" type="button">NEW RUN</button>
       <button class="chip" id="btnFull" type="button" hidden>FULL SCREEN</button>
@@ -2819,17 +4066,38 @@ button.mklead:focus-visible {
     <div class="cbtns list" id="chBtns"></div>
   </div>
 
-  <div class="ov" id="ovTown">
-    <h2>Lantern's Rest</h2>
-    <div id="townBody"></div>
-    <button class="big" id="btnContinue" type="button" hidden>CONTINUE RUN</button>
-    <label class="seedrow">Dungeon seed (optional): <input id="seedIn" inputmode="numeric" maxlength="6" placeholder="random"></label>
-    <div class="row"><button class="big" id="btnSetOut" type="button">SET OUT</button><button class="big alt" id="btnTownSettings" type="button">SETTINGS</button></div>
+  <div class="ov title" id="ovTown">
+    <div class="tscene" aria-hidden="true">
+      <canvas id="titleArch" width="40" height="64"></canvas>
+      <div class="tglow"></div>
+      <canvas id="titleLantern" width="9" height="33"></canvas>
+    </div>
+    <div class="tmain" id="titleMain">
+      <h1 class="ttl">Lantern's Rest</h1>
+      <p class="tsub">· THE LAST VILLAGE BEFORE THE DARK ·</p>
+      <p class="tmsg" id="townMsg" hidden></p>
+      <nav class="parch tmenu" aria-label="Main menu">
+        <button class="mi" id="btnContinue" type="button" hidden>CONTINUE RUN</button>
+        <button class="mi" id="btnSetOut" type="button">SET OUT</button>
+        <button class="mi" id="btnVillage" type="button">THE VILLAGE</button>
+        <button class="mi" id="btnTownSettings" type="button">SETTINGS</button>
+      </nav>
+      <div class="tfoot" id="townStats"></div>
+    </div>
+    <div class="village" id="villagePage" hidden>
+      <div class="vhead"><button class="chip" id="villageBack" type="button" aria-label="Back to the main menu">◀ BACK</button><h2>The village</h2></div>
+      <div class="vpage"><div id="townBody"></div></div>
+      <details class="vpage seedbox">
+        <summary>REPLAY A DUNGEON</summary>
+        <label class="seedrow">Dungeon seed (leave empty for a new dungeon): <input id="seedIn" inputmode="numeric" maxlength="6" placeholder="random"></label>
+      </details>
+    </div>
   </div>
   <div class="ov" id="ovClass" hidden>
-    <h2>Choose your first hero</h2>
+    <div class="vhead"><button class="chip" id="classBack" type="button" aria-label="Back to the main menu">◀ BACK</button><h2>Choose your first hero</h2></div>
+    <details class="howto"><summary>HOW TO PLAY</summary>
     <p>You start alone. Lost adventurers deeper down will join you, up to a party of four. Explore with the D-pad, or tap a spot to walk there. Press A to use whatever you're facing (doors, chests, torches, bodies), B for the party menu, and SEARCH to look for hidden traps and doors. Tap a monster that hasn't seen you to ambush it.</p>
-    <p class="help">When a fight starts, the room becomes a battlefield. Everyone rolls initiative. On a hero's turn, tap blue squares to move and tap enemies to attack. Tap an icon on the action bar to use it (hold it to read what it does). Push enemies into fire, acid, traps or off ledges!</p>
+    <p class="help">When a fight starts, the room becomes a battlefield. Everyone rolls initiative. On a hero's turn, tap blue squares to move and tap enemies to attack. Tap an icon on the action bar to use it (hold it to read what it does). Push enemies into fire, acid, traps or off ledges!</p></details>
     <div class="cards" id="classCards"></div>
   </div>
 
@@ -2839,9 +4107,10 @@ button.mklead:focus-visible {
     <div class="row"><button class="big" id="btnAgain" type="button">PLAY AGAIN</button><button class="big alt" id="btnEndSettings" type="button">SETTINGS</button></div>
   </div>
 
-  <div class="ov" id="ovMenu" hidden>
-    <div class="tabs"><button class="tab" id="tab-party" type="button">PARTY</button><button class="tab" id="tab-bag" type="button">BAG</button><button class="tab" id="tab-notes" type="button">NOTES</button><button class="tab" id="tab-rest" type="button">REST</button><button class="chip" id="menuSave" type="button">SAVE</button><button class="chip" id="menuClose" type="button">CLOSE</button></div>
+  <div class="ov menu" id="ovMenu" hidden>
+    <div class="ribbons" role="tablist" aria-label="Menu"><button class="rib" id="tab-party" type="button" role="tab">PARTY</button><button class="rib" id="tab-bag" type="button" role="tab">BAG</button><button class="rib" id="tab-notes" type="button" role="tab">JOURNAL</button><button class="rib" id="tab-rest" type="button" role="tab">CAMP</button></div>
     <div id="menuBody"></div>
+    <div class="mbar"><button class="chip" id="menuSave" type="button">SAVE</button><button class="chip mclose" id="menuClose" type="button">CLOSE</button></div>
   </div>
 
   <div class="ov" id="ovShop" hidden>
@@ -2856,7 +4125,7 @@ button.mklead:focus-visible {
   </div>
   <div class="ov" id="ovSettings" hidden>
     <h2>Settings</h2>
-    <p class="help">Game version: 29 Dec 2026, 13:45 (if a phone shows an older one, close the game and open it again)</p>
+    <p class="help">Game version: 29 Dec 2026, 17:50 (if a phone shows an older one, close the game and open it again)</p>
     <p>Change any number, then press Save. Changes start with a new run and stay saved on this phone.</p>
     <p class="help">Damage uses dice notation: <b>1d8</b> means roll one 8-sided die. Heroes add their ability modifier on top; monster damage includes it (<b>1d6+2</b>). Ability scores (STR, DEX…) set the modifiers: 10 is average, every 2 points above adds +1. AC is the number an attack must reach. RANGE is in squares (1 = must stand next to the target). SPEED is squares per turn.</p>
     <h3>RULES</h3>
@@ -2878,6 +4147,6 @@ button.mklead:focus-visible {
   </div>
 </div>
 
-<script src="../game.941df1b7f0.js"></script>
+<script src="../game.7e37ee080f.js"></script>
 <script src="ascii.18c75e3eb7.js"></script>
 <script>if("serviceWorker" in navigator&&(location.protocol==="https:"||location.hostname==="localhost"))navigator.serviceWorker.register("sw.js").then(function(r){r.update();}).catch(function(){});</script>
